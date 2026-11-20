@@ -987,6 +987,7 @@ export interface DailySurePick {
   awayTeam: string
   league: string
   country: string
+  sport?: 'football' | 'basketball' | string
   category?: string
   kickoff: string
   kickoffTag?: string

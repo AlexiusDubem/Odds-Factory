@@ -9,6 +9,18 @@ export function buildFootballPunditRationale(
   const nameLower = (pick.marketName || '').toLowerCase()
   const oddsStr = pick.odds.toFixed(2)
 
+  if (pick.sport === 'basketball' || league.includes('NBA') || league.includes('NCAA')) {
+    if (pick.marketId === '219' || nameLower.includes('winner')) {
+      const isHome = mLower.includes('home')
+      const team = isHome ? homeTeam : awayTeam
+      return `${team} holds superior offensive efficiency and depth; backed for the outright victory (incl. overtime).`
+    }
+    if (mLower.includes('over') || nameLower.includes('over')) {
+      return `Fast-paced transition matchup with high shot volume; total points projected to clear the market line.`
+    }
+    return `${homeTeam} vs ${awayTeam} (${league}): Strong offensive rhythm and pace favor ${pick.market} @${oddsStr}.`
+  }
+
   if (pick.marketId === '60100' || nameLower.includes('2up') || nameLower.includes('2-up')) {
     const isHome = mLower.includes('1') || mLower.includes('home')
     const team = isHome ? homeTeam : awayTeam
@@ -379,27 +391,27 @@ export function analyzeFixtureIndependently(
       score -= 15
     }
 
-    // ── Massive Boost for High-Confidence Core Punter Markets ───────────────
+    // ── Balanced Boost for High-Confidence Core Punter Markets ───────────────
     if (is2UP && trueProb >= 0.52) {
-      score += 28 // 1X2 2UP Early Payout — premier SportyBet market
+      score += 25 // 1X2 2UP Early Payout
     }
     if (isDC && trueProb >= 0.68) {
-      score += 26 // Double Chance 1X / X2 — highest survival rate
+      score += 24 // Double Chance 1X / X2
     }
     if (isOver1_5 && trueProb >= 0.65) {
       score += 24 // Over 1.5 Goals
     }
     if (isCorners && trueProb >= 0.60) {
-      score += 22 // Corners Over (Over 7.5, 8.5, 9.5)
+      score += 24 // Corners Over (Over 7.5, 8.5, 9.5)
     }
     if (isOver2_5 && trueProb >= 0.52) {
-      score += 22 // Over 2.5 Goals
+      score += 23 // Over 2.5 Goals
     }
     if (is1X2 && trueProb >= 0.55 && odds >= 1.28) {
-      score += 22 // Match winner (Straight Win)
+      score += 24 // Match winner (Straight Win)
     }
     if (isBTTS && trueProb >= 0.52) {
-      score += 20 // Both teams to score (GG)
+      score += 23 // Both teams to score (GG)
     }
 
 
@@ -661,6 +673,42 @@ export function assembleTargetOddsTicket(
       bestOdds = closest.currentOdds
       bestCombination = closest.fixtures
     }
+  }
+
+  // ── Diversity Filter: Enforce Max 2 Selections Per Market Family ───────────
+  if (bestCombination.length > 2) {
+    const familyCounts: Record<string, number> = {}
+    const diverse: FixtureAnalysisResult[] = []
+    const surplus: FixtureAnalysisResult[] = []
+
+    for (const f of bestCombination) {
+      const fam = f.chosenMarket?.marketFamily || 'other'
+      if ((familyCounts[fam] || 0) < 2) {
+        familyCounts[fam] = (familyCounts[fam] || 0) + 1
+        diverse.push(f)
+      } else {
+        surplus.push(f)
+      }
+    }
+
+    if (diverse.length < bestCombination.length) {
+      for (const f of pool) {
+        if (diverse.length >= bestCombination.length) break
+        if (diverse.some(d => d.fixtureId === f.fixtureId)) continue
+        const fam = f.chosenMarket?.marketFamily || 'other'
+        if ((familyCounts[fam] || 0) < 2) {
+          familyCounts[fam] = (familyCounts[fam] || 0) + 1
+          diverse.push(f)
+        }
+      }
+    }
+
+    while (diverse.length < bestCombination.length && surplus.length > 0) {
+      diverse.push(surplus.shift()!)
+    }
+
+    bestCombination = diverse
+    bestOdds = bestCombination.reduce((acc, f) => acc * (f.chosenMarket?.decimalOdds || 1.0), 1.0)
   }
 
   const achievedOdds = Number(bestOdds.toFixed(2))

@@ -333,7 +333,10 @@ const server = http.createServer(async (req, res) => {
 
       let timeline = '24'
       let maxHours = 24
-      if (durationParam === 'tomorrow') {
+      if (durationParam === 'midnight') {
+        timeline = '48'
+        maxHours = 36
+      } else if (durationParam === 'tomorrow') {
         timeline = '48'
         maxHours = 48
       } else if (durationParam === 'today_tomorrow' || durationParam === '2days' || durationParam === '48h') {
@@ -396,6 +399,29 @@ const server = http.createServer(async (req, res) => {
               }
             }
           }
+        }
+      }
+
+      // Midnight Basketball Integration (NBA & NCAA)
+      if (durationParam === 'midnight') {
+        try {
+          const bbResp = await reqCtx.get(`https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A2&marketId=219%2C18%2C1&pageSize=50&pageNum=1&timeline=${timeline}&_t=${Date.now()}`, {
+            headers: {
+              'Accept': 'application/json',
+              'Referer': 'https://www.sportybet.com/ng/',
+            },
+            timeout: 12000,
+          })
+          const bbBody = await bbResp.json()
+          const bbTournaments = (bbBody.data?.tournaments || []).filter(
+            t => t.name && (t.name.includes('NBA') || t.name.includes('NCAA'))
+          )
+          for (const bbt of bbTournaments) {
+            bbt.isBasketball = true
+            tournaments.push(bbt)
+          }
+        } catch (bbErr) {
+          console.warn('Basketball live fetch warning:', bbErr.message)
         }
       }
 
@@ -529,25 +555,46 @@ const server = http.createServer(async (req, res) => {
         })
       }
 
+      const WAT_OFFSET_MS = 3600000
+      function getWATDateParts(ms) {
+        const d = new Date(ms + WAT_OFFSET_MS)
+        return {
+          year: d.getUTCFullYear(),
+          month: d.getUTCMonth(),
+          day: d.getUTCDate(),
+          hour: d.getUTCHours(),
+          minute: d.getUTCMinutes(),
+        }
+      }
+
       function formatKickoff(startTimeMs) {
-        if (!startTimeMs) return { text: 'Today', tag: 'Today', diffHours: 0 }
+        if (!startTimeMs) return { text: 'Upcoming', tag: 'Upcoming', diffHours: 0 }
         const now = Date.now()
         const diffHours = (startTimeMs - now) / (3600 * 1000)
-        const date = new Date(startTimeMs)
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        const nowDate = new Date(now)
-        const isSameDay = date.getDate() === nowDate.getDate() && date.getMonth() === nowDate.getMonth() && date.getFullYear() === nowDate.getFullYear()
-        const tomorrow = new Date(now + 86400000)
-        const isTomorrow = date.getDate() === tomorrow.getDate() && date.getMonth() === tomorrow.getMonth() && date.getFullYear() === tomorrow.getFullYear()
-        const weekday = date.toLocaleDateString('en-US', { weekday: 'short' })
-        const monthDay = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        const watMatch = getWATDateParts(startTimeMs)
+        const watNow = getWATDateParts(now)
+        const watTmr = getWATDateParts(now + 86400000)
+
+        const timeStr = `${String(watMatch.hour).padStart(2, '0')}:${String(watMatch.minute).padStart(2, '0')}`
+        const isSameDay =
+          watMatch.day === watNow.day &&
+          watMatch.month === watNow.month &&
+          watMatch.year === watNow.year
+        const isTomorrow =
+          watMatch.day === watTmr.day &&
+          watMatch.month === watTmr.month &&
+          watMatch.year === watTmr.year
+
+        const dateObj = new Date(startTimeMs + WAT_OFFSET_MS)
+        const weekday = dateObj.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
+        const monthDay = dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
         let text = ''
         let tag = ''
-        if (isSameDay || diffHours <= 12) {
+        if (isSameDay) {
           text = `Today, ${timeStr}`
           tag = 'Today'
-        } else if (isTomorrow || (diffHours > 12 && diffHours <= 36)) {
+        } else if (isTomorrow) {
           text = `Tomorrow (${weekday}), ${timeStr}`
           tag = 'Tomorrow'
         } else {
@@ -633,12 +680,13 @@ const server = http.createServer(async (req, res) => {
 
         const tournId = t.tournamentId || `tourn-${tournamentName}`
         const lowerT = tournamentName.toLowerCase()
+        const isBasketball = Boolean(t.isBasketball || lowerT.includes('nba') || lowerT.includes('ncaa'))
 
         const isMajor = majorKeywords.some(k => lowerT.includes(k))
         const leagueScope = isMajor ? 'major' : secondaryKeywords.some(k => lowerT.includes(k)) ? 'small' : 'other'
 
         // Only allow professional competitions (major or secondary)
-        if (leagueScope === 'other' && !secondaryKeywords.some(k => lowerT.includes(k)) && !majorKeywords.some(k => lowerT.includes(k))) {
+        if (!isBasketball && leagueScope === 'other' && !secondaryKeywords.some(k => lowerT.includes(k)) && !majorKeywords.some(k => lowerT.includes(k))) {
           // If it's an unrecognized 'other' league, check if category is international or top division
           const lowerCat = categoryName.toLowerCase()
           if (!lowerCat.includes('international') && !lowerCat.includes('world') && !lowerCat.includes('europe') && !lowerT.includes('cup')) {
@@ -654,23 +702,32 @@ const server = http.createServer(async (req, res) => {
           const eventId = e.eventId
 
           const now = Date.now()
-          // Strict limit: match must be upcoming (at least 5 mins ahead), within maxHours, and not in the past
+          // Strict calendar-aware limit: match must be upcoming (at least 5 mins ahead), within maxHours, and not in the past
           if (e.estimateStartTime) {
             if (e.estimateStartTime <= now + (5 * 60 * 1000)) continue
             const diffHours = (e.estimateStartTime - now) / (3600 * 1000)
-            if (diffHours < 0.08 || diffHours > maxHours || diffHours > 168) continue
+            if (diffHours < 0.08 || diffHours > maxHours) continue
+
+            const nowWAT = getWATDateParts(now)
+            const tmrWAT = getWATDateParts(now + 86400000)
+            const matchWAT = getWATDateParts(e.estimateStartTime)
+
+            const isToday = matchWAT.day === nowWAT.day && matchWAT.month === nowWAT.month && matchWAT.year === nowWAT.year
+            const isTomorrow = matchWAT.day === tmrWAT.day && matchWAT.month === tmrWAT.month && matchWAT.year === tmrWAT.year
+            const isMidnightHour = matchWAT.hour >= 22 || matchWAT.hour < 6
+
+            if (durationParam === 'today' && !isToday) continue
+            if (durationParam === 'tomorrow' && !isTomorrow) continue
+            if ((durationParam === 'today_tomorrow' || durationParam === '2days') && !isToday && !isTomorrow) continue
+            if (durationParam === 'midnight' && !isMidnightHour) continue
+            if (durationParam === '3days' && diffHours > 72) continue
+            if (durationParam === 'weekend' && diffHours > 120) continue
+            if ((durationParam === '1week' || durationParam === '168h') && diffHours > 168) continue
           }
 
           // Skip in-play or ended events
           if (e.status === 'Live' || e.status === 'Ended' || e.matchStatus === 'Live' || e.matchStatus === 'Ended') {
             continue
-          }
-
-          if (isMidnightMode && e.estimateStartTime) {
-            const d = new Date(e.estimateStartTime)
-            const watHour = (d.getUTCHours() + 1) % 24
-            const isNight = watHour >= 22 || watHour < 6
-            if (!isNight) continue
           }
 
           const ko = formatKickoff(e.estimateStartTime)
@@ -706,6 +763,7 @@ const server = http.createServer(async (req, res) => {
               awayTeam: away,
               league: tournamentName,
               country: categoryName,
+              sport: isBasketball ? 'basketball' : 'football',
               leagueScope,
               kickoff: ko.text,
               kickoffTag: ko.tag,
@@ -749,19 +807,19 @@ const server = http.createServer(async (req, res) => {
               const prob = parseFloat(o.probability) || 1 / odds
               const oDesc = o.desc || ''
 
-              // Filter out stressful/excessive Under markets (Under 0.5, 1.5, 2.5) that bust accumulators
-              // Also drop micro-odds Unders below 1.22 that act as accumulator filler traps
+              // Strictly exclude ALL Under markets! Normal punters bet on positive action (Overs, Wins, DC, GG, Corners)
               const isUnderMarket = oDesc.toLowerCase().includes('under') || mDesc.toLowerCase().includes('under')
               if (isUnderMarket) {
-                const fullDesc = `${mDesc} ${oDesc} ${specifier}`.toLowerCase()
-                const isRiskyTightUnder = fullDesc.includes('0.5') || fullDesc.includes('1.5') || fullDesc.includes('2.5')
-                if (isRiskyTightUnder || prob < 0.70 || odds < 1.22) {
-                  continue
-                }
+                continue
+              }
+              if (odds < 1.20) {
+                continue
               }
 
               // Strictly exclude obscure handicaps, cleansheets, and booking traps
-              if (family === 'handicap' || family === 'cleansheet' || family === 'cards_bookings' || family === 'intervals_halves') {
+              if (family === 'handicap' || family === 'cleansheet' || family === 'cards_bookings' || family === 'intervals_halves' ||
+                  mDesc.toLowerCase().includes('handicap') || oDesc.toLowerCase().includes('handicap') ||
+                  mDesc.toLowerCase().includes('draw no bet') || oDesc.toLowerCase().includes('dnb')) {
                 continue
               }
 

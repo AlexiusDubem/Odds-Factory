@@ -1,7 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import {
   DAILY_SURE_PICKS,
-  generateTargetOddsAcca,
   type DailySurePick,
   type DiscoveredCompetition,
 } from '../data/sportybetCompetitions'
@@ -15,19 +14,17 @@ import {
 import {
   analyzeFixtureIndependently,
   assembleTargetOddsTicket,
-  isMarketFamilyAllowed,
   type FixtureAnalysisResult,
   type TargetOddsAssemblyResult
 } from '../engine/fixtureAnalyzer'
 import { batchGenerateEvidenceRationales } from '../engine/geminiService'
 import { PunterKycModal, DEFAULT_PUNTER_DNA, type PunterDna } from './PunterKycModal'
-import { EliteSinglesExplorer } from './EliteSinglesExplorer'
 
 interface Props {
   onSendToAudit?: (slip: Slip) => void
 }
 
-export type MatchDuration = 'today' | 'tomorrow' | 'today_tomorrow' | '3days' | 'weekend' | '1week'
+export type MatchDuration = 'today' | 'tomorrow' | 'today_tomorrow' | 'midnight' | '3days' | 'weekend' | '1week'
 export type RiskLevel = 1 | 2 | 3
 
 export interface RiskConfig {
@@ -50,9 +47,9 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     label: 'Safe Bankers',
     tag: 'BANKER ACCA',
     icon: 'fa-solid fa-shield-halved',
-    color: 'text-emerald-400',
-    badgeBg: 'bg-emerald-950/60',
-    badgeBorder: 'border-emerald-500/30',
+    color: 'text-emerald-700',
+    badgeBg: 'bg-emerald-50',
+    badgeBorder: 'border-emerald-200',
     trackColor: '#10B981',
     tiers: [1],
     minOdds: 1.18,
@@ -64,9 +61,9 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     label: 'Balanced Play',
     tag: 'STEADY ACCA',
     icon: 'fa-solid fa-scale-balanced',
-    color: 'text-blue-400',
-    badgeBg: 'bg-blue-950/60',
-    badgeBorder: 'border-blue-500/30',
+    color: 'text-blue-700',
+    badgeBg: 'bg-blue-50',
+    badgeBorder: 'border-blue-200',
     trackColor: '#3B82F6',
     tiers: [1, 2],
     minOdds: 1.38,
@@ -78,9 +75,9 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     label: 'High Reward',
     tag: 'MAX MULTIPLIER',
     icon: 'fa-solid fa-fire',
-    color: 'text-amber-400',
-    badgeBg: 'bg-amber-950/60',
-    badgeBorder: 'border-amber-500/30',
+    color: 'text-amber-700',
+    badgeBg: 'bg-amber-50',
+    badgeBorder: 'border-amber-200',
     trackColor: '#F59E0B',
     tiers: [2, 3],
     minOdds: 1.80,
@@ -89,26 +86,6 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     desc: 'Audacious selections: Straight Win + Over 2.5, Away Win Bankers, High Yield Value Plays.',
   },
 }
-
-export interface CompOption {
-  id: string
-  label: string
-  icon: string
-}
-
-export const COMPETITION_FILTERS: CompOption[] = [
-  { id: 'ALL', label: 'All Elite Leagues', icon: '🌍' },
-  { id: 'ucl', label: 'Champions League', icon: '🏆' },
-  { id: 'uel', label: 'Europa League', icon: '🥈' },
-  { id: 'uecl', label: 'Conference League', icon: '🥉' },
-  { id: 'epl', label: 'Premier League', icon: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
-  { id: 'laliga', label: 'La Liga', icon: '🇪🇸' },
-  { id: 'seriea', label: 'Serie A', icon: '🇮🇹' },
-  { id: 'bundesliga', label: 'Bundesliga', icon: '🇩🇪' },
-  { id: 'ligue1', label: 'Ligue 1', icon: '🇫🇷' },
-  { id: 'npfl', label: 'NPFL (Nigeria)', icon: '🇳🇬' },
-  { id: 'cups', label: 'Top European Cups', icon: '🏆' },
-]
 
 export interface SportyBetCategoryItem {
   id: string
@@ -127,25 +104,13 @@ export const SPORTYBET_CATEGORIES_LIST: SportyBetCategoryItem[] = [
   { id: 'CORNERS', label: 'CORNERS', shortLabel: 'CORNERS', icon: 'fa-solid fa-flag', badge: 'CORNER LINES', desc: 'Corners Over 7.5, 8.5, 9.5, Match Corners', families: ['corners'] },
   { id: 'HALF', label: 'HALF', shortLabel: 'HALF', icon: 'fa-solid fa-stopwatch', badge: '1ST / 2ND HALF', desc: '1st Half Double Chance, 1st Half Over 0.5', families: ['intervals_halves'] },
   { id: 'TEAM', label: 'TEAM', shortLabel: 'TEAM', icon: 'fa-solid fa-shield', badge: 'TEAM TOTALS', desc: 'Home/Away Over 0.5/1.5, Team Clean Sheet', families: ['team_goals', 'cleansheet'] },
-  { id: 'SPECIAL', label: 'SPECIAL (2-UP)', shortLabel: 'SPECIAL', icon: 'fa-solid fa-bolt', badge: '2UP & COMBOS', desc: '2-Up Early Payout, Multi-Goals, Combos, Asian Handicap', families: ['match_result', 'goals', 'handicap'] },
-  { id: 'MATCH', label: 'MATCH COMBOS', shortLabel: 'MATCH', icon: 'fa-solid fa-fire', badge: 'RESULT COMBOS', desc: 'Match Result + Over Combos, Winning Margin', families: ['match_result', 'goals'] },
+  { id: 'SPECIAL', label: 'SPECIAL (2-UP)', shortLabel: 'SPECIAL', icon: 'fa-solid fa-bolt', badge: '2UP & COMBOS', desc: '2-Up Early Payout, Multi-Goals, Combos', families: ['match_result', 'goals'] },
+  { id: 'MATCH', label: 'MATCH COMBOS', shortLabel: 'MATCH', icon: 'fa-solid fa-fire', badge: 'RESULT COMBOS', desc: 'Match Result + Over Combos', families: ['match_result', 'goals'] },
   { id: 'BOOKING', label: 'BOOKING/CARDS', shortLabel: 'BOOKING', icon: 'fa-solid fa-clone', badge: 'CARDS', desc: 'Cards Over 3.5, Total Booking Points', families: ['cards_bookings'] },
   { id: 'MINUTES', label: 'MINUTES', shortLabel: 'MINUTES', icon: 'fa-solid fa-clock-rotate-left', badge: 'TIME-BASED', desc: 'Goal before 30:00, 15-Minute Outcomes', families: ['intervals_halves'] },
 ]
 
-export const MARKET_FAMILY_OPTIONS = [
-  { id: 'ALL', label: 'All Punter Markets', icon: 'fa-solid fa-layer-group' },
-  { id: 'match_result', label: '1X2 & 2UP Early Payout', icon: 'fa-solid fa-bolt' },
-  { id: 'double_chance', label: 'Double Chance (1X / X2)', icon: 'fa-solid fa-shield-halved' },
-  { id: 'goals', label: 'Over 1.5 & 2.5 Goals', icon: 'fa-solid fa-futbol' },
-  { id: 'btts', label: 'BTTS / Both Teams to Score (GG)', icon: 'fa-solid fa-handshake' },
-  { id: 'corners', label: 'Corners Over (Over 7.5 / 8.5)', icon: 'fa-solid fa-flag' },
-  { id: 'team_goals', label: 'Team Goals (Home/Away Over)', icon: 'fa-solid fa-bullseye' },
-] as const
-
 export function AccaBuilderPanel({ onSendToAudit }: Props) {
-  // ── Tab & Navigation State ────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState<'builder' | 'singles'>('builder')
   const [showPunterKycModal, setShowPunterKycModal] = useState<boolean>(false)
   const [punterDna, setPunterDna] = useState<PunterDna>(() => {
     try {
@@ -203,12 +168,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [copiedCode, setCopiedCode] = useState(false)
   const [copiedSummary, setCopiedSummary] = useState(false)
 
-  // ── Dynamic Date Helpers ──────────────────────────────────────────────────
+  // ── Date Options with Professional Icons ──────────────────────────────────
   interface DateOptionItem {
     id: MatchDuration
     label: string
     sub: string
-    highlight?: boolean
+    icon: string
+    iconColor: string
   }
 
   const dateOptions = useMemo<DateOptionItem[]>(() => {
@@ -218,12 +184,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     const tmrwStr = tomorrow.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
     return [
-      { id: 'weekend', label: `🔥 Big Weekend Slate`, sub: 'Fri – Sun European action', highlight: true },
-      { id: 'today', label: `⚡ Today (${todayStr})`, sub: '<24 hrs kickoff' },
-      { id: 'tomorrow', label: `🌅 Tomorrow (${tmrwStr})`, sub: 'Next calendar day' },
-      { id: 'today_tomorrow', label: `📅 Today & Tomorrow`, sub: '48h combined slate' },
-      { id: '3days', label: `🎯 Next 3 Days`, sub: 'Midweek & Weekend' },
-      { id: '1week', label: `🗓️ 7-Day Longshot`, sub: 'Full week accumulator' },
+      { id: 'weekend', label: 'Big Weekend Slate', sub: 'Fri – Sun European action', icon: 'fa-solid fa-fire', iconColor: 'text-amber-500' },
+      { id: 'today', label: `Today (${todayStr})`, sub: 'Today (Lagos WAT)', icon: 'fa-solid fa-bolt', iconColor: 'text-emerald-600' },
+      { id: 'tomorrow', label: `Tomorrow (${tmrwStr})`, sub: 'Tomorrow (Lagos WAT)', icon: 'fa-solid fa-sun', iconColor: 'text-amber-500' },
+      { id: 'today_tomorrow', label: 'Today & Tomorrow', sub: '48h merged slate', icon: 'fa-solid fa-calendar-days', iconColor: 'text-blue-500' },
+      { id: 'midnight', label: 'Midnight Fixtures', sub: '10 PM – 6 AM • NBA & NCAA', icon: 'fa-solid fa-moon', iconColor: 'text-indigo-500' },
+      { id: '3days', label: 'Next 3 Days', sub: 'Midweek & weekend slate', icon: 'fa-solid fa-crosshairs', iconColor: 'text-purple-500' },
+      { id: '1week', label: '7-Day Longshot', sub: 'Full week accumulator', icon: 'fa-solid fa-calendar-week', iconColor: 'text-emerald-600' },
     ]
   }, [])
 
@@ -234,23 +201,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     return Math.pow(midOdd, numGames)
   }, [numGames, currentRisk])
 
-  // ── Helper: Check if match belongs to user-selected competitions ─────────
+  // ── Dynamic Competition Matching ──────────────────────────────────────────
   const isMatchInSelectedCompetitions = useCallback(
-    (leagueName: string) => {
+    (leagueName: string, tournamentId?: string) => {
       if (selectedCompetitions.includes('ALL') || selectedCompetitions.length === 0) return true
       const l = (leagueName || '').toLowerCase()
-
-      for (const c of selectedCompetitions) {
-        if (c === 'ucl' && (l.includes('champions league') || l.includes('ucl'))) return true
-        if (c === 'uel' && l.includes('europa league')) return true
-        if (c === 'uecl' && l.includes('conference league')) return true
-        if (c === 'epl' && l.includes('premier league') && !l.includes('northern') && !l.includes('southern')) return true
-        if (c === 'laliga' && (l.includes('la liga') || l.includes('laliga'))) return true
-        if (c === 'seriea' && l.includes('serie a')) return true
-        if (c === 'bundesliga' && l.includes('bundesliga') && !l.includes('2.')) return true
-        if (c === 'ligue1' && l.includes('ligue 1')) return true
-        if (c === 'npfl' && (l.includes('npfl') || l.includes('nigeria'))) return true
-        if (c === 'cups' && (l.includes('copa del rey') || l.includes('fa cup') || l.includes('dfb pokal') || l.includes('coppa italia'))) return true
+      for (const sel of selectedCompetitions) {
+        if (tournamentId && tournamentId === sel) return true
+        if (l.includes(sel.toLowerCase())) return true
       }
       return false
     },
@@ -326,7 +284,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     }
   }
 
-  // ── 1-Click "Surprise Me" Banker Generator ─────────────────────────────────
+  // ── 1-Click "Surprise Me" Banker Generator (Ensures Diverse Mix) ───────────
   const handleSurpriseMe = () => {
     if (allLivePicks.length === 0) return
     setIsAnalyzing(true)
@@ -336,7 +294,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
     const fixtureMap = new Map<string, DailySurePick[]>()
     for (const p of allLivePicks) {
-      if (!isMatchInSelectedCompetitions(p.league)) continue
+      if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
       if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
       fixtureMap.get(p.eventId)!.push(p)
     }
@@ -347,7 +305,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       if (l.includes('champions league') || l.includes('ucl')) return 1000
       if (l.includes('europa league')) return 900
       if (l.includes('conference league')) return 850
-      if (l.includes('premier league')) return 800
+      if (l.includes('premier league') || l.includes('nba')) return 800
       if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750
       return 100
     }
@@ -361,20 +319,28 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
     const surprisePicks: DailySurePick[] = []
     const legCount = punterDna.targetProfile === 'safe' ? 4 : punterDna.targetProfile === 'daring' ? 8 : 5
+    const seenFamilies = new Set<string>()
 
+    // Select diverse candidates across different fixtures and market families
     for (const group of sortedGroups) {
       if (surprisePicks.length >= legCount) break
-      const candidate =
-        group.find(p => p.marketId === '60100' && p.odds <= 1.85) ||
-        group.find(p => p.marketId === '10' && p.odds >= 1.22 && p.odds <= 1.65) ||
-        group.find(p => p.market.includes('Over 1.5') && p.odds >= 1.20) ||
-        group.find(p => p.marketFamily === 'corners' && p.odds >= 1.25 && p.odds <= 1.70) ||
-        group.find(p => p.marketFamily === 'btts' && p.odds >= 1.35 && p.odds <= 1.80) ||
-        group.find(p => p.marketId === '1' && p.odds >= 1.25 && p.odds <= 1.75) ||
-        group[0]
+      if (surprisePicks.some(sp => sp.eventId === group[0]?.eventId)) continue
 
-      if (candidate && !surprisePicks.some(sp => sp.eventId === candidate.eventId)) {
-        surprisePicks.push(candidate)
+      const candidates = [
+        group.find(p => p.marketId === '60100' && p.odds <= 1.85),
+        group.find(p => p.marketId === '1' && p.odds >= 1.25 && p.odds <= 1.75),
+        group.find(p => p.marketId === '10' && p.odds >= 1.22 && p.odds <= 1.65),
+        group.find(p => p.market.includes('Over 1.5') && p.odds >= 1.20),
+        group.find(p => p.marketFamily === 'corners' && p.odds >= 1.25 && p.odds <= 1.70),
+        group.find(p => p.marketFamily === 'btts' && p.odds >= 1.35 && p.odds <= 1.80),
+        group.find(p => p.sport === 'basketball' && p.odds >= 1.25 && p.odds <= 1.85),
+        group[0]
+      ].filter(Boolean) as DailySurePick[]
+
+      const bestDiverse = candidates.find(c => !seenFamilies.has(c.marketFamily || 'other')) || candidates[0]
+      if (bestDiverse && !surprisePicks.some(sp => sp.eventId === bestDiverse.eventId)) {
+        seenFamilies.add(bestDiverse.marketFamily || 'other')
+        surprisePicks.push(bestDiverse)
       }
     }
 
@@ -386,30 +352,8 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       setChallengeResults(results)
       setChosenPicks(surprisePicks)
       setHasGenerated(true)
-      setActiveTab('builder')
     }
     setIsAnalyzing(false)
-  }
-
-  // ── Toggle Pick from Singles Explorer ─────────────────────────────────────
-  const handleTogglePickFromExplorer = (pick: DailySurePick) => {
-    setChosenPicks((prev) => {
-      const exists = prev.some((p) => p.id === pick.id)
-      if (exists) {
-        return prev.filter((p) => p.id !== pick.id)
-      } else {
-        const withoutEvent = prev.filter((p) => p.eventId !== pick.eventId)
-        return [...withoutEvent, pick]
-      }
-    })
-    setChallengeResults((prev) => ({
-      ...prev,
-      [pick.id]: challengeSelection(pick, allLivePicks),
-    }))
-    setHasGenerated(true)
-    setBookingCode(null)
-    setBookingError(null)
-    setShareUrl(null)
   }
 
   // ── Core Fixture Analysis & Slip Generation ──────────────────────────────
@@ -427,21 +371,8 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       const fixtureMap = new Map<string, DailySurePick[]>()
 
       for (const pick of allLivePicks) {
-        // Timeframe filter
-        if (pick.hoursFromNow !== undefined) {
-          if (pick.hoursFromNow < 0.05) continue
-          if (duration === 'today' && pick.hoursFromNow > 24) continue
-          if (duration === 'tomorrow') {
-            if (pick.hoursFromNow < 12 || pick.hoursFromNow > 48) continue
-          }
-          if (duration === 'today_tomorrow' && pick.hoursFromNow > 48) continue
-          if (duration === '3days' && pick.hoursFromNow > 72) continue
-          if (duration === 'weekend' && pick.hoursFromNow > 120) continue
-          if (duration === '1week' && pick.hoursFromNow > 168) continue
-        }
-
         // Competition filter
-        if (!isMatchInSelectedCompetitions(pick.league)) continue
+        if (!isMatchInSelectedCompetitions(pick.league, pick.tournamentId)) continue
 
         if (!fixtureMap.has(pick.eventId)) {
           fixtureMap.set(pick.eventId, [])
@@ -456,7 +387,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         if (l.includes('champions league') || l.includes('ucl')) return 1000
         if (l.includes('europa league')) return 900
         if (l.includes('conference league')) return 850
-        if (l.includes('premier league')) return 800
+        if (l.includes('premier league') || l.includes('nba')) return 800
         if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750
         return 100
       }
@@ -513,14 +444,16 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         .filter(f => f.chosenMarket?.rawPick)
         .map(f => {
           const raw = f.chosenMarket!.rawPick
-          let badge = raw.badgeLabel || 'LOWER VARIANCE'
-          if (raw.marketId === '60100') badge = '⚡ 2UP Early Payout'
-          else if (raw.marketId === '10') badge = '🛡️ Double Chance Lock'
-          else if (raw.marketFamily === 'corners') badge = '🚩 Corner Play'
-          else if (raw.marketFamily === 'btts') badge = '🔥 BTTS / GG Signal'
-          else if (f.chosenMarket?.selection.includes('Over 1.5')) badge = '⚽ Over 1.5 Goals'
-          else if (f.chosenMarket?.selection.includes('Over 2.5')) badge = '⚽ Over 2.5 Goals'
-          else if (raw.marketId === '1') badge = '🎯 Match Winner'
+          let badge = raw.badgeLabel || 'Verified Play'
+          if (raw.sport === 'basketball' || raw.league.includes('NBA') || raw.league.includes('NCAA')) {
+            badge = raw.marketId === '219' ? 'Basketball Moneyline' : 'Points Over'
+          } else if (raw.marketId === '60100') badge = '2UP Early Payout'
+          else if (raw.marketId === '10') badge = 'Double Chance'
+          else if (raw.marketFamily === 'corners') badge = 'Corners Play'
+          else if (raw.marketFamily === 'btts') badge = 'BTTS Signal'
+          else if (f.chosenMarket?.selection.includes('Over 1.5')) badge = 'Over 1.5 Goals'
+          else if (f.chosenMarket?.selection.includes('Over 2.5')) badge = 'Over 2.5 Goals'
+          else if (raw.marketId === '1') badge = 'Match Winner'
 
           return {
             ...raw,
@@ -536,44 +469,50 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           }
         })
 
-      if (finalPicks.length === 0) {
-        const eligible: DailySurePick[] = []
-        const seenEvents = new Set<string>()
-        for (const pick of allLivePicks) {
-          if (seenEvents.has(pick.eventId)) continue
-          if (!isMatchInSelectedCompetitions(pick.league)) continue
-          if (pick.hoursFromNow !== undefined) {
-            if (pick.hoursFromNow < 0.05) continue
-            if (duration === 'today' && pick.hoursFromNow > 24) continue
-            if (duration === 'tomorrow' && (pick.hoursFromNow < 12 || pick.hoursFromNow > 48)) continue
-            if (duration === 'today_tomorrow' && pick.hoursFromNow > 48) continue
-            if (duration === '3days' && pick.hoursFromNow > 72) continue
-            if (duration === 'weekend' && pick.hoursFromNow > 120) continue
-            if (duration === '1week' && pick.hoursFromNow > 168) continue
+      // ── Step 5: Enforce Market Diversity (Max 2 picks per market family) ─────
+      if (finalPicks.length > 2) {
+        const familyCounts: Record<string, number> = {}
+        const diverse: DailySurePick[] = []
+        const deferred: DailySurePick[] = []
+
+        for (const p of finalPicks) {
+          const fam = p.marketFamily || 'other'
+          if ((familyCounts[fam] || 0) < 2) {
+            familyCounts[fam] = (familyCounts[fam] || 0) + 1
+            diverse.push(p)
+          } else {
+            deferred.push(p)
           }
-          if (!isMarketFamilyAllowed(pick.marketFamily || '', `${pick.marketName} ${pick.market}`, selectedMarketFamilies)) continue
-          if (pick.odds < risk.minOdds * 0.9 || pick.odds > risk.maxOdds * 1.25) continue
-          seenEvents.add(pick.eventId)
-          eligible.push(pick)
         }
-        const fallbackTarget = useTargetOdds ? targetOdds : Math.max(2, estimatedOdds)
-        finalPicks = generateTargetOddsAcca(fallbackTarget, eligible, numGames)
-        if (finalPicks.length > 0) {
-          setAssemblyResult({
-            targetOdds: fallbackTarget,
-            achievedOdds: Number(finalPicks.reduce((acc, p) => acc * p.odds, 1).toFixed(2)),
-            targetStatus: 'NEAREST_BELOW',
-            selectedFixtures: evaluatedFixtures.filter(f => finalPicks.some(p => p.eventId === f.fixtureId)),
-            explanation: `Assembled ${finalPicks.length} verified selections matching your parameters from the live book.`,
-          })
+
+        // Search for under-represented families from unused fixtures
+        if (diverse.length < finalPicks.length) {
+          for (const f of evaluatedFixtures) {
+            if (diverse.length >= finalPicks.length) break
+            if (diverse.some(dp => dp.eventId === f.fixtureId)) continue
+
+            if (f.chosenMarket?.rawPick) {
+              const fam = f.chosenMarket.marketFamily || 'other'
+              if ((familyCounts[fam] || 0) < 2) {
+                familyCounts[fam] = (familyCounts[fam] || 0) + 1
+                diverse.push(f.chosenMarket.rawPick)
+              }
+            }
+          }
         }
+
+        while (diverse.length < finalPicks.length && deferred.length > 0) {
+          diverse.push(deferred.shift()!)
+        }
+
+        finalPicks = diverse
       }
 
       // Pre-compute AI evidence rationales before showing ticket
       if (finalPicks.length > 0) {
         try {
           const timeoutPromise = new Promise<Record<string, string>>((resolve) =>
-            setTimeout(() => resolve({}), 4500)
+            setTimeout(() => resolve({}), 3500)
           )
           const rationales = await Promise.race([
             batchGenerateEvidenceRationales(finalPicks),
@@ -583,7 +522,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             finalPicks = finalPicks.map(p => rationales[p.id] ? { ...p, modelRationale: rationales[p.id] } : p)
           }
         } catch {
-          // Fallback to fixture analyzer pundit reasons
+          // Fallback to pundit reasons
         }
 
         const challengeVerdicts: Record<string, ChallengeResult> = {}
@@ -806,7 +745,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       id: p.id,
       matchId: p.eventId,
       matchLabel: p.matchLabel,
-      sport: 'football',
+      sport: (p.sport as 'football' | 'basketball') || 'football',
       profile: 'balanced',
       market: p.market,
       odds: p.odds,
@@ -824,7 +763,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
     const slip: Slip = {
       id: `slip-${Date.now()}`,
-      name: `Odds Factory Banker Multi (${combinedOdds.toFixed(2)}x)`,
+      name: `Odds Factory Multi (${combinedOdds.toFixed(2)}x)`,
       mode: 'single_acca',
       legs,
       combinedOdds,
@@ -839,36 +778,41 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto px-2 sm:px-4 font-sans">
-      {/* ── Top Header & Mode Switcher ────────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#0d1612] via-[#121c17] to-[#0d1612] border border-emerald-500/20 text-white shadow-lg">
-        <div className="space-y-1">
+    <div className="space-y-6 max-w-6xl mx-auto px-2 sm:px-4 font-sans pb-12">
+      {/* ── Top Hero Banner (Matching Dashboard Style) ─────────────────────── */}
+      <section className="relative overflow-hidden rounded-[18px] bg-[#183b2d] text-white p-6 sm:p-8 min-h-[160px] flex flex-col justify-between shadow-xs border border-[#2d5543]">
+        <div 
+          className="absolute -right-[195px] -top-[245px] w-[470px] h-[470px] rounded-full border-[90px] border-[#dfff46]/10 pointer-events-none"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-bold tracking-wider uppercase">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[#dfff46] border border-white/15 text-[10px] font-mono font-bold tracking-wider uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#dfff46] animate-pulse" />
               Live SportyBet Feed
             </span>
-            <span className="text-[11px] text-zinc-400 font-mono">
-              {allLivePicks.length} markets active · {discoveredCompetitions.length || '35+'} leagues {isLiveConnected && lastFeedTime ? `· synced ${new Date(lastFeedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+            <span className="text-[11px] text-[#b4d4bd] font-mono">
+              {allLivePicks.length} active markets · {discoveredCompetitions.length || '30+'} dynamic leagues {isLiveConnected && lastFeedTime ? `· synced ${new Date(lastFeedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
             </span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+
+          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white m-0">
             Odds Factory <span className="text-[#dfff46]">Punter Engine</span>
           </h2>
-          <p className="text-xs text-zinc-300 leading-relaxed max-w-xl">
-            Real football predictions for Nigerian punters. Straight wins, 2UP early payouts, double chance, over 1.5/2.5 goals, GG, and corners. No sterile math equations.
+          <p className="text-xs sm:text-[13px] text-[#c7d8cc] max-w-xl leading-relaxed m-0">
+            Football & midnight basketball predictions. Clean accumulator generation with verified lines and direct SportyBet booking.
           </p>
         </div>
 
-        {/* Quick Header Actions */}
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="relative z-10 flex items-center gap-2.5 pt-4 flex-wrap">
           <button
             type="button"
             onClick={() => setShowPunterKycModal(true)}
-            className="px-3.5 py-2 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/60 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
             title="Configure your betting style DNA"
           >
-            <i className="fa-solid fa-dna text-emerald-400" />
+            <i className="fa-solid fa-dna text-[#dfff46]" />
             <span>DNA: {punterDna.targetProfile.toUpperCase()}</span>
           </button>
 
@@ -876,672 +820,595 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             type="button"
             onClick={handleSurpriseMe}
             disabled={isAnalyzing}
-            className="px-4 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-zinc-950 font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-sm flex items-center gap-1.5"
-            title="Instant optimal 4-game banker ticket from tonight's top matches"
+            className="px-4 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center gap-1.5"
+            title="Instant 1-Click mixed banker ticket"
           >
-            <i className="fa-solid fa-dice text-[13px]" />
+            <i className="fa-solid fa-dice" />
             <span>Surprise Me</span>
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* ── Main Navigation Tabs ─────────────────────────────────────────── */}
-      <div className="flex items-center justify-between border-b border-zinc-200/80 pb-3 flex-wrap gap-2">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('builder')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
-              activeTab === 'builder'
-                ? 'bg-zinc-950 text-[#dfff46] shadow-sm'
-                : 'bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200'
-            }`}
-          >
-            <i className="fa-solid fa-sliders" />
-            <span>Acca Builder & Conditions</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('singles')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 relative ${
-              activeTab === 'singles'
-                ? 'bg-zinc-950 text-[#dfff46] shadow-sm'
-                : 'bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200'
-            }`}
-          >
-            <i className="fa-solid fa-futbol" />
-            <span>Tonight's Matches & Singles</span>
-            {chosenPicks.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#dfff46] text-zinc-950 text-[10px] font-mono font-black ml-1">
-                {chosenPicks.length}
-              </span>
-            )}
-          </button>
+      {/* ── Control Box: Condition Selectors (Clean Light Design) ─────────── */}
+      <section className="bg-white border border-[#e3e9e5] rounded-[18px] p-5 sm:p-6 space-y-6 shadow-xs">
+        <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-3 flex-wrap gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-6 h-6 rounded-lg bg-[#183b2d] text-[#dfff46] flex items-center justify-center font-mono font-bold text-xs">
+              <i className="fa-solid fa-sliders text-[11px]" />
+            </span>
+            <h3 className="text-sm font-extrabold text-[#16201c] tracking-tight">
+              Configure Accumulator Parameters
+            </h3>
+          </div>
+          <span className="text-[11px] font-mono text-zinc-500">
+            {isLoadingLive ? 'Syncing SportyBet live lines…' : 'Live Feed Active · 100% Verified Fixtures'}
+          </span>
         </div>
 
-        <div className="text-[11px] font-mono text-zinc-500 hidden sm:block">
-          {chosenPicks.length > 0 ? (
-            <span>Slip Active: <b className="text-emerald-700">{chosenPicks.length} games</b> (@{combinedOdds.toFixed(2)}x)</span>
-          ) : (
-            <span>Select conditions or browse fixtures</span>
-          )}
+        {/* 1. Date & Timeframe Selector */}
+        <div className="space-y-2">
+          <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+            <span className="flex items-center gap-1.5">
+              <i className="fa-regular fa-calendar text-[#183b2d]" />
+              <span>Match Timeframe & Kickoff Horizon</span>
+            </span>
+            <span className="font-mono text-[10px] text-zinc-400 font-normal">Choose slate</span>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            {dateOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleDurationChange(opt.id)}
+                className={`p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
+                  duration === opt.id
+                    ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                    : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#22332a] border-[#e3e9e5]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-extrabold text-xs">
+                  <i className={`${opt.icon} ${duration === opt.id ? 'text-[#dfff46]' : opt.iconColor} text-xs`} />
+                  <span className="truncate">{opt.label}</span>
+                </div>
+                <div className={`text-[10px] font-mono mt-1 truncate ${duration === opt.id ? 'text-[#b4d4bd]' : 'text-zinc-500'}`}>
+                  {opt.sub}
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
 
-      {/* ── View 1: Tonight's Matches & Singles Explorer ────────────────── */}
-      {activeTab === 'singles' && (
-        <div className="space-y-4">
-          <EliteSinglesExplorer
-            allLivePicks={allLivePicks}
-            selectedPickIds={new Set(chosenPicks.map((p) => p.id))}
-            onTogglePick={handleTogglePickFromExplorer}
-            onInspectPick={(pick) => setInspectingPick(pick)}
-          />
+        {/* 2. SportyBet Official Categories Bar */}
+        <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
+          <div className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+            <span className="flex items-center gap-1.5">
+              <i className="fa-solid fa-layer-group text-[#183b2d]" />
+              <span>SportyBet Official Market Categories</span>
+            </span>
+            <span className="font-mono text-[10px] text-[#183b2d] font-bold">
+              {selectedSportyCategory === 'ALL' ? 'ALL Categories Active' : `${selectedSportyCategory} Active`}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {SPORTYBET_CATEGORIES_LIST.map((cat) => {
+              const isSelected = selectedSportyCategory === cat.id
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleSelectSportyCategory(cat.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border ${
+                    isSelected
+                      ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
+                      : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                  }`}
+                >
+                  <i className={`${cat.icon} text-[10px]`} />
+                  <span>{cat.label}</span>
+                  <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded ${isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                    {cat.badge}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
 
-          {/* Sticky Floating Slip Bar */}
-          {chosenPicks.length > 0 && (
-            <div className="fixed bottom-4 left-4 right-4 max-w-4xl mx-auto z-40 p-4 rounded-2xl bg-zinc-950/95 backdrop-blur-md border border-emerald-500/40 text-white shadow-2xl flex items-center justify-between gap-3 animate-in slide-in-from-bottom-4">
-              <div className="flex items-center gap-3">
-                <span className="w-9 h-9 rounded-xl bg-[#dfff46] text-zinc-950 flex items-center justify-center font-black text-sm shrink-0">
-                  {chosenPicks.length}
-                </span>
-                <div>
-                  <div className="text-xs font-black text-white">
-                    {chosenPicks.length} Match Selections in Slip
-                  </div>
-                  <div className="text-[11px] text-zinc-300 font-mono">
-                    Odds: <b className="text-[#dfff46]">@{combinedOdds.toFixed(2)}x</b> · Return: <b className="text-emerald-400">₦{potentialReturn.toLocaleString()}</b>
-                  </div>
+        {/* 3. Dynamic Competition Filter (100% Dynamic from live book) */}
+        <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
+          <div className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+            <span className="flex items-center gap-1.5">
+              <i className="fa-solid fa-trophy text-amber-500" />
+              <span>Competitions Active in Selected Slate</span>
+            </span>
+            <span className="font-mono text-[10px] text-[#183b2d] font-bold">
+              {selectedCompetitions.includes('ALL') ? 'All Active Leagues' : `${selectedCompetitions.length} Leagues Selected`}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap max-h-48 overflow-y-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => handleToggleCompetition('ALL')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                selectedCompetitions.includes('ALL')
+                  ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
+                  : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+              }`}
+            >
+              <i className="fa-solid fa-earth-africa text-xs" />
+              <span>All Active Leagues</span>
+            </button>
+            {discoveredCompetitions.map((comp) => {
+              const isSelected = selectedCompetitions.includes(comp.id) || selectedCompetitions.includes(comp.name)
+              const isBB = comp.name.includes('NBA') || comp.name.includes('NCAA')
+              return (
+                <button
+                  key={comp.id}
+                  type="button"
+                  onClick={() => handleToggleCompetition(comp.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                    isSelected
+                      ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs'
+                      : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                  }`}
+                >
+                  <i className={`${isBB ? 'fa-solid fa-basketball text-orange-500' : 'fa-solid fa-trophy text-amber-500'} text-xs`} />
+                  <span>{comp.name}</span>
+                  <span className={`text-[9px] font-mono px-1 rounded ${isSelected ? 'bg-white/20 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                    {comp.eventCount}
+                  </span>
+                  {isSelected && (
+                    <i className="fa-solid fa-check text-[9px] text-[#dfff46] ml-0.5" />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* 4. Ticket Strategy Mode: Target Multiplier vs Number of Games */}
+        <div className="pt-2 border-t border-[#e3e9e5] space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="text-xs font-bold text-[#35483f] flex items-center gap-1.5">
+              <i className="fa-solid fa-crosshairs text-blue-600" />
+              <span>Ticket Multiplier & Strategy</span>
+            </div>
+            <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-xl border border-zinc-200">
+              <button
+                type="button"
+                onClick={() => setUseTargetOdds(true)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                Target Multiplier (~{targetOdds}x)
+              </button>
+              <button
+                type="button"
+                onClick={() => setUseTargetOdds(false)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  !useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                Number of Games ({numGames} Legs)
+              </button>
+            </div>
+          </div>
+
+          {useTargetOdds ? (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { val: 2, label: '2x Double' },
+                  { val: 3, label: '3x Banker' },
+                  { val: 5, label: '5x Solid' },
+                  { val: 10, label: '10x Standard' },
+                  { val: 20, label: '20x Boom' },
+                  { val: 50, label: '50x Mega' },
+                  { val: 100, label: '100x Longshot' },
+                ].map((m) => (
+                  <button
+                    key={m.val}
+                    type="button"
+                    onClick={() => {
+                      setTargetOdds(m.val)
+                      setCustomOddsInput(String(m.val))
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      targetOdds === m.val
+                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
+                        : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                <div className="flex items-center gap-1 bg-[#f8faf8] border border-[#e3e9e5] rounded-xl px-2.5 py-1">
+                  <span className="text-xs text-zinc-500 font-mono">Custom:</span>
+                  <input
+                    type="number"
+                    min="1.5"
+                    max="500"
+                    step="0.5"
+                    value={customOddsInput}
+                    onChange={(e) => {
+                      setCustomOddsInput(e.target.value)
+                      const parsed = parseFloat(e.target.value)
+                      if (!isNaN(parsed) && parsed >= 1.2) setTargetOdds(parsed)
+                    }}
+                    className="w-16 bg-transparent text-xs font-mono font-bold text-zinc-950 focus:outline-none"
+                    placeholder="e.g. 25"
+                  />
+                  <span className="text-xs font-mono font-bold text-zinc-400">x</span>
                 </div>
               </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[3, 4, 5, 6, 8, 10, 12, 15, 20].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setNumGames(n)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      numGames === n
+                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
+                        : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                    }`}
+                  >
+                    {n} games
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
-              <div className="flex items-center gap-2">
+        {/* 5. Risk Strategy Profiles */}
+        <div className="pt-2 border-t border-[#e3e9e5] space-y-2">
+          <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+            <span className="flex items-center gap-1.5">
+              <i className="fa-solid fa-shield-halved text-[#183b2d]" />
+              <span>Risk Profile & Selection Confidence</span>
+            </span>
+            <span className="font-mono text-[10px] text-zinc-400 font-normal">
+              ~{currentRisk.minOdds.toFixed(2)}–{currentRisk.maxOdds.toFixed(2)}x per leg
+            </span>
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {([1, 2, 3] as RiskLevel[]).map((lvl) => {
+              const r = RISK_CONFIG[lvl]
+              const isSelected = riskLevel === lvl
+              return (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setRiskLevel(lvl)}
+                  className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                    isSelected
+                      ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                      : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#22332a] border-[#e3e9e5]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className={`text-[10px] font-mono font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                      isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-700'
+                    }`}>
+                      {r.tag}
+                    </span>
+                    <i className={`${r.icon} ${isSelected ? 'text-[#dfff46]' : r.color} text-sm`} />
+                  </div>
+                  <div className="font-black text-sm">{r.label}</div>
+                  <p className={`text-[11px] leading-relaxed ${isSelected ? 'text-[#c7d8cc]' : 'text-zinc-500'}`}>
+                    {r.desc}
+                  </p>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Primary Action Buttons */}
+        <div className="pt-3 border-t border-[#e3e9e5] flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="text-xs text-zinc-500 font-mono">
+            Est. Target: <b className="text-[#16201c] font-bold">{useTargetOdds ? `~${targetOdds}x` : `~${estimatedOdds.toFixed(2)}x`}</b>
+          </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={handleSurpriseMe}
+              disabled={isAnalyzing}
+              className="px-4 py-3.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+              title="Instant 1-Click Banker Acca"
+            >
+              <i className="fa-solid fa-dice text-sm" />
+              <span>Surprise Me</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRunAnalysisAndGenerate}
+              disabled={isAnalyzing}
+              className="flex-1 sm:flex-initial px-8 py-3.5 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-sm transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center justify-center gap-2"
+            >
+              {isAnalyzing ? (
+                <>
+                  <i className="fa-solid fa-circle-notch fa-spin text-sm" />
+                  <span>Analyzing Fixtures ({analysisProgress ? `${analysisProgress.current}/${analysisProgress.total}` : 'Processing…'})</span>
+                </>
+              ) : (
+                <>
+                  <i className="fa-solid fa-bolt text-sm text-[#dfff46]" />
+                  <span>Generate Accumulator</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Generated Selections Slip (Clean Light Card Design) ─────────── */}
+      {hasGenerated && (
+        <section className="space-y-4 animate-in fade-in duration-200">
+          {/* Slip Summary Header Card (Forest Green Accent) */}
+          <div className="p-6 rounded-[18px] bg-[#183b2d] text-white border border-[#2d5543] shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-[#2d5543] pb-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#dfff46] animate-pulse" />
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#dfff46]">
+                    Verified Selections Ticket
+                  </span>
+                </div>
+                <h3 className="text-xl sm:text-2xl font-extrabold text-white">
+                  {chosenPicks.length} Selections (@{combinedOdds.toFixed(2)}x Multiplier)
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('builder')}
-                  className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                  onClick={handleCopySummary}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5 border border-white/15"
                 >
-                  Review Slip
+                  <i className={`fa-solid ${copiedSummary ? 'fa-check text-[#dfff46]' : 'fa-copy'}`} />
+                  <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
                 </button>
+
                 <button
                   type="button"
                   onClick={handleGenerateRealBookingCode}
-                  disabled={isBooking}
-                  className="px-4 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-zinc-950 font-black text-xs transition-colors cursor-pointer shadow-sm flex items-center gap-1.5"
+                  disabled={isBooking || chosenPicks.length === 0}
+                  className="px-5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
                   <i className="fa-solid fa-ticket" />
                   <span>{isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
                 </button>
               </div>
             </div>
-          )}
-        </div>
-      )}
 
-      {/* ── View 2: Acca Builder & Conditions ────────────────────────────── */}
-      {activeTab === 'builder' && (
-        <>
-          {/* ── Control Box: Condition Selectors ── */}
-          <section className="card p-5 sm:p-6 space-y-5 bg-white border border-zinc-200/90 rounded-2xl shadow-xs">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3 flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <span className="w-6 h-6 rounded-lg bg-zinc-950 text-[#dfff46] flex items-center justify-center font-mono font-black text-xs">
-                  ⚡
-                </span>
-                <h3 className="text-sm font-black text-zinc-900 tracking-tight">
-                  Configure Your Weekend Boom Parameters
-                </h3>
+            {/* Key Numbers Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Total Multiplier</span>
+                <div className="text-xl sm:text-2xl font-mono font-black text-[#dfff46]">
+                  @{combinedOdds.toFixed(2)}x
+                </div>
               </div>
-              <span className="text-[11px] font-mono text-zinc-500">
-                {isLoadingLive ? 'Syncing SportyBet live lines…' : 'Live Feed Active · 100% Verified Fixtures'}
-              </span>
-            </div>
 
-            {/* 1. Date & Timeframe Selector */}
-            <div className="space-y-2">
-              <label className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span className="flex items-center gap-1.5">
-                  <i className="fa-regular fa-calendar text-emerald-600" />
-                  <span>Match Timeframe & Kickoff Horizon</span>
-                </span>
-                <span className="font-mono text-[10px] text-zinc-400 font-normal">Choose slate</span>
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                {dateOptions.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleDurationChange(opt.id as MatchDuration)}
-                    className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
-                      duration === opt.id
-                        ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs ring-1 ring-emerald-500/40'
-                        : opt.highlight
-                        ? 'bg-amber-50/50 hover:bg-amber-100/50 text-zinc-800 border-amber-300'
-                        : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200/80'
-                    }`}
-                  >
-                    <div className="font-black text-xs leading-tight truncate">{opt.label}</div>
-                    <div className={`text-[10px] font-mono mt-0.5 truncate ${duration === opt.id ? 'text-zinc-300' : 'text-zinc-400'}`}>
-                      {opt.sub}
-                    </div>
-                  </button>
-                ))}
+              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Estimated Return</span>
+                <div className="text-xl sm:text-2xl font-mono font-black text-emerald-400">
+                  ₦{potentialReturn.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Model Probability</span>
+                <div className="text-xl sm:text-2xl font-mono font-black text-white">
+                  {survivalProbability}%
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Stake Amount</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-[#b4d4bd]">₦</span>
+                  <input
+                    type="number"
+                    min="100"
+                    step="500"
+                    value={stake}
+                    onChange={(e) => setStake(Math.max(100, Number(e.target.value)))}
+                    className="w-20 bg-transparent text-sm sm:text-base font-mono font-bold text-white focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
 
-            {/* 2. SportyBet Official Categories Bar */}
-            <div className="space-y-2 pt-2 border-t border-zinc-100">
-              <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span className="flex items-center gap-1.5">
-                  <i className="fa-solid fa-layer-group text-emerald-600" />
-                  <span>SportyBet Official Market Categories</span>
-                </span>
-                <span className="font-mono text-[10px] text-emerald-700 font-bold">
-                  {selectedSportyCategory === 'ALL' ? 'ALL Categories Active' : `${selectedSportyCategory} Active`}
-                </span>
+            {/* Assembly Explanation */}
+            {assemblyResult && (
+              <div className="p-3 rounded-xl bg-[#0f271e]/50 border border-[#2d5543] text-xs text-[#c7d8cc] leading-relaxed">
+                <span className="font-bold text-[#dfff46] mr-1.5">Strategy Verdict:</span>
+                {assemblyResult.explanation}
               </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                {SPORTYBET_CATEGORIES_LIST.map((cat) => {
-                  const isSelected = selectedSportyCategory === cat.id
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => handleSelectSportyCategory(cat.id)}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border ${
-                        isSelected
-                          ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs ring-1 ring-emerald-500/40'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                      }`}
-                    >
-                      <i className={`${cat.icon} text-[10px]`} />
-                      <span>{cat.label}</span>
-                      <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded ${isSelected ? 'bg-zinc-800 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
-                        {cat.badge}
+            )}
+          </div>
+
+          {/* Individual Matches List */}
+          <div className="space-y-3">
+            {chosenPicks.map((pick, index) => {
+              const challenge = challengeResults[pick.id]
+              const isExpanded = !!expandedRationales[pick.id]
+              const analysis = analyzedFixtures.find(f => f.fixtureId === pick.eventId)
+              const isBB = pick.sport === 'basketball' || pick.league.includes('NBA') || pick.league.includes('NCAA')
+
+              return (
+                <div
+                  key={pick.id}
+                  className="p-5 rounded-2xl bg-white border border-[#e3e9e5] hover:border-[#b4d4bd] shadow-xs transition-all space-y-3"
+                >
+                  {/* Top Match Info Row */}
+                  <div className="flex items-center justify-between gap-2 border-b border-[#e3e9e5] pb-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#f8faf8] text-[#183b2d] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 border border-[#e3e9e5]">
+                        {index + 1}
                       </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* 3. Multi-Select Competition Filter */}
-            <div className="space-y-2 pt-2 border-t border-zinc-100">
-              <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span className="flex items-center gap-1.5">
-                  <i className="fa-solid fa-trophy text-amber-500" />
-                  <span>Elite Football Competitions (Multi-Select)</span>
-                </span>
-                <span className="font-mono text-[10px] text-emerald-700 font-bold">
-                  {selectedCompetitions.includes('ALL') ? 'All Elite Leagues Active' : `${selectedCompetitions.length} Leagues Selected`}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {COMPETITION_FILTERS.map((comp) => {
-                  const isSelected = selectedCompetitions.includes(comp.id)
-                  return (
-                    <button
-                      key={comp.id}
-                      type="button"
-                      onClick={() => handleToggleCompetition(comp.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
-                        isSelected
-                          ? 'bg-zinc-950 text-white border-zinc-950 shadow-xs ring-1 ring-emerald-500/40'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border-zinc-200'
-                      }`}
-                    >
-                      <span>{comp.icon}</span>
-                      <span>{comp.label}</span>
-                      {isSelected && comp.id !== 'ALL' && (
-                        <i className="fa-solid fa-check text-[9px] text-[#dfff46] ml-0.5" />
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* 4. Ticket Strategy Mode: Target Multiplier vs Number of Games */}
-            <div className="pt-2 border-t border-zinc-100 space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="text-xs font-bold text-zinc-700 flex items-center gap-1.5">
-                  <i className="fa-solid fa-crosshairs text-blue-600" />
-                  <span>Ticket Multiplier & Strategy</span>
-                </div>
-                <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-xl border border-zinc-200">
-                  <button
-                    type="button"
-                    onClick={() => setUseTargetOdds(true)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    Target Multiplier (~{targetOdds}x)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUseTargetOdds(false)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      !useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    Number of Games ({numGames} Legs)
-                  </button>
-                </div>
-              </div>
-
-              {useTargetOdds ? (
-                /* Mode A: Target Multiplier */
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[
-                      { val: 2, label: '2x Double' },
-                      { val: 3, label: '3x Banker' },
-                      { val: 5, label: '5x Solid' },
-                      { val: 10, label: '10x Standard' },
-                      { val: 20, label: '20x Boom' },
-                      { val: 50, label: '50x Mega' },
-                      { val: 100, label: '100x Longshot' },
-                    ].map((m) => (
-                      <button
-                        key={m.val}
-                        type="button"
-                        onClick={() => {
-                          setTargetOdds(m.val)
-                          setCustomOddsInput(String(m.val))
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                          targetOdds === m.val
-                            ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
-                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                    <div className="flex items-center gap-1 bg-zinc-50 border border-zinc-200 rounded-xl px-2.5 py-1">
-                      <span className="text-xs text-zinc-500 font-mono">Custom:</span>
-                      <input
-                        type="number"
-                        min="1.5"
-                        max="500"
-                        step="0.5"
-                        value={customOddsInput}
-                        onChange={(e) => {
-                          setCustomOddsInput(e.target.value)
-                          const parsed = parseFloat(e.target.value)
-                          if (!isNaN(parsed) && parsed >= 1.2) setTargetOdds(parsed)
-                        }}
-                        className="w-16 bg-transparent text-xs font-mono font-bold text-zinc-950 focus:outline-none"
-                        placeholder="e.g. 25"
-                      />
-                      <span className="text-xs font-mono font-bold text-zinc-400">x</span>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                /* Mode B: Number of Games */
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[3, 4, 5, 6, 8, 10, 12, 15, 20].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => setNumGames(n)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                          numGames === n
-                            ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
-                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                        }`}
-                      >
-                        {n} games
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 5. Risk Strategy Profiles */}
-            <div className="pt-2 border-t border-zinc-100 space-y-2">
-              <label className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span className="flex items-center gap-1.5">
-                  <i className="fa-solid fa-shield-halved text-emerald-600" />
-                  <span>Risk Profile & Selection Confidence</span>
-                </span>
-                <span className="font-mono text-[10px] text-zinc-400 font-normal">
-                  ~{currentRisk.minOdds.toFixed(2)}–{currentRisk.maxOdds.toFixed(2)}x per leg
-                </span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {([1, 2, 3] as RiskLevel[]).map((lvl) => {
-                  const r = RISK_CONFIG[lvl]
-                  const isSelected = riskLevel === lvl
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setRiskLevel(lvl)}
-                      className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
-                        isSelected
-                          ? 'bg-zinc-950 text-white border-zinc-950 shadow-sm ring-1 ring-emerald-500/50'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className={`text-[10px] font-mono font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                          isSelected ? 'bg-zinc-800 text-[#dfff46]' : 'bg-zinc-200 text-zinc-700'
-                        }`}>
-                          {r.tag}
+                      {isBB && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-bold shrink-0">
+                          <i className="fa-solid fa-basketball text-[9px]" />
+                          Basketball
                         </span>
-                        <i className={`${r.icon} ${r.color} text-sm`}></i>
-                      </div>
-                      <div className="font-black text-sm">{r.label}</div>
-                      <p className={`text-[11px] leading-relaxed ${isSelected ? 'text-zinc-300' : 'text-zinc-500'}`}>
-                        {r.desc}
-                      </p>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Primary Action Buttons */}
-            <div className="pt-3 border-t border-zinc-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-xs text-zinc-500 font-mono">
-                Est. Target Multiplier: <b className="text-zinc-950 font-bold">{useTargetOdds ? `~${targetOdds}x` : `~${estimatedOdds.toFixed(2)}x`}</b>
-              </div>
-
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={handleSurpriseMe}
-                  disabled={isAnalyzing}
-                  className="px-4 py-3.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-                  title="Instant 1-Click Banker Acca"
-                >
-                  <i className="fa-solid fa-dice text-sm" />
-                  <span>Surprise Me</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRunAnalysisAndGenerate}
-                  disabled={isAnalyzing}
-                  className="flex-1 sm:flex-initial px-8 py-3.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 text-[#dfff46] font-black text-sm transition-transform active:scale-95 cursor-pointer shadow-md flex items-center justify-center gap-2"
-                >
-                  {isAnalyzing ? (
-                    <>
-                      <i className="fa-solid fa-circle-notch fa-spin text-sm" />
-                      <span>Analyzing Fixtures ({analysisProgress ? `${analysisProgress.current}/${analysisProgress.total}` : 'Processing…'})</span>
-                    </>
-                  ) : (
-                    <>
-                      <i className="fa-solid fa-bolt text-sm text-[#dfff46]" />
-                      <span>Generate Weekend Boom Acca</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {/* ── Generated Selections Slip ─────────────────────────────────── */}
-          {hasGenerated && (
-            <section className="space-y-4 animate-in fade-in duration-200">
-              {/* Slip Summary Header Card */}
-              <div className="p-5 rounded-2xl bg-zinc-950 text-white border border-emerald-500/30 shadow-xl space-y-4">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400">
-                        Analyzed Accumulator Slip
+                      )}
+                      <span className="text-xs font-bold text-[#16201c] truncate">
+                        {pick.league}
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                        • {pick.kickoff}
                       </span>
                     </div>
-                    <h3 className="text-xl sm:text-2xl font-black text-white">
-                      {chosenPicks.length} Leg Master Ticket
-                    </h3>
-                  </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={handleCopySummary}
-                      className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                    >
-                      <i className={`fa-solid ${copiedSummary ? 'fa-check text-emerald-400' : 'fa-copy'}`} />
-                      <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleGenerateRealBookingCode}
-                      disabled={isBooking || chosenPicks.length === 0}
-                      className="px-5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-zinc-950 font-black text-xs transition-colors cursor-pointer shadow-sm flex items-center gap-1.5"
-                    >
-                      <i className="fa-solid fa-ticket" />
-                      <span>{isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Key Numbers Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3 bg-zinc-900/80 rounded-xl border border-zinc-800/80 space-y-0.5">
-                    <span className="text-[10px] font-mono text-zinc-400 uppercase">Combined Multiplier</span>
-                    <div className="text-xl sm:text-2xl font-mono font-black text-[#dfff46]">
-                      @{combinedOdds.toFixed(2)}x
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setInspectingPick(pick)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-600 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
+                      >
+                        <i className="fa-solid fa-chart-simple mr-1 text-emerald-600" />
+                        Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePick(pick.id)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+                        title="Remove game from ticket"
+                      >
+                        <i className="fa-solid fa-trash-can" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-zinc-900/80 rounded-xl border border-zinc-800/80 space-y-0.5">
-                    <span className="text-[10px] font-mono text-zinc-400 uppercase">Estimated Return</span>
-                    <div className="text-xl sm:text-2xl font-mono font-black text-emerald-400">
-                      ₦{potentialReturn.toLocaleString()}
+                  {/* Teams & Chosen Market */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <h4 className="text-base font-extrabold text-[#16201c] tracking-tight">
+                        {pick.homeTeam} <span className="font-normal text-xs text-zinc-400">vs</span> {pick.awayTeam}
+                      </h4>
+                      <div className="flex items-center gap-2 flex-wrap text-xs">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#eef5f1] text-[#183b2d] border border-[#c7ded0] font-mono font-bold text-[11px]">
+                          {pick.badgeLabel || 'Verified Play'}
+                        </span>
+                        <span className="text-zinc-700 font-bold">
+                          {pick.market}
+                        </span>
+                        <span className="text-zinc-400 text-[11px]">
+                          ({pick.marketName})
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center sm:flex-col items-end shrink-0">
+                      <span className="text-xl sm:text-2xl font-mono font-black text-[#16201c]">
+                        @{pick.odds.toFixed(2)}
+                      </span>
+                      <span className="text-[10px] font-mono font-bold text-[#183b2d]">
+                        {Math.round((pick.probability || 0.75) * 100)}% Model Chance
+                      </span>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-zinc-900/80 rounded-xl border border-zinc-800/80 space-y-0.5">
-                    <span className="text-[10px] font-mono text-zinc-400 uppercase">Model Survival Rate</span>
-                    <div className="text-xl sm:text-2xl font-mono font-black text-white">
-                      {survivalProbability}%
-                    </div>
+                  {/* Concise Pundit Breakdown */}
+                  <div className="p-3 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-relaxed">
+                    <span className="font-bold text-[#16201c] mr-1.5">Pundit Breakdown:</span>
+                    {pick.modelRationale || 'Form and tactical superiority favor this selection.'}
                   </div>
 
-                  <div className="p-3 bg-zinc-900/80 rounded-xl border border-zinc-800/80 space-y-0.5">
-                    <span className="text-[10px] font-mono text-zinc-400 uppercase">Stake Amount</span>
-                    <div className="flex items-center gap-1">
-                      <span className="text-xs text-zinc-400">₦</span>
-                      <input
-                        type="number"
-                        min="100"
-                        step="500"
-                        value={stake}
-                        onChange={(e) => setStake(Math.max(100, Number(e.target.value)))}
-                        className="w-20 bg-transparent text-sm sm:text-base font-mono font-bold text-white focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Assembly Explanation */}
-                {assemblyResult && (
-                  <div className="p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-300 leading-relaxed">
-                    <span className="font-bold text-[#dfff46] mr-1.5">Strategy Verdict:</span>
-                    {assemblyResult.explanation}
-                  </div>
-                )}
-              </div>
-
-              {/* Individual Matches List */}
-              <div className="space-y-3">
-                {chosenPicks.map((pick, index) => {
-                  const challenge = challengeResults[pick.id]
-                  const isExpanded = !!expandedRationales[pick.id]
-                  const analysis = analyzedFixtures.find(f => f.fixtureId === pick.eventId)
-
-                  return (
-                    <div
-                      key={pick.id}
-                      className="p-4 sm:p-5 rounded-2xl bg-white border border-zinc-200/90 shadow-xs hover:border-zinc-300 transition-all space-y-3"
-                    >
-                      {/* Top Match Info Row */}
-                      <div className="flex items-center justify-between gap-2 border-b border-zinc-100 pb-2.5">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-5 h-5 rounded-full bg-zinc-100 text-zinc-700 font-mono font-bold text-[11px] flex items-center justify-center shrink-0">
-                            {index + 1}
-                          </span>
-                          <span className="text-xs font-bold text-zinc-800 truncate">
-                            {pick.league}
-                          </span>
-                          <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                            • {pick.kickoff}
-                          </span>
+                  {/* AI Selection Challenger Alert */}
+                  {challenge && challenge.action === 'REPLACE' && challenge.recommendedAlternative && (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="space-y-0.5">
+                        <div className="font-bold flex items-center gap-1 text-amber-950">
+                          <i className="fa-solid fa-triangle-exclamation text-amber-600" />
+                          <span>Alternative Market Suggested:</span>
                         </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setInspectingPick(pick)}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-600 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
-                          >
-                            <i className="fa-solid fa-chart-simple mr-1 text-emerald-600" />
-                            Inspect
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemovePick(pick.id)}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
-                            title="Remove game from ticket"
-                          >
-                            <i className="fa-solid fa-trash-can" />
-                          </button>
+                        <div className="text-[11px] text-amber-800">
+                          {challenge.explanation}
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleApplySwap(pick.id, challenge.recommendedAlternative!)}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer shrink-0"
+                      >
+                        Swap to {challenge.recommendedAlternative.market} (@{challenge.recommendedAlternative.odds.toFixed(2)})
+                      </button>
+                    </div>
+                  )}
 
-                      {/* Teams & Chosen Market */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <h4 className="text-base font-extrabold text-zinc-950 tracking-tight">
-                            {pick.homeTeam} <span className="font-normal text-xs text-zinc-400">vs</span> {pick.awayTeam}
-                          </h4>
-                          <div className="flex items-center gap-2 flex-wrap text-xs">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[11px]">
-                              {pick.badgeLabel || 'Verified Play'}
-                            </span>
-                            <span className="text-zinc-600 font-semibold">
-                              {pick.market}
-                            </span>
-                            <span className="text-zinc-400 text-[11px]">
-                              ({pick.marketName})
-                            </span>
-                          </div>
-                        </div>
+                  {/* Alternatives Expander */}
+                  {analysis && analysis.alternativesConsidered && analysis.alternativesConsidered.length > 0 && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRationale(pick.id)}
+                        className="text-[11px] font-bold text-zinc-500 hover:text-zinc-800 flex items-center gap-1 cursor-pointer"
+                      >
+                        <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[9px]`} />
+                        <span>{isExpanded ? 'Hide' : 'View'} alternative markets for this game ({analysis.alternativesConsidered.length})</span>
+                      </button>
 
-                        <div className="flex items-center sm:flex-col items-end shrink-0">
-                          <span className="text-xl sm:text-2xl font-mono font-black text-zinc-950">
-                            @{pick.odds.toFixed(2)}
-                          </span>
-                          <span className="text-[10px] font-mono font-bold text-emerald-700">
-                            {Math.round((pick.probability || 0.75) * 100)}% Model Chance
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Football Pundit Rationale */}
-                      <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 text-xs text-zinc-700 leading-relaxed font-normal">
-                        <span className="font-bold text-zinc-900 mr-1.5">Pundit Breakdown:</span>
-                        {pick.modelRationale || 'Form and tactical superiority favor this selection.'}
-                      </div>
-
-                      {/* AI Selection Challenger Swap Alert (if alternative market recommended) */}
-                      {challenge && challenge.action === 'REPLACE' && challenge.recommendedAlternative && (
-                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2 flex-wrap">
-                          <div className="space-y-0.5">
-                            <div className="font-bold flex items-center gap-1 text-amber-950">
-                              <i className="fa-solid fa-triangle-exclamation text-amber-600" />
-                              <span>Alternative Market Suggested:</span>
+                      {isExpanded && (
+                        <div className="mt-2.5 space-y-1.5 pl-2 border-l-2 border-zinc-200">
+                          {analysis.alternativesConsidered.map((alt, aIdx) => (
+                            <div key={aIdx} className="text-xs text-zinc-600 flex items-center justify-between gap-2">
+                              <span>{alt.market} — <b>{alt.selection}</b> (@{alt.decimalOdds.toFixed(2)})</span>
+                              <span className="text-[10px] text-zinc-400 font-mono truncate">{alt.reasonNotChosen}</span>
                             </div>
-                            <div className="text-[11px] text-amber-800">
-                              {challenge.explanation}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleApplySwap(pick.id, challenge.recommendedAlternative!)}
-                            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer shrink-0"
-                          >
-                            Swap to {challenge.recommendedAlternative.market} (@{challenge.recommendedAlternative.odds.toFixed(2)})
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Alternatives Expander */}
-                      {analysis && analysis.alternativesConsidered && analysis.alternativesConsidered.length > 0 && (
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleRationale(pick.id)}
-                            className="text-[11px] font-bold text-zinc-500 hover:text-zinc-800 flex items-center gap-1 cursor-pointer"
-                          >
-                            <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[9px]`} />
-                            <span>{isExpanded ? 'Hide' : 'View'} alternative markets for this game ({analysis.alternativesConsidered.length})</span>
-                          </button>
-
-                          {isExpanded && (
-                            <div className="mt-2.5 space-y-1.5 pl-2 border-l-2 border-zinc-200">
-                              {analysis.alternativesConsidered.map((alt, aIdx) => (
-                                <div key={aIdx} className="text-xs text-zinc-600 flex items-center justify-between gap-2">
-                                  <span>{alt.market} — <b>{alt.selection}</b> (@{alt.decimalOdds.toFixed(2)})</span>
-                                  <span className="text-[10px] text-zinc-400 font-mono truncate">{alt.reasonNotChosen}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          ))}
                         </div>
                       )}
                     </div>
-                  )
-                })}
-              </div>
-
-              {/* Bottom Slip Action Bar */}
-              <div className="p-5 rounded-2xl bg-zinc-950 text-white border border-emerald-500/30 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs text-zinc-400 font-mono">
-                    Master Ticket Ready: <b className="text-white">{chosenPicks.length} Games</b> · Combined Multiplier: <b className="text-[#dfff46]">@{combinedOdds.toFixed(2)}x</b>
-                  </div>
-                  <div className="text-sm font-black text-emerald-400">
-                    ₦{stake.toLocaleString()} Stake → ₦{potentialReturn.toLocaleString()} Est. Return
-                  </div>
+                  )}
                 </div>
+              )
+            })}
+          </div>
 
-                <div className="flex items-center gap-2.5 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={handleCopySummary}
-                    className="flex-1 sm:flex-initial px-4 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 border border-zinc-800"
-                  >
-                    <i className={`fa-solid ${copiedSummary ? 'fa-check text-emerald-400' : 'fa-copy'}`} />
-                    <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleGenerateRealBookingCode}
-                    disabled={isBooking || chosenPicks.length === 0}
-                    className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-zinc-950 font-black text-xs transition-colors cursor-pointer shadow-sm flex items-center justify-center gap-2"
-                  >
-                    <i className="fa-solid fa-ticket text-sm" />
-                    <span>{isBooking ? 'Booking…' : '⚡ Get SportyBet Code'}</span>
-                  </button>
-                </div>
+          {/* Bottom Action Bar */}
+          <div className="p-5 rounded-[18px] bg-[#183b2d] text-white border border-[#2d5543] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>
+              <div className="text-xs text-[#b4d4bd] font-mono">
+                Accumulator: <b className="text-white">{chosenPicks.length} Selections</b> · Multiplier: <b className="text-[#dfff46]">@{combinedOdds.toFixed(2)}x</b>
               </div>
-            </section>
-          )}
-        </>
+              <div className="text-sm font-black text-emerald-400">
+                ₦{stake.toLocaleString()} Stake → ₦{potentialReturn.toLocaleString()} Est. Return
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleCopySummary}
+                className="flex-1 sm:flex-initial px-4 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 border border-white/20"
+              >
+                <i className={`fa-solid ${copiedSummary ? 'fa-check text-[#dfff46]' : 'fa-copy'}`} />
+                <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleGenerateRealBookingCode}
+                disabled={isBooking || chosenPicks.length === 0}
+                className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center justify-center gap-2"
+              >
+                <i className="fa-solid fa-ticket text-sm" />
+                <span>{isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* ── SportyBet Booking Code Modal ──────────────────────────────────── */}
@@ -1549,21 +1416,21 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/80 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
           onClick={() => setShowCodeModal(false)}
         >
           <div
-            className="card max-w-md w-full p-6 space-y-4 bg-white border border-zinc-200 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-200 relative"
+            className="max-w-md w-full p-6 space-y-4 bg-white border border-[#e3e9e5] rounded-3xl shadow-xl animate-in zoom-in-95 duration-200 relative"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+            <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-3">
               <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-xl bg-[#dfff46] text-zinc-950 flex items-center justify-center text-sm font-black">
+                <span className="w-8 h-8 rounded-xl bg-[#183b2d] text-[#dfff46] flex items-center justify-center text-sm font-black">
                   <i className="fa-solid fa-ticket" />
                 </span>
                 <div>
-                  <h3 className="text-base font-black text-zinc-950">SportyBet Booking Code</h3>
-                  <span className="text-[10px] font-mono text-zinc-400">Direct booking integration</span>
+                  <h3 className="text-base font-extrabold text-[#16201c]">SportyBet Booking Code</h3>
+                  <span className="text-[10px] font-mono text-zinc-400">Direct SportyBet integration</span>
                 </div>
               </div>
               <button
@@ -1576,21 +1443,21 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
             {isBooking ? (
               <div className="py-8 text-center space-y-3">
-                <i className="fa-solid fa-circle-notch fa-spin text-3xl text-zinc-900" />
+                <i className="fa-solid fa-circle-notch fa-spin text-3xl text-[#183b2d]" />
                 <div className="text-sm font-bold text-zinc-900">
                   Booking selections with SportyBet…
                 </div>
                 <p className="text-xs text-zinc-500">
-                  Connecting to SportyBet factsCenter to lock in your live code.
+                  Securing live SportyBet booking code for your accumulator.
                 </p>
               </div>
             ) : bookingCode ? (
               <div className="space-y-4">
-                <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-5 text-center space-y-1.5">
+                <div className="bg-[#f8faf8] border border-[#e3e9e5] rounded-2xl p-5 text-center space-y-1.5">
                   <span className="text-[10px] uppercase font-bold text-zinc-400 tracking-wider">
                     Booking Code
                   </span>
-                  <div className="text-4xl font-mono font-black tracking-widest text-zinc-950 select-all">
+                  <div className="text-4xl font-mono font-black tracking-widest text-[#16201c] select-all">
                     {bookingCode}
                   </div>
                   <span className="text-[11px] text-zinc-500 font-semibold block">
@@ -1601,9 +1468,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                 <div className="space-y-2">
                   <button
                     onClick={handleCopyCode}
-                    className="w-full py-3.5 px-4 bg-zinc-950 hover:bg-zinc-800 text-white font-black text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                    className="w-full py-3.5 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
                   >
-                    <i className={`fa-solid ${copiedCode ? 'fa-check text-emerald-400' : 'fa-copy'}`} />
+                    <i className={`fa-solid ${copiedCode ? 'fa-check' : 'fa-copy'}`} />
                     <span>{copiedCode ? 'Copied Code!' : 'Copy Booking Code'}</span>
                   </button>
 
@@ -1612,7 +1479,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       href={shareUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full py-3 px-4 bg-[#dfff46] hover:bg-[#d4f63c] text-zinc-950 font-black text-xs rounded-xl transition-all flex items-center justify-center gap-2 text-center shadow-xs"
+                      className="w-full py-3 px-4 bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-2 text-center shadow-xs"
                     >
                       <i className="fa-solid fa-arrow-up-right-from-square text-xs" />
                       <span>Open Direct on SportyBet</span>
@@ -1622,7 +1489,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   <button
                     type="button"
                     onClick={() => {
-                      const shareText = `🔥 Odds Factory Boom Accumulator on SportyBet!\nBooking Code: ${bookingCode}\nTotal Multiplier: @${combinedOdds.toFixed(2)}x\n${shareUrl || ''}`
+                      const shareText = `Odds Factory Accumulator on SportyBet!\nBooking Code: ${bookingCode}\nTotal Multiplier: @${combinedOdds.toFixed(2)}x\n${shareUrl || ''}`
                       window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`, '_blank')
                     }}
                     className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
@@ -1653,7 +1520,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     setShowCodeModal(false)
                     handleRunAnalysisAndGenerate()
                   }}
-                  className="w-full py-3 px-4 bg-zinc-950 hover:bg-zinc-900 text-[#dfff46] font-bold text-xs rounded-xl cursor-pointer"
+                  className="w-full py-3 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs rounded-xl cursor-pointer"
                 >
                   ↻ Re-Roll Fresh Active Games
                 </button>
