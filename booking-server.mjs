@@ -946,13 +946,26 @@ const server = http.createServer(async (req, res) => {
   }
 
     // ── POST /book — submit selections to SportyBet ───────────────────────────
-  if (req.method === 'POST' && req.url === '/book') {
+  if (req.method === 'POST' && (req.url === '/book' || req.url === '/api/book')) {
     try {
-      const { selections } = await readBody(req)
+      const body = await readBody(req)
+      const rawSelections = body.selections || body.outcomes || []
 
-      if (!Array.isArray(selections) || selections.length === 0) {
+      if (!Array.isArray(rawSelections) || rawSelections.length === 0) {
         throw new Error('No selections provided')
       }
+
+      const selections = rawSelections.map(s => {
+        const item = {
+          eventId: s.eventId,
+          marketId: String(s.marketId),
+          outcomeId: String(s.outcomeId),
+        }
+        if (s.specifier && String(s.specifier).trim() !== '') {
+          item.specifier = String(s.specifier).trim()
+        }
+        return item
+      })
 
       // Validate required fields on every selection
       const invalid = selections.filter(s => !s.eventId || !s.marketId || !s.outcomeId)

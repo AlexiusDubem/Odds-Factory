@@ -110,6 +110,29 @@ export const COMPETITION_FILTERS: CompOption[] = [
   { id: 'cups', label: 'Top European Cups', icon: '🏆' },
 ]
 
+export interface SportyBetCategoryItem {
+  id: string
+  label: string
+  shortLabel: string
+  icon: string
+  badge: string
+  desc: string
+  families: string[]
+}
+
+export const SPORTYBET_CATEGORIES_LIST: SportyBetCategoryItem[] = [
+  { id: 'ALL', label: 'ALL Markets', shortLabel: 'ALL', icon: 'fa-solid fa-layer-group', badge: 'FULL BOOK', desc: 'All high-conviction markets', families: ['ALL'] },
+  { id: 'MAIN', label: 'MAIN (1X2/DC)', shortLabel: 'MAIN', icon: 'fa-solid fa-star', badge: '1X2 / 2UP / DC', desc: '1X2, 2-Up Early Payout, Double Chance, Draw No Bet', families: ['match_result', 'double_chance', 'dnb'] },
+  { id: 'GOALS', label: 'GOALS (Over/GG)', shortLabel: 'GOALS', icon: 'fa-solid fa-futbol', badge: 'OVERS & GG', desc: 'Over 1.5, Over 2.5 Goals, Both Teams To Score (GG)', families: ['goals', 'btts'] },
+  { id: 'CORNERS', label: 'CORNERS', shortLabel: 'CORNERS', icon: 'fa-solid fa-flag', badge: 'CORNER LINES', desc: 'Corners Over 7.5, 8.5, 9.5, Match Corners', families: ['corners'] },
+  { id: 'HALF', label: 'HALF', shortLabel: 'HALF', icon: 'fa-solid fa-stopwatch', badge: '1ST / 2ND HALF', desc: '1st Half Double Chance, 1st Half Over 0.5', families: ['intervals_halves'] },
+  { id: 'TEAM', label: 'TEAM', shortLabel: 'TEAM', icon: 'fa-solid fa-shield', badge: 'TEAM TOTALS', desc: 'Home/Away Over 0.5/1.5, Team Clean Sheet', families: ['team_goals', 'cleansheet'] },
+  { id: 'SPECIAL', label: 'SPECIAL (2-UP)', shortLabel: 'SPECIAL', icon: 'fa-solid fa-bolt', badge: '2UP & COMBOS', desc: '2-Up Early Payout, Multi-Goals, Combos, Asian Handicap', families: ['match_result', 'goals', 'handicap'] },
+  { id: 'MATCH', label: 'MATCH COMBOS', shortLabel: 'MATCH', icon: 'fa-solid fa-fire', badge: 'RESULT COMBOS', desc: 'Match Result + Over Combos, Winning Margin', families: ['match_result', 'goals'] },
+  { id: 'BOOKING', label: 'BOOKING/CARDS', shortLabel: 'BOOKING', icon: 'fa-solid fa-clone', badge: 'CARDS', desc: 'Cards Over 3.5, Total Booking Points', families: ['cards_bookings'] },
+  { id: 'MINUTES', label: 'MINUTES', shortLabel: 'MINUTES', icon: 'fa-solid fa-clock-rotate-left', badge: 'TIME-BASED', desc: 'Goal before 30:00, 15-Minute Outcomes', families: ['intervals_halves'] },
+]
+
 export const MARKET_FAMILY_OPTIONS = [
   { id: 'ALL', label: 'All Punter Markets', icon: 'fa-solid fa-layer-group' },
   { id: 'match_result', label: '1X2 & 2UP Early Payout', icon: 'fa-solid fa-bolt' },
@@ -149,11 +172,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }, [])
 
   // ── User Selection Criteria ───────────────────────────────────────────────
-  const [duration, setDuration] = useState<MatchDuration>('today')
+  const [duration, setDuration] = useState<MatchDuration>('weekend')
+  const [selectedSportyCategory, setSelectedSportyCategory] = useState<string>('ALL')
   const [selectedCompetitions, setSelectedCompetitions] = useState<string[]>(['ALL'])
   const [selectedMarketFamilies, setSelectedMarketFamilies] = useState<string[]>(['ALL'])
   const [riskLevel, setRiskLevel] = useState<RiskLevel>(1)
-  const [useTargetOdds, setUseTargetOdds] = useState<boolean>(false)
+  const [useTargetOdds, setUseTargetOdds] = useState<boolean>(true)
   const [targetOdds, setTargetOdds] = useState<number>(10.0)
   const [customOddsInput, setCustomOddsInput] = useState<string>('10.0')
   const [numGames, setNumGames] = useState<number>(6)
@@ -180,20 +204,27 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [copiedSummary, setCopiedSummary] = useState(false)
 
   // ── Dynamic Date Helpers ──────────────────────────────────────────────────
-  const dateOptions = useMemo(() => {
+  interface DateOptionItem {
+    id: MatchDuration
+    label: string
+    sub: string
+    highlight?: boolean
+  }
+
+  const dateOptions = useMemo<DateOptionItem[]>(() => {
     const now = new Date()
     const todayStr = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
     const tomorrow = new Date(now.getTime() + 86400000)
     const tmrwStr = tomorrow.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
     return [
+      { id: 'weekend', label: `🔥 Big Weekend Slate`, sub: 'Fri – Sun European action', highlight: true },
       { id: 'today', label: `⚡ Today (${todayStr})`, sub: '<24 hrs kickoff' },
       { id: 'tomorrow', label: `🌅 Tomorrow (${tmrwStr})`, sub: 'Next calendar day' },
-      { id: 'today_tomorrow', label: `📅 Today & Tomorrow`, sub: '48h slate' },
+      { id: 'today_tomorrow', label: `📅 Today & Tomorrow`, sub: '48h combined slate' },
       { id: '3days', label: `🎯 Next 3 Days`, sub: 'Midweek & Weekend' },
-      { id: 'weekend', label: `🏆 Weekend Slate`, sub: 'Fri – Sun European action' },
       { id: '1week', label: `🗓️ 7-Day Longshot`, sub: 'Full week accumulator' },
-    ] as const
+    ]
   }, [])
 
   const currentRisk = RISK_CONFIG[riskLevel]
@@ -287,23 +318,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setSelectedCompetitions(next)
   }
 
-  const handleToggleMarketFamily = (familyId: string) => {
-    if (familyId === 'ALL') {
-      setSelectedMarketFamilies(['ALL'])
-      return
-    }
-
-    let updated = selectedMarketFamilies.filter(f => f !== 'ALL')
-    if (updated.includes(familyId)) {
-      updated = updated.filter(f => f !== familyId)
-    } else {
-      updated.push(familyId)
-    }
-
-    if (updated.length === 0) {
-      setSelectedMarketFamilies(['ALL'])
-    } else {
-      setSelectedMarketFamilies(updated)
+  const handleSelectSportyCategory = (catId: string) => {
+    setSelectedSportyCategory(catId)
+    const found = SPORTYBET_CATEGORIES_LIST.find((c) => c.id === catId)
+    if (found) {
+      setSelectedMarketFamilies(found.families)
     }
   }
 
@@ -667,35 +686,51 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setShareUrl(null)
     setShowCodeModal(true)
 
-    const outcomes = chosenPicks.map((p) => {
-      let specifier = p.specifier || ''
+    const selections = chosenPicks.map((p) => {
+      let specifier = p.specifier ? String(p.specifier).trim() : ''
       if (!specifier) {
-        const full = (p.marketName + ' ' + p.market).toLowerCase()
-        const m = full.match(/(\d+\.\d+)/)
-        if (m) {
-          specifier = `total=${m[1]}`
+        const mName = (p.marketName || '').toLowerCase()
+        if (mName.includes('over') || mName.includes('under') || mName.includes('corner') || mName.includes('handicap') || mName.includes('margin')) {
+          const full = (p.marketName + ' ' + p.market).toLowerCase()
+          const m = full.match(/(\d+\.\d+)/)
+          if (m) {
+            specifier = `total=${m[1]}`
+          }
         }
       }
-      return {
-        eventId: p.eventId,
+      const item: any = {
+        eventId: String(p.eventId),
         marketId: String(p.marketId),
         outcomeId: String(p.outcomeId),
-        specifier: specifier || '',
       }
+      if (specifier && specifier !== '') {
+        item.specifier = specifier
+      }
+      return item
     })
+
+    const payload = { selections, outcomes: selections, device: 'web', source: 'betslip' }
 
     try {
       let res = await fetch('/api/local/book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ outcomes }),
+        body: JSON.stringify(payload),
       }).catch(() => null)
 
       if (!res || !res.ok) {
         res = await fetch('/api/book', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ outcomes }),
+          body: JSON.stringify(payload),
+        }).catch(() => null)
+      }
+
+      if (!res || !res.ok) {
+        res = await fetch('/api/sportybet/orders/share', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
         }).catch(() => null)
       }
 
@@ -703,18 +738,20 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         res = await fetch('http://localhost:3001/book', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ outcomes }),
+          body: JSON.stringify(payload),
         }).catch(() => null)
       }
 
-      if (res && res.ok) {
-        const data = await res.json()
-        if (data.success && data.shareCode) {
-          setBookingCode(data.shareCode)
-          setShareUrl(data.shareUrl || `https://www.sportybet.com/ng/m/sport/football?shareCode=${data.shareCode}`)
+      if (res) {
+        const data = await res.json().catch(() => null)
+        const code = data?.shareCode || data?.data?.shareCode || data?.shareURL?.split('shareCode=')?.[1] || data?.data?.shareURL?.split('shareCode=')?.[1]
+        
+        if (code) {
+          setBookingCode(code)
+          setShareUrl(data.shareURL || data.data?.shareURL || data.shareUrl || `https://www.sportybet.com/ng/m/sport/football?shareCode=${code}`)
           return
         } else {
-          setBookingError(data.error || 'Failed to generate real SportyBet booking code')
+          setBookingError(data?.error || data?.message || data?.msg || 'SportyBet was unable to generate a booking code for these selections')
         }
       } else {
         setBookingError('SportyBet booking service temporarily unreachable. Try again.')
@@ -946,26 +983,29 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       {activeTab === 'builder' && (
         <>
           {/* ── Control Box: Condition Selectors ── */}
-          <section className="card p-5 space-y-5 bg-white border border-zinc-200/90 rounded-2xl shadow-xs">
+          <section className="card p-5 sm:p-6 space-y-5 bg-white border border-zinc-200/90 rounded-2xl shadow-xs">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3 flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-lg bg-zinc-950 text-[#dfff46] flex items-center justify-center font-mono font-black text-xs">
-                  01
+                  ⚡
                 </span>
                 <h3 className="text-sm font-black text-zinc-900 tracking-tight">
-                  Configure Your Match Conditions
+                  Configure Your Weekend Boom Parameters
                 </h3>
               </div>
               <span className="text-[11px] font-mono text-zinc-500">
-                {isLoadingLive ? 'Syncing SportyBet live lines…' : 'Engine Ready · All Top Competitions Active'}
+                {isLoadingLive ? 'Syncing SportyBet live lines…' : 'Live Feed Active · 100% Verified Fixtures'}
               </span>
             </div>
 
             {/* 1. Date & Timeframe Selector */}
             <div className="space-y-2">
               <label className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span>Match Timeframe & Slate</span>
-                <span className="font-mono text-[10px] text-zinc-400 font-normal">Choose kickoff day</span>
+                <span className="flex items-center gap-1.5">
+                  <i className="fa-regular fa-calendar text-emerald-600" />
+                  <span>Match Timeframe & Kickoff Horizon</span>
+                </span>
+                <span className="font-mono text-[10px] text-zinc-400 font-normal">Choose slate</span>
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                 {dateOptions.map((opt) => (
@@ -975,7 +1015,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     onClick={() => handleDurationChange(opt.id as MatchDuration)}
                     className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
                       duration === opt.id
-                        ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
+                        ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs ring-1 ring-emerald-500/40'
+                        : opt.highlight
+                        ? 'bg-amber-50/50 hover:bg-amber-100/50 text-zinc-800 border-amber-300'
                         : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200/80'
                     }`}
                   >
@@ -988,10 +1030,49 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
             </div>
 
-            {/* 2. Multi-Select Competition Filter */}
+            {/* 2. SportyBet Official Categories Bar */}
             <div className="space-y-2 pt-2 border-t border-zinc-100">
               <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span>Select Competitions (Multi-Select)</span>
+                <span className="flex items-center gap-1.5">
+                  <i className="fa-solid fa-layer-group text-emerald-600" />
+                  <span>SportyBet Official Market Categories</span>
+                </span>
+                <span className="font-mono text-[10px] text-emerald-700 font-bold">
+                  {selectedSportyCategory === 'ALL' ? 'ALL Categories Active' : `${selectedSportyCategory} Active`}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {SPORTYBET_CATEGORIES_LIST.map((cat) => {
+                  const isSelected = selectedSportyCategory === cat.id
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => handleSelectSportyCategory(cat.id)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border ${
+                        isSelected
+                          ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs ring-1 ring-emerald-500/40'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                      }`}
+                    >
+                      <i className={`${cat.icon} text-[10px]`} />
+                      <span>{cat.label}</span>
+                      <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded ${isSelected ? 'bg-zinc-800 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                        {cat.badge}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* 3. Multi-Select Competition Filter */}
+            <div className="space-y-2 pt-2 border-t border-zinc-100">
+              <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
+                <span className="flex items-center gap-1.5">
+                  <i className="fa-solid fa-trophy text-amber-500" />
+                  <span>Elite Football Competitions (Multi-Select)</span>
+                </span>
                 <span className="font-mono text-[10px] text-emerald-700 font-bold">
                   {selectedCompetitions.includes('ALL') ? 'All Elite Leagues Active' : `${selectedCompetitions.length} Leagues Selected`}
                 </span>
@@ -1021,53 +1102,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
             </div>
 
-            {/* 3. Multi-Select Allowed Market Families */}
-            <div className="space-y-2 pt-2 border-t border-zinc-100">
-              <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span>Allowed Betting Markets (Multi-Select)</span>
-                <span className="font-mono text-[10px] text-emerald-700 font-bold">
-                  {selectedMarketFamilies.includes('ALL') ? 'All Punter Markets Active' : `${selectedMarketFamilies.length} Families Selected`}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {MARKET_FAMILY_OPTIONS.map((opt) => {
-                  const isSelected = selectedMarketFamilies.includes(opt.id)
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleToggleMarketFamily(opt.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
-                        isSelected
-                          ? 'bg-emerald-900 text-emerald-100 border-emerald-700 shadow-xs ring-1 ring-emerald-400/40'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border-zinc-200'
-                      }`}
-                    >
-                      <i className={`${opt.icon} text-[10px]`} />
-                      <span>{opt.label}</span>
-                      {isSelected && opt.id !== 'ALL' && (
-                        <i className="fa-solid fa-check text-[9px] text-emerald-300 ml-0.5" />
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* 4. Ticket Mode: Target Multiplier vs Number of Games */}
+            {/* 4. Ticket Strategy Mode: Target Multiplier vs Number of Games */}
             <div className="pt-2 border-t border-zinc-100 space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="text-xs font-bold text-zinc-700">Ticket Strategy Mode</div>
+                <div className="text-xs font-bold text-zinc-700 flex items-center gap-1.5">
+                  <i className="fa-solid fa-crosshairs text-blue-600" />
+                  <span>Ticket Multiplier & Strategy</span>
+                </div>
                 <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-xl border border-zinc-200">
-                  <button
-                    type="button"
-                    onClick={() => setUseTargetOdds(false)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      !useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    Number of Games ({numGames} Legs)
-                  </button>
                   <button
                     type="button"
                     onClick={() => setUseTargetOdds(true)}
@@ -1077,48 +1119,45 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   >
                     Target Multiplier (~{targetOdds}x)
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseTargetOdds(false)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      !useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
+                    }`}
+                  >
+                    Number of Games ({numGames} Legs)
+                  </button>
                 </div>
               </div>
 
-              {!useTargetOdds ? (
-                /* Mode A: Number of Games */
+              {useTargetOdds ? (
+                /* Mode A: Target Multiplier */
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {[3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30].map((n) => (
+                    {[
+                      { val: 2, label: '2x Double' },
+                      { val: 3, label: '3x Banker' },
+                      { val: 5, label: '5x Solid' },
+                      { val: 10, label: '10x Standard' },
+                      { val: 20, label: '20x Boom' },
+                      { val: 50, label: '50x Mega' },
+                      { val: 100, label: '100x Longshot' },
+                    ].map((m) => (
                       <button
-                        key={n}
-                        type="button"
-                        onClick={() => setNumGames(n)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                          numGames === n
-                            ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
-                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                        }`}
-                      >
-                        {n} games
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                /* Mode B: Target Multiplier */
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[2, 3, 5, 10, 15, 20, 30, 50, 100].map((multiplier) => (
-                      <button
-                        key={multiplier}
+                        key={m.val}
                         type="button"
                         onClick={() => {
-                          setTargetOdds(multiplier)
-                          setCustomOddsInput(String(multiplier))
+                          setTargetOdds(m.val)
+                          setCustomOddsInput(String(m.val))
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                          targetOdds === multiplier
+                          targetOdds === m.val
                             ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
                             : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
                         }`}
                       >
-                        {multiplier}x Odds
+                        {m.label}
                       </button>
                     ))}
                     <div className="flex items-center gap-1 bg-zinc-50 border border-zinc-200 rounded-xl px-2.5 py-1">
@@ -1141,13 +1180,36 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     </div>
                   </div>
                 </div>
+              ) : (
+                /* Mode B: Number of Games */
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[3, 4, 5, 6, 8, 10, 12, 15, 20].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setNumGames(n)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          numGames === n
+                            ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
+                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                        }`}
+                      >
+                        {n} games
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
 
-            {/* 5. Risk Strategy Profiles (3 Honest Punter Profiles) */}
+            {/* 5. Risk Strategy Profiles */}
             <div className="pt-2 border-t border-zinc-100 space-y-2">
               <label className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                <span>Risk & Odds Strategy</span>
+                <span className="flex items-center gap-1.5">
+                  <i className="fa-solid fa-shield-halved text-emerald-600" />
+                  <span>Risk Profile & Selection Confidence</span>
+                </span>
                 <span className="font-mono text-[10px] text-zinc-400 font-normal">
                   ~{currentRisk.minOdds.toFixed(2)}–{currentRisk.maxOdds.toFixed(2)}x per leg
                 </span>
@@ -1185,30 +1247,43 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
             </div>
 
-            {/* Primary Action Button */}
+            {/* Primary Action Buttons */}
             <div className="pt-3 border-t border-zinc-100 flex flex-col sm:flex-row items-center justify-between gap-3">
               <div className="text-xs text-zinc-500 font-mono">
                 Est. Target Multiplier: <b className="text-zinc-950 font-bold">{useTargetOdds ? `~${targetOdds}x` : `~${estimatedOdds.toFixed(2)}x`}</b>
               </div>
 
-              <button
-                type="button"
-                onClick={handleRunAnalysisAndGenerate}
-                disabled={isAnalyzing}
-                className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 text-[#dfff46] font-black text-sm transition-transform active:scale-95 cursor-pointer shadow-md flex items-center justify-center gap-2"
-              >
-                {isAnalyzing ? (
-                  <>
-                    <i className="fa-solid fa-circle-notch fa-spin text-sm" />
-                    <span>Analyzing Fixtures ({analysisProgress ? `${analysisProgress.current}/${analysisProgress.total}` : 'Processing…'})</span>
-                  </>
-                ) : (
-                  <>
-                    <i className="fa-solid fa-wand-magic-sparkles text-sm" />
-                    <span>Generate Winning Accumulator</span>
-                  </>
-                )}
-              </button>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={handleSurpriseMe}
+                  disabled={isAnalyzing}
+                  className="px-4 py-3.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+                  title="Instant 1-Click Banker Acca"
+                >
+                  <i className="fa-solid fa-dice text-sm" />
+                  <span>Surprise Me</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRunAnalysisAndGenerate}
+                  disabled={isAnalyzing}
+                  className="flex-1 sm:flex-initial px-8 py-3.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 text-[#dfff46] font-black text-sm transition-transform active:scale-95 cursor-pointer shadow-md flex items-center justify-center gap-2"
+                >
+                  {isAnalyzing ? (
+                    <>
+                      <i className="fa-solid fa-circle-notch fa-spin text-sm" />
+                      <span>Analyzing Fixtures ({analysisProgress ? `${analysisProgress.current}/${analysisProgress.total}` : 'Processing…'})</span>
+                    </>
+                  ) : (
+                    <>
+                      <i className="fa-solid fa-bolt text-sm text-[#dfff46]" />
+                      <span>Generate Weekend Boom Acca</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -1431,6 +1506,39 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   )
                 })}
               </div>
+
+              {/* Bottom Slip Action Bar */}
+              <div className="p-5 rounded-2xl bg-zinc-950 text-white border border-emerald-500/30 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs text-zinc-400 font-mono">
+                    Master Ticket Ready: <b className="text-white">{chosenPicks.length} Games</b> · Combined Multiplier: <b className="text-[#dfff46]">@{combinedOdds.toFixed(2)}x</b>
+                  </div>
+                  <div className="text-sm font-black text-emerald-400">
+                    ₦{stake.toLocaleString()} Stake → ₦{potentialReturn.toLocaleString()} Est. Return
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={handleCopySummary}
+                    className="flex-1 sm:flex-initial px-4 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 border border-zinc-800"
+                  >
+                    <i className={`fa-solid ${copiedSummary ? 'fa-check text-emerald-400' : 'fa-copy'}`} />
+                    <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleGenerateRealBookingCode}
+                    disabled={isBooking || chosenPicks.length === 0}
+                    className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-zinc-950 font-black text-xs transition-colors cursor-pointer shadow-sm flex items-center justify-center gap-2"
+                  >
+                    <i className="fa-solid fa-ticket text-sm" />
+                    <span>{isBooking ? 'Booking…' : '⚡ Get SportyBet Code'}</span>
+                  </button>
+                </div>
+              </div>
             </section>
           )}
         </>
@@ -1510,6 +1618,18 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       <span>Open Direct on SportyBet</span>
                     </a>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shareText = `🔥 Odds Factory Boom Accumulator on SportyBet!\nBooking Code: ${bookingCode}\nTotal Multiplier: @${combinedOdds.toFixed(2)}x\n${shareUrl || ''}`
+                      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`, '_blank')
+                    }}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  >
+                    <i className="fa-brands fa-whatsapp text-sm" />
+                    <span>Share on WhatsApp</span>
+                  </button>
 
                   <button
                     onClick={handleSendToAudit}

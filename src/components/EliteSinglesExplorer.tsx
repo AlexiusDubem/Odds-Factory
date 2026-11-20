@@ -8,6 +8,19 @@ interface Props {
   onInspectPick: (pick: DailySurePick) => void
 }
 
+export const SPORTYBET_CATEGORIES_EXPLORER = [
+  { id: 'ALL', label: 'ALL Markets', icon: 'fa-solid fa-layer-group' },
+  { id: 'MAIN', label: 'MAIN (1X2/DC)', icon: 'fa-solid fa-star' },
+  { id: 'GOALS', label: 'GOALS (Over/GG)', icon: 'fa-solid fa-futbol' },
+  { id: 'CORNERS', label: 'CORNERS', icon: 'fa-solid fa-flag' },
+  { id: 'HALF', label: 'HALF', icon: 'fa-solid fa-stopwatch' },
+  { id: 'TEAM', label: 'TEAM', icon: 'fa-solid fa-shield' },
+  { id: 'SPECIAL', label: 'SPECIAL (2-UP)', icon: 'fa-solid fa-bolt' },
+  { id: 'MATCH', label: 'MATCH COMBOS', icon: 'fa-solid fa-fire' },
+  { id: 'BOOKING', label: 'BOOKING/CARDS', icon: 'fa-solid fa-clone' },
+  { id: 'MINUTES', label: 'MINUTES', icon: 'fa-solid fa-clock-rotate-left' },
+] as const
+
 export function EliteSinglesExplorer({
   allLivePicks,
   selectedPickIds,
@@ -16,6 +29,7 @@ export function EliteSinglesExplorer({
 }: Props) {
   const [searchQuery, setSearchQuery] = React.useState('')
   const [selectedLeagueFilter, setSelectedLeagueFilter] = React.useState<string>('ALL')
+  const [selectedCategory, setSelectedCategory] = React.useState<string>('ALL')
 
   // Group picks by fixture
   const fixtureGroups = useMemo(() => {
@@ -91,6 +105,25 @@ export function EliteSinglesExplorer({
       if (selectedLeagueFilter !== 'ALL' && g.league !== selectedLeagueFilter) {
         return false
       }
+      if (selectedCategory !== 'ALL') {
+        const cat = selectedCategory.toLowerCase()
+        const allFixturePicks = [g.bestPick, ...g.alternatives]
+        const hasMatchingMarket = allFixturePicks.some((p) => {
+          const mLower = (p.marketName + ' ' + p.market).toLowerCase()
+          const fLower = (p.marketFamily || '').toLowerCase()
+          if (cat === 'main') return fLower === 'match_result' || mLower.includes('1x2') || mLower.includes('double chance') || mLower.includes('2-up') || mLower.includes('2up')
+          if (cat === 'goals') return fLower === 'goals' || fLower === 'btts' || mLower.includes('over') || mLower.includes('under') || mLower.includes('gg')
+          if (cat === 'corners') return fLower === 'corners' || mLower.includes('corner')
+          if (cat === 'half') return fLower === 'intervals_halves' || mLower.includes('half') || mLower.includes('interval')
+          if (cat === 'team') return fLower === 'team_goals' || fLower === 'cleansheet' || mLower.includes('team') || mLower.includes('clean sheet')
+          if (cat === 'special') return mLower.includes('2-up') || mLower.includes('special') || mLower.includes('multi') || mLower.includes('combo') || fLower === 'handicap' || mLower.includes('handicap')
+          if (cat === 'match') return fLower === 'match_result' || mLower.includes('1x2') || mLower.includes('combo')
+          if (cat === 'booking') return fLower === 'cards_bookings' || mLower.includes('card') || mLower.includes('booking')
+          if (cat === 'minutes') return fLower === 'intervals_halves' || mLower.includes('minute') || mLower.includes('before')
+          return true
+        })
+        if (!hasMatchingMarket) return false
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         return (
@@ -100,7 +133,7 @@ export function EliteSinglesExplorer({
       }
       return true
     })
-  }, [fixtureGroups, selectedLeagueFilter, searchQuery])
+  }, [fixtureGroups, selectedLeagueFilter, selectedCategory, searchQuery])
 
   const hasUCL = useMemo(() => {
     return fixtureGroups.some((g) => g.league?.toLowerCase().includes('champions league'))
@@ -160,6 +193,34 @@ export function EliteSinglesExplorer({
               Clear
             </button>
           )}
+        </div>
+
+        {/* SportyBet Category Tabs */}
+        <div className="pt-2 border-t border-zinc-100 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-bold text-zinc-600">
+            <span>SportyBet Market Categories</span>
+            <span className="font-mono text-[10px] text-emerald-700">{selectedCategory} Active</span>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {SPORTYBET_CATEGORIES_EXPLORER.map((cat) => {
+              const active = selectedCategory === cat.id
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 border ${
+                    active
+                      ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
+                      : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border-zinc-200'
+                  }`}
+                >
+                  <i className={`${cat.icon} text-[10px]`} />
+                  <span>{cat.label}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         {/* League Chips */}

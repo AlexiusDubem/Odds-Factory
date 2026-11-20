@@ -477,16 +477,16 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     }
 
     try {
-      // Waterfall booking: Local Playwright -> Vercel Serverless /api/book -> Localhost:3001
+      // Waterfall booking: Local Playwright -> Vercel Serverless /api/book -> Direct Dev Proxy -> Localhost:3001
       let res = null;
-      const endpoints = ['/api/local/book', '/api/book', 'http://localhost:3001/book'];
+      const endpoints = ['/api/local/book', '/api/book', '/api/sportybet/orders/share', 'http://localhost:3001/book'];
 
       for (const ep of endpoints) {
         try {
           const r = await fetch(ep, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ selections }),
+            body: JSON.stringify({ selections, device: 'web', source: 'betslip' }),
           });
           if (r.ok) {
             res = r;
@@ -500,10 +500,11 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
       }
 
       const data = await res.json()
+      const shareCode = data.shareCode || data.data?.shareCode
 
-      if (data.success && data.shareCode) {
-        setGeneratedCode(data.shareCode)
-        toast('success', 'Code Generated!', `Your optimised booking code is ready: ${data.shareCode}`)
+      if (shareCode) {
+        setGeneratedCode(shareCode)
+        toast('success', 'Code Generated!', `Your optimised booking code is ready: ${shareCode}`)
       } else {
         // SportyBet rejected — show their actual reason
         const reason = data.message || `SportyBet error code: ${data.bizCode ?? 'unknown'}`

@@ -11,10 +11,32 @@ export function validateSelections(selections) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
   
-  const { selections, device = 'web', source = 'betslip' } = req.body || {};
-  if (!selections || !Array.isArray(selections) || selections.length === 0) {
+  let body = req.body || {};
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      body = {};
+    }
+  }
+
+  const rawSelections = body.selections || body.outcomes || [];
+  const { device = 'web', source = 'betslip' } = body;
+  if (!rawSelections || !Array.isArray(rawSelections) || rawSelections.length === 0) {
     return res.status(400).json({ error: 'No valid selections provided' });
   }
+
+  const selections = rawSelections.map(s => {
+    const item = {
+      eventId: String(s.eventId),
+      marketId: String(s.marketId),
+      outcomeId: String(s.outcomeId),
+    };
+    if (s.specifier && String(s.specifier).trim() !== '') {
+      item.specifier = String(s.specifier).trim();
+    }
+    return item;
+  });
 
   const validation = validateSelections(selections);
   if (!validation.isValid) {
@@ -49,13 +71,15 @@ export default async function handler(req, res) {
       });
     }
 
-    return res.status(response.status || 400).json({
+    const errorMsg = data?.message || data?.msg || data?.bizCode ? `SportyBet error (${data?.bizCode}): ${data?.message || 'Rejected selections'}` : 'SportyBet could not book these selections';
+    return res.status(response.status >= 200 && response.status < 300 ? 200 : response.status || 400).json({
       success: false,
-      error: data?.message || data?.msg || 'SportyBet could not book these selections',
+      error: errorMsg,
+      message: errorMsg,
       raw: data
     });
   } catch (error) {
     console.error('Book error:', error);
-    return res.status(500).json({ error: 'Failed to fetch from SportyBet' });
+    return res.status(500).json({ error: 'Failed to fetch from SportyBet: ' + (error?.message || 'Network error') });
   }
 }

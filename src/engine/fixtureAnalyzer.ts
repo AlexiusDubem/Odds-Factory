@@ -113,7 +113,7 @@ export interface TargetOddsAssemblyResult {
 }
 
 /**
- * Checks if a market belongs to any of the user's allowed families.
+ * Checks if a market belongs to any of the user's allowed families or SportyBet categories.
  */
 export function isMarketFamilyAllowed(marketFamily: string, marketName: string, allowedFamilies: string[]): boolean {
   if (allowedFamilies.includes('ALL') || allowedFamilies.length === 0) return true
@@ -123,37 +123,77 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
 
   for (const allowed of allowedFamilies) {
     const a = allowed.toLowerCase()
-    if (a === 'goals' && (famLower === 'goals' || nameLower.includes('over') || nameLower.includes('under') || nameLower.includes('goal'))) {
+    if (a === 'all') return true
+
+    // SportyBet "MAIN" category: 1X2, Double Chance, DNB, 2-Up
+    if ((a === 'main' || a === 'match_result') && (
+      famLower === 'match_result' || famLower === 'double_chance' || famLower === 'dnb' ||
+      nameLower.includes('1x2') || nameLower.includes('winner') || nameLower.includes('2-up') ||
+      nameLower.includes('double chance') || nameLower.includes('draw no bet')
+    )) {
       return true
     }
-    if (a === 'btts' && (famLower === 'btts' || nameLower.includes('btts') || nameLower.includes('gg') || nameLower.includes('both teams'))) {
+
+    // SportyBet "GOALS" category: Over/Under, BTTS/GG, Total Goals
+    if ((a === 'goals' || a === 'btts') && (
+      famLower === 'goals' || famLower === 'btts' ||
+      nameLower.includes('over') || nameLower.includes('under') || nameLower.includes('goal') ||
+      nameLower.includes('btts') || nameLower.includes('gg') || nameLower.includes('both teams')
+    )) {
       return true
     }
-    if (a === 'match_result' && (famLower === 'match_result' || nameLower.includes('1x2') || nameLower.includes('winner') || nameLower.includes('2-up'))) {
-      return true
-    }
-    if (a === 'double_chance' && (famLower === 'double_chance' || famLower === 'match_result') && (nameLower.includes('double chance') || nameLower.includes('1x') || nameLower.includes('x2') || nameLower.includes('12'))) {
-      return true
-    }
-    if (a === 'dnb' && (famLower === 'dnb' || nameLower.includes('draw no bet') || nameLower.includes('dnb'))) {
-      return true
-    }
-    if (a === 'handicap' && (famLower === 'handicap' || nameLower.includes('handicap') || nameLower.includes('ah'))) {
-      return true
-    }
-    if (a === 'team_goals' && (famLower === 'team_goals' || nameLower.includes('team total') || nameLower.includes('home over') || nameLower.includes('away over'))) {
-      return true
-    }
-    if (a === 'cleansheet' && (famLower === 'cleansheet' || nameLower.includes('clean sheet'))) {
-      return true
-    }
+
+    // SportyBet "CORNERS" category
     if (a === 'corners' && (famLower === 'corners' || nameLower.includes('corner'))) {
       return true
     }
-    if (a === 'cards_bookings' && (famLower === 'cards_bookings' || nameLower.includes('card') || nameLower.includes('booking'))) {
+
+    // SportyBet "HALF" category
+    if ((a === 'half' || a === 'intervals_halves') && (
+      famLower === 'intervals_halves' || nameLower.includes('half') || nameLower.includes('interval')
+    )) {
       return true
     }
-    if (a === 'intervals_halves' && (famLower === 'intervals_halves' || nameLower.includes('half') || nameLower.includes('interval'))) {
+
+    // SportyBet "TEAM" category
+    if ((a === 'team' || a === 'team_goals' || a === 'cleansheet') && (
+      famLower === 'team_goals' || famLower === 'cleansheet' ||
+      nameLower.includes('team') || nameLower.includes('home over') || nameLower.includes('away over') || nameLower.includes('clean sheet')
+    )) {
+      return true
+    }
+
+    // SportyBet "SPECIAL" category: 2-UP, Multi-Goals, Combos, Asian Handicap
+    if (a === 'special' && (
+      nameLower.includes('2-up') || nameLower.includes('2up') || nameLower.includes('special') ||
+      nameLower.includes('combo') || nameLower.includes('multi') || famLower === 'handicap' || nameLower.includes('handicap')
+    )) {
+      return true
+    }
+
+    // SportyBet "MATCH" category: Result Combos, Margins
+    if (a === 'match' && (
+      famLower === 'match_result' || nameLower.includes('1x2') || nameLower.includes('margin') || nameLower.includes('combo')
+    )) {
+      return true
+    }
+
+    // SportyBet "BOOKING" category: Cards
+    if ((a === 'booking' || a === 'cards_bookings') && (
+      famLower === 'cards_bookings' || nameLower.includes('card') || nameLower.includes('booking')
+    )) {
+      return true
+    }
+
+    // SportyBet "MINUTES" category: 15-minute / time intervals
+    if ((a === 'minutes' || a === 'intervals_halves') && (
+      famLower === 'intervals_halves' || nameLower.includes('minute') || nameLower.includes('before') || nameLower.includes('interval')
+    )) {
+      return true
+    }
+
+    // Direct matches
+    if (famLower === a || nameLower.includes(a)) {
       return true
     }
   }
