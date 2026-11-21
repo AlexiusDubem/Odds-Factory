@@ -969,6 +969,9 @@ export type MarketFamily =
   | 'cards_bookings'
   | 'intervals_halves'
   | 'cleansheet'
+  | 'team_goals'
+  | 'asian_goals'
+  | 'other'
 
 export interface DiscoveredCompetition {
   id: string

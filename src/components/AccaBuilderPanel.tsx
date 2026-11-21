@@ -330,7 +330,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         group.find(p => p.marketId === '60100' && p.odds <= 1.85),
         group.find(p => p.marketId === '1' && p.odds >= 1.25 && p.odds <= 1.75),
         group.find(p => p.marketId === '10' && p.odds >= 1.22 && p.odds <= 1.65),
+        group.find(p => (p.badgeLabel?.includes('Asian Over') || p.market.toLowerCase().includes('asian over')) && p.odds >= 1.20 && p.odds <= 1.95),
+        group.find(p => (p.badgeLabel?.includes('Team Goals') || p.marketFamily === 'team_goals' || p.marketId === '19' || p.marketId === '20') && p.odds >= 1.20 && p.odds <= 1.85),
         group.find(p => p.market.includes('Over 1.5') && p.odds >= 1.20),
+        group.find(p => p.market.includes('Over 2.5') && p.odds >= 1.40 && p.odds <= 2.20),
         group.find(p => p.marketFamily === 'corners' && p.odds >= 1.25 && p.odds <= 1.70),
         group.find(p => p.marketFamily === 'btts' && p.odds >= 1.35 && p.odds <= 1.80),
         group.find(p => p.sport === 'basketball' && p.odds >= 1.25 && p.odds <= 1.85),
@@ -448,12 +451,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           if (raw.sport === 'basketball' || raw.league.includes('NBA') || raw.league.includes('NCAA')) {
             badge = raw.marketId === '219' ? 'Basketball Moneyline' : 'Points Over'
           } else if (raw.marketId === '60100') badge = '2UP Early Payout'
+          else if (raw.badgeLabel?.includes('Asian Over')) badge = raw.badgeLabel
+          else if (raw.badgeLabel?.includes('Team Goals') || raw.marketId === '19' || raw.marketId === '20') badge = raw.badgeLabel || 'Individual Team Goals'
           else if (raw.marketId === '10') badge = 'Double Chance'
           else if (raw.marketFamily === 'corners') badge = 'Corners Play'
           else if (raw.marketFamily === 'btts') badge = 'BTTS Signal'
           else if (f.chosenMarket?.selection.includes('Over 1.5')) badge = 'Over 1.5 Goals'
           else if (f.chosenMarket?.selection.includes('Over 2.5')) badge = 'Over 2.5 Goals'
-          else if (raw.marketId === '1') badge = 'Match Winner'
+          else if (raw.marketId === '1') badge = '1X2 Straight Win'
 
           return {
             ...raw,

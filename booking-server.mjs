@@ -356,8 +356,7 @@ const server = http.createServer(async (req, res) => {
       console.log(`📡 Fetching real live fixtures from SportyBet for duration: ${durationParam} (timeline=${timeline}, maxHours=${maxHours})...`)
 
       const ACTIVE_MARKET_IDS = [
-        1, 10, 11, 14, 15, 16, 18, 20, 21, 26, 28, 29, 30, 31, 36,
-        60, 63, 100, 101, 150, 160, 165, 166, 169, 170, 171, 172, 175, 180, 60100
+        1, 10, 11, 16, 18, 19, 20, 29, 30, 36, 60, 63, 166, 60100
       ].join('%2C')
 
       const fetchTournaments = async (queryTimeline, extraParams = '') => {
@@ -605,9 +604,35 @@ const server = http.createServer(async (req, res) => {
       }
 
 
-      function buildPunterRationale(marketName, outcomeDesc, home, away, league, odds) {
+      function buildPunterRationale(marketName, outcomeDesc, home, away, league, odds, sport = 'football', specifier = '') {
+        if (sport === 'basketball') {
+          const mLower = marketName.toLowerCase()
+          const oLower = outcomeDesc.toLowerCase()
+          if (mLower.includes('winner') || mLower.includes('219')) {
+            const favored = oLower.includes('home') ? home : away
+            return `${favored} brings higher offensive rating and transition scoring; backed for straight victory including overtime.`
+          }
+          if (mLower.includes('over') || oLower.includes('over')) {
+            return `Fast-paced transition matchup with high shot volume; total points projected to clear the market line.`
+          }
+          return `${home} vs ${away} (${league}): Strong offensive rhythm and pace favor ${outcomeDesc} @${odds.toFixed(2)}.`
+        }
+
         const mLower = marketName.toLowerCase()
         const oLower = outcomeDesc.toLowerCase()
+
+        // Asian Over 2 or Asian Over 3
+        if (specifier === 'total=2' || specifier === 'total=3' || oLower.includes('asian over') || (oLower.includes('over') && (specifier === 'total=1' || specifier === 'total=2' || specifier === 'total=3'))) {
+          const tot = specifier.replace('total=', '') || '2'
+          return `High-tempo encounter with clinical forward lines; Asian Over ${tot} offers elite value with a full refund if exactly ${tot} goals are scored.`
+        }
+
+        // Individual Team Goals (Home/Away Over 0.5, 1.5)
+        if (mLower.includes('over/under') && (mLower.includes(home.toLowerCase()) || mLower.includes(away.toLowerCase()) || oLower.includes('team goal'))) {
+          const team = mLower.includes(away.toLowerCase()) ? away : home
+          const tot = specifier.replace('total=', '') || '0.5'
+          return `${team} averages consistent goal-scoring volume in this competition; strongly backed to score over ${tot} team goals.`
+        }
 
         if (mLower.includes('2-up') || mLower.includes('2up') || mLower.includes('60100')) {
           const favored = oLower.includes('1') || oLower.includes('home') ? home : away
@@ -622,11 +647,14 @@ const server = http.createServer(async (req, res) => {
           }
           return `Both ${home} and ${away} play high-tempo attacking football with low draw propensity; Double Chance (12) guarantees a win if either side takes all three points.`
         }
-        if (oLower.includes('over 1.5') || (mLower.includes('over/under') && oLower.includes('over') && oLower.includes('1.5'))) {
-          return `Both ${home} and ${away} display positive transitional play with regular goal creation; Over 1.5 is an elite accumulator foundation.`
+        if (oLower.includes('over 1.5') || (mLower.includes('over/under') && oLower.includes('over') && (oLower.includes('1.5') || specifier === 'total=1.5'))) {
+          return `Both ${home} and ${away} average strong chance creation with high transitional pace; Over 1.5 is an elite accumulator banker.`
         }
-        if (oLower.includes('over 2.5') || (mLower.includes('over/under') && oLower.includes('over') && oLower.includes('2.5'))) {
-          return `High-octane attacking profiles: clinical frontlines meeting vulnerable transition defenses point toward a high-scoring encounter.`
+        if (oLower.includes('over 2.5') || (mLower.includes('over/under') && oLower.includes('over') && (oLower.includes('2.5') || specifier === 'total=2.5'))) {
+          return `High-intensity offensive clash between clinical frontlines and vulnerable transition defenses.`
+        }
+        if (oLower.includes('over 0.5') || specifier === 'total=0.5') {
+          return `Dominant offensive metrics point to an early breakthrough; Over 0.5 is an ultra-safe banker foundation.`
         }
         if (mLower.includes('both teams to score') || mLower.includes('gg') || mLower.includes('btts')) {
           return `Both sides feature productive goal-scorers alongside consistent lapses on set-piece defense; BTTS carries high probability.`
@@ -640,35 +668,33 @@ const server = http.createServer(async (req, res) => {
         }
         return `${home} vs ${away} in ${league}: Recent form and tactical balance strongly validate ${outcomeDesc} @${odds.toFixed(2)}.`
       }
+
       function getMarketFamily(marketId, desc = '') {
         const idNum = parseInt(marketId, 10)
         const d = desc.toLowerCase()
 
-        if (idNum === 1 || idNum === 60100 || idNum === 10 || idNum === 11 || idNum === 2 || idNum === 15) {
+        if (idNum === 1 || idNum === 60100 || idNum === 11 || idNum === 2 || idNum === 60 || idNum === 219) {
           return 'match_result'
         }
-        if (idNum === 29) {
-          return 'btts'
+        if (idNum === 10 || idNum === 63) {
+          return 'double_chance'
         }
-        if (idNum === 14 || idNum === 16 || idNum === 65) {
-          return 'handicap'
+        if (idNum === 19 || idNum === 20 || d.includes('team') && d.includes('over/under')) {
+          return 'team_goals'
         }
-        if (idNum === 166 || idNum === 165 || idNum === 169 || idNum === 170 || idNum === 171 || idNum === 172 || idNum === 175 || idNum === 180 || d.includes('corner')) {
-          return 'corners'
-        }
-        if (idNum === 150 || idNum === 160 || d.includes('booking') || d.includes('card') || d.includes('sending off')) {
-          return 'cards_bookings'
-        }
-        if (idNum === 31 || d.includes('clean sheet')) {
-          return 'cleansheet'
-        }
-        if (idNum === 60 || idNum === 63 || idNum === 100 || idNum === 101 || d.includes('1st half') || d.includes('interval')) {
-          return 'intervals_halves'
-        }
-        if (idNum === 18 || idNum === 36 || idNum === 20 || idNum === 21 || idNum === 26 || idNum === 28 || idNum === 30 || d.includes('over') || d.includes('under') || d.includes('goal')) {
+        if (idNum === 18) {
           return 'goals'
         }
-        return 'match_result'
+        if (idNum === 29 || idNum === 30 || idNum === 36) {
+          return 'btts'
+        }
+        if (idNum === 166) {
+          return 'corners'
+        }
+        if (idNum === 16 || idNum === 14 || idNum === 65) {
+          return 'handicap'
+        }
+        return 'goals'
       }
 
       const extractedPicks = []
@@ -805,30 +831,46 @@ const server = http.createServer(async (req, res) => {
               if (!odds || isNaN(odds) || odds < 1.05 || odds > 2.50) continue
 
               const prob = parseFloat(o.probability) || 1 / odds
-              const oDesc = o.desc || ''
+              const oDesc = (o.desc || '').trim()
+              const oLower = oDesc.toLowerCase()
+              const mLower = mDesc.toLowerCase()
 
-              // Strictly exclude ALL Under markets! Normal punters bet on positive action (Overs, Wins, DC, GG, Corners)
-              const isUnderMarket = oDesc.toLowerCase().includes('under') || mDesc.toLowerCase().includes('under')
-              if (isUnderMarket) {
-                continue
-              }
-              if (odds < 1.20) {
-                continue
-              }
-
-              // Strictly exclude obscure handicaps, cleansheets, and booking traps
-              if (family === 'handicap' || family === 'cleansheet' || family === 'cards_bookings' || family === 'intervals_halves' ||
-                  mDesc.toLowerCase().includes('handicap') || oDesc.toLowerCase().includes('handicap') ||
-                  mDesc.toLowerCase().includes('draw no bet') || oDesc.toLowerCase().includes('dnb')) {
+              // Strictly exclude ALL Under outcomes!
+              if (oLower.includes('under') || oLower === 'u') {
                 continue
               }
 
+              // Strictly exclude coin-toss lottery or micro-interval traps
+              if (
+                mLower.includes('odd/even') ||
+                mLower.includes('last corner') ||
+                mLower.includes('exact corner') ||
+                mLower.includes('corner range') ||
+                mLower.includes('booking') ||
+                mLower.includes('card') ||
+                mLower.includes('sending off') ||
+                mLower.includes('minute') ||
+                mLower.includes('interval') ||
+                mLower.includes('clean sheet')
+              ) {
+                continue
+              }
+
+              // For basketball, only allow Market 219 (Winner) and Market 18 (Over points)
+              if (isBasketball) {
+                if (mId !== '219' && mId !== '18') continue
+              }
+
+              // ── Normalization & Tier Classification ──────────────────────────
               let riskTier = 3
-              if (prob >= 0.75 && odds <= 1.30) {
+              if (mId === '1' && String(o.id) === '3' && odds < 1.70) {
+                riskTier = 3
+              }
+              if (prob >= 0.75 && odds <= 1.35 && !(mId === '1' && String(o.id) === '3')) {
                 riskTier = 1
-              } else if (prob >= 0.60 && odds <= 1.65) {
+              } else if (prob >= 0.58 && odds <= 1.70) {
                 riskTier = 2
-              } else if (prob >= 0.48 && odds <= 2.10) {
+              } else if (prob >= 0.44 && odds <= 2.20) {
                 riskTier = 3
               } else {
                 continue
@@ -836,69 +878,80 @@ const server = http.createServer(async (req, res) => {
 
               let modelType = 'banker'
               let badgeLabel = 'Tier 1 Banker'
+              let formattedPickLabel = ''
 
-              switch (family) {
-                case 'match_result':
-                  if (mId === '10') {
-                    modelType = 'double_chance'
-                    badgeLabel = riskTier === 1 ? 'Double Chance Lock' : 'Value DC'
-                  } else if (mId === '11') {
-                    modelType = 'banker'
-                    badgeLabel = 'Draw No Bet'
-                  } else if (mId === '60100') {
-                    modelType = 'banker'
-                    badgeLabel = '1X2 (2-Up Payout)'
-                  } else {
-                    modelType = riskTier === 1 ? 'banker' : 'value_play'
-                    badgeLabel = riskTier === 1 ? 'Strong Favorite' : 'Match Winner'
-                  }
-                  break
-
-                case 'goals':
-                  modelType = 'goals_lock'
-                  badgeLabel = riskTier === 1 ? 'Goals Lock' : 'Over/Under'
-                  break
-
-                case 'btts':
-                  modelType = 'btts'
-                  badgeLabel = 'BTTS Signal'
-                  break
-
-                case 'corners':
-                  modelType = 'corner_lock'
-                  badgeLabel = 'Corners Line'
-                  break
-
-                case 'cards_bookings':
-                  modelType = 'booking_lock'
-                  badgeLabel = 'Card / Booking'
-                  break
-
-                case 'handicap':
-                  modelType = 'handicap_play'
-                  badgeLabel = 'Handicap Line'
-                  break
-
-                case 'intervals_halves':
-                  modelType = 'interval_lock'
-                  badgeLabel = 'Half / Interval'
-                  break
-
-                case 'cleansheet':
+              if (isBasketball) {
+                if (mId === '219') {
                   modelType = 'banker'
-                  badgeLabel = 'Clean Sheet'
-                  break
-
-                default:
+                  badgeLabel = 'Basketball Moneyline'
+                  const favored = oDesc === 'Home' || String(o.id) === '4' ? home : away
+                  formattedPickLabel = `${favored} Win (incl. OT)`
+                } else {
+                  modelType = 'goals_lock'
+                  badgeLabel = 'Points Over'
+                  formattedPickLabel = `Points Over ${specifier.replace('total=', '')}`
+                }
+              } else {
+                if (mId === '60100') {
+                  modelType = 'banker'
+                  badgeLabel = '2UP Early Payout'
+                  const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
+                  formattedPickLabel = `${team} Win (2UP Early Payout)`
+                } else if (mId === '1') {
+                  modelType = riskTier === 1 ? 'banker' : 'value_play'
+                  badgeLabel = '1X2 Straight Win'
+                  const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
+                  formattedPickLabel = `${team} Straight Win`
+                } else if (mId === '10' || mId === '63') {
+                  modelType = 'double_chance'
+                  badgeLabel = 'Double Chance Lock'
+                  formattedPickLabel = mId === '63' ? `1st Half Double Chance (${oDesc})` : `Double Chance (${oDesc})`
+                } else if (mId === '18') {
+                  modelType = 'goals_lock'
+                  if (specifier === 'total=2') {
+                    badgeLabel = 'Asian Over 2.0 (Refund on 2)'
+                    formattedPickLabel = 'Asian Over 2.0 Goals'
+                  } else if (specifier === 'total=3') {
+                    badgeLabel = 'Asian Over 3.0 (Refund on 3)'
+                    formattedPickLabel = 'Asian Over 3.0 Goals'
+                  } else if (specifier === 'total=1.5') {
+                    badgeLabel = 'Over 1.5 Goals'
+                    formattedPickLabel = 'Over 1.5 Goals'
+                  } else if (specifier === 'total=2.5') {
+                    badgeLabel = 'Over 2.5 Goals'
+                    formattedPickLabel = 'Over 2.5 Goals'
+                  } else if (specifier === 'total=0.5') {
+                    badgeLabel = 'Over 0.5 Goals'
+                    formattedPickLabel = 'Over 0.5 Goals'
+                  } else {
+                    badgeLabel = 'Goals Over'
+                    formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
+                  }
+                } else if (family === 'team_goals' || mId === '19' || mId === '20') {
+                  modelType = 'goals_lock'
+                  badgeLabel = 'Individual Team Goals'
+                  const teamName = mDesc.replace(/Over\/Under/i, '').trim() || (mId === '19' ? home : away)
+                  const tot = specifier.replace('total=', '') || '0.5'
+                  formattedPickLabel = `${teamName} Over ${tot} Team Goals`
+                } else if (mId === '29' || mId === '30' || mId === '36') {
+                  modelType = 'btts'
+                  badgeLabel = 'Both Teams To Score (GG)'
+                  formattedPickLabel = mId === '36' ? 'Over 2.5 & Both Teams To Score' : 'Both Teams To Score (GG)'
+                } else if (mId === '166') {
+                  modelType = 'corner_lock'
+                  badgeLabel = 'Corners Over'
+                  const tot = specifier.replace('total=', '') || '8.5'
+                  formattedPickLabel = `Corners Over ${tot}`
+                } else if (family === 'handicap' || mId === '16' || mId === '11') {
+                  modelType = 'handicap_play'
+                  badgeLabel = mId === '11' ? 'Draw No Bet' : 'Asian Handicap'
+                  formattedPickLabel = mId === '11' ? `${oDesc} (Draw No Bet)` : `${oDesc} (Asian Handicap)`
+                } else {
                   modelType = 'value_play'
                   badgeLabel = 'Market Play'
+                  formattedPickLabel = `${mDesc} — ${oDesc}`
+                }
               }
-
-              let cleanOutcome = (oDesc || '').trim()
-              if (cleanOutcome.toLowerCase().startsWith(mDesc.toLowerCase())) {
-                cleanOutcome = cleanOutcome.slice(mDesc.length).replace(/^[\s—\-:]+/, '').trim()
-              }
-              const formattedPickLabel = cleanOutcome ? `${mDesc} — ${cleanOutcome}` : mDesc
               pushPick(
                 formattedPickLabel,
                 mDesc,

@@ -21,6 +21,14 @@ export function buildFootballPunditRationale(
     return `${homeTeam} vs ${awayTeam} (${league}): Strong offensive rhythm and pace favor ${pick.market} @${oddsStr}.`
   }
 
+  if (mLower.includes('asian over') || (pick.specifier && (pick.specifier === 'total=2' || pick.specifier === 'total=3'))) {
+    const tot = pick.specifier?.replace('total=', '') || (mLower.includes('3') ? '3.0' : '2.0')
+    return `High-tempo fixture with clinical attacking units; Asian Over ${tot} offers high edge with a full stake refund if exactly ${tot} goals are scored.`
+  }
+  if ((pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')) {
+    return `${pick.market} provides tactical cushion based on squad depth and structural dominance in this matchup.`
+  }
+
   if (pick.marketId === '60100' || nameLower.includes('2up') || nameLower.includes('2-up')) {
     const isHome = mLower.includes('1') || mLower.includes('home')
     const team = isHome ? homeTeam : awayTeam
@@ -339,23 +347,17 @@ export function analyzeFixtureIndependently(
     const trueProb = calibrated.modelProbability
     const { expectedValue: ev, edge } = calibrated
 
-    // Strict Punter Market Rules: Disqualify ALL Unders, Handicaps, Clean Sheets, and DNBs!
-    const isUnder = outcomeLower.includes('under') || mLower.includes('under') || nameLower.includes('under')
-    const isHandicap = (pick.marketFamily as string) === 'handicap' || nameLower.includes('handicap') || mLower.includes('handicap') || outcomeLower.includes('handicap')
-    const isCleanSheet = nameLower.includes('clean sheet') || mLower.includes('clean sheet')
-    const isDNB = (pick.marketFamily as string) === 'dnb' || nameLower.includes('draw no bet') || nameLower.includes('dnb')
+    // Strict Punter Market Rules: Disqualify Under outcomes & obscure trivia
+    const isUnder = outcomeLower.includes('under') || outcomeLower === 'u'
+    const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('sending off') || nameLower.includes('booking') || nameLower.includes('interval') || nameLower.includes('minute') || nameLower.includes('clean sheet')
 
     let disqualification: string | undefined
     if (isUnder) {
-      disqualification = 'Under goals markets are excluded from accumulator slips.'
-    } else if (isHandicap) {
-      disqualification = 'Handicap markets are excluded from accumulator slips.'
-    } else if (isCleanSheet) {
-      disqualification = 'Clean sheet markets are excluded from accumulator slips.'
-    } else if (isDNB) {
-      disqualification = 'Draw No Bet is excluded from accumulator slips.'
-    } else if (odds < 1.20) {
-      disqualification = `Odds @${odds.toFixed(2)} are below minimum banker threshold of 1.20.`
+      disqualification = 'Under outcomes are excluded from accumulator slips.'
+    } else if (isObscure) {
+      disqualification = 'Obscure or coin-toss trivia markets are excluded.'
+    } else if (odds < 1.15) {
+      disqualification = `Odds @${odds.toFixed(2)} are below minimum banker threshold of 1.15.`
     } else if (odds < minOdds) {
       disqualification = `Odds @${odds.toFixed(2)} below minimum threshold of @${minOdds.toFixed(2)}.`
     } else if (odds > maxOdds) {
@@ -365,53 +367,64 @@ export function analyzeFixtureIndependently(
     }
 
     // Evaluation Score:
-    // Prioritizes core football markets that punters actually bet on:
-    // 1X2, 1X2 - 2UP (Early Payout), Double Chance, Over 1.5/2.5 Goals, GG/BTTS, and Corners!
+    // Prioritizes core punter markets: 2UP (Early Payout), 1X2 Straight Win, Double Chance,
+    // Over 1.5 / 2.5 Goals, Asian Over 2 / 3, Individual Team Goals, Both Teams to Score (GG), and Corners Over!
     const is2UP = pick.marketId === '60100' || nameLower.includes('2up') || nameLower.includes('2-up')
     const is1X2 = pick.marketId === '1' || nameLower.includes('1x2') || (nameLower.includes('winner') && !nameLower.includes('corner'))
-    const isDC = pick.marketId === '10' || nameLower.includes('double chance')
-    const isOverGoals = outcomeLower.includes('over')
-    const isOver1_5 = isOverGoals && (mLower.includes('1.5') || outcomeLower.includes('1.5'))
-    const isOver2_5 = isOverGoals && (mLower.includes('2.5') || outcomeLower.includes('2.5'))
+    const isDC = pick.marketId === '10' || pick.marketId === '63' || nameLower.includes('double chance')
+    const isOverGoals = outcomeLower.includes('over') || mLower.includes('over')
+    const isOver0_5 = isOverGoals && (mLower.includes('0.5') || outcomeLower.includes('0.5') || pick.specifier === 'total=0.5')
+    const isOver1_5 = isOverGoals && (mLower.includes('1.5') || outcomeLower.includes('1.5') || pick.specifier === 'total=1.5')
+    const isOver2_5 = isOverGoals && (mLower.includes('2.5') || outcomeLower.includes('2.5') || pick.specifier === 'total=2.5')
+    const isAsianOver = isOverGoals && (mLower.includes('asian over') || pick.specifier === 'total=2' || pick.specifier === 'total=3' || outcomeLower.includes('over 2') || outcomeLower.includes('over 3'))
+    const isTeamGoals = pick.marketFamily === 'team_goals' || (nameLower.includes('over/under') && (nameLower.includes(pick.homeTeam.toLowerCase()) || nameLower.includes(pick.awayTeam.toLowerCase())))
     const isBTTS = pick.marketFamily === 'btts' || mLower.includes('btts') || mLower.includes('gg') || nameLower.includes('gg')
     const isCorners = (pick.marketFamily as string) === 'corners' || nameLower.includes('corner')
+    const isAsianHandicap = (pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')
 
     // Base score: Calibrated Probability (0-100) + Edge bonus
     let score = (trueProb * 80) + Math.max(0, edge) * 45 + Math.max(0, ev) * 35
 
-    // Sweet spot of solid punter odds (1.25 to 1.85)
+    // Sweet spot of solid punter odds (1.20 to 1.85)
     if (odds >= 1.25 && odds <= 1.75) {
-      score += 20 // Ideal building block odds
+      score += 20
+    } else if (odds >= 1.18) {
+      score += 15
     }
 
-    // Heavy penalty for micro-odds filler traps (< 1.22)
-    if (odds < 1.20) {
-      score -= 35
-    } else if (odds < 1.25) {
-      score -= 15
-    }
-
-    // ── Balanced Boost for High-Confidence Core Punter Markets ───────────────
+    // ── Boost for High-Confidence Core Punter Markets ───────────────
     if (is2UP && trueProb >= 0.52) {
-      score += 25 // 1X2 2UP Early Payout
+      score += 26 // 1X2 2UP Early Payout
+    }
+    if (isOver1_5 && trueProb >= 0.65) {
+      score += 26 // Over 1.5 Goals
+    }
+    if (isAsianOver && trueProb >= 0.55) {
+      score += 25 // Asian Over 2.0 / 3.0 (with refund protection)
+    }
+    if (isTeamGoals && trueProb >= 0.60) {
+      score += 25 // Individual Team Over 0.5 / 1.5 Goals
+    }
+    if (is1X2 && trueProb >= 0.55 && odds >= 1.25) {
+      score += 25 // Match winner (Straight Win)
     }
     if (isDC && trueProb >= 0.68) {
       score += 24 // Double Chance 1X / X2
     }
-    if (isOver1_5 && trueProb >= 0.65) {
-      score += 24 // Over 1.5 Goals
-    }
-    if (isCorners && trueProb >= 0.60) {
-      score += 24 // Corners Over (Over 7.5, 8.5, 9.5)
-    }
-    if (isOver2_5 && trueProb >= 0.52) {
-      score += 23 // Over 2.5 Goals
-    }
-    if (is1X2 && trueProb >= 0.55 && odds >= 1.28) {
-      score += 24 // Match winner (Straight Win)
+    if (isOver0_5 && trueProb >= 0.75) {
+      score += 24 // Over 0.5 Goals
     }
     if (isBTTS && trueProb >= 0.52) {
-      score += 23 // Both teams to score (GG)
+      score += 24 // Both teams to score (GG)
+    }
+    if (isOver2_5 && trueProb >= 0.52) {
+      score += 24 // Over 2.5 Goals
+    }
+    if (isCorners && trueProb >= 0.60) {
+      score += 23 // Corners Over (Over 7.5, 8.5, 9.5)
+    }
+    if (isAsianHandicap && trueProb >= 0.55) {
+      score += 23 // Asian Handicap (+1.5, -0.5, etc.)
     }
 
 
