@@ -961,15 +961,19 @@ export type SurePickType =
 
 export type MarketFamily =
   | 'all'
+  | 'early_payout'
   | 'match_result'
+  | 'double_chance'
   | 'goals'
+  | 'team_goals'
+  | 'combos'
+  | 'halves'
   | 'btts'
   | 'handicap'
   | 'corners'
   | 'cards_bookings'
   | 'intervals_halves'
   | 'cleansheet'
-  | 'team_goals'
   | 'asian_goals'
   | 'other'
 
@@ -979,6 +983,15 @@ export interface DiscoveredCompetition {
   categoryName: string
   eventCount: number
   tier: 'major' | 'secondary' | 'other'
+}
+
+export interface DiscoveredMarket {
+  id: string
+  label: string
+  desc: string
+  pickCount: number
+  fixtureCount: number
+  examples?: string[]
 }
 
 export interface OptaStats {
@@ -991,6 +1004,8 @@ export interface OptaStats {
   awayXgaPerGame?: number
   projectedTotalXg?: number
   projectedCorners?: number
+  homeCornersPerGame?: number
+  awayCornersPerGame?: number
   homeFormStr?: string
   awayFormStr?: string
   h2hSummary?: string | null
@@ -1039,6 +1054,7 @@ export interface DailySurePick {
   modelType: SurePickType
   badgeLabel: string
   modelRationale: string
+  trapWarning?: string | null
   optaStats?: OptaStats
 }
 
@@ -1049,7 +1065,7 @@ export function enrichPickWithStats(p: DailySurePick): DailySurePick {
   const ev = Number((modelProb * p.odds - 1).toFixed(4))
   const uncertainty = p.probability >= 0.82 ? 'LOW' : p.probability >= 0.70 ? 'MODERATE' : 'HIGH'
   const varianceCat = p.probability >= 0.78 ? 'lower_variance' : 'positive_edge'
-  const badge = p.probability >= 0.78 ? 'Lower-Variance Candidate' : 'Positive Estimated Edge'
+  const badge = p.probability >= 0.78 ? 'High-Confidence Banker' : 'Strong Value Pick'
 
   return {
     ...p,

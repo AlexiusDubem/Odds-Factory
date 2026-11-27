@@ -108,7 +108,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
       case 'night_midnight':
         return { label: 'MIDNIGHT', color: 'bg-indigo-50 text-indigo-800 border-indigo-200' }
       default:
-        return { label: 'MODEL-RANKED', color: 'bg-[#e9f7e4] text-[#287252] border-[#cce7c5]' }
+        return { label: 'OPTA CHECKED', color: 'bg-[#e9f7e4] text-[#287252] border-[#cce7c5]' }
     }
   }
 
@@ -144,13 +144,13 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
       {/* ── Page Intro ──────────────────────────────────────────────────── */}
       <section className="space-y-2">
         <div className="font-mono text-[10px] uppercase font-bold tracking-[0.08em] text-[#84918a]">
-          Ticket library
+          Saved History
         </div>
         <h2 className="text-3xl sm:text-4xl font-extrabold tracking-[-1.5px] text-[#16201c] leading-[1.12]">
-          Saved tickets.
+          Your saved slips.
         </h2>
         <p className="text-xs sm:text-sm text-[#71807a] max-w-xl leading-relaxed">
-          Your saved accumulator tickets, verified selections, and model-ranked slips.
+          Review every accumulator you built or audited, inspect Opta win chances, and reopen any ticket to tweak markets.
         </p>
       </section>
 
@@ -206,7 +206,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                       </span>
                       {hasTraps && (
                         <span className="inline-block font-mono text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                          {slip.droppedPicks?.length} TOXIC LEGS DROPPED
+                          {slip.droppedPicks?.length} RISKY {slip.droppedPicks?.length === 1 ? 'PICK' : 'PICKS'} DROPPED
                         </span>
                       )}
                     </div>
@@ -234,10 +234,10 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                       </b>
                     </div>
 
-                    {/* Survival Score */}
+                    {/* Win Chance */}
                     <div className="text-left sm:text-right">
                       <span className="text-[10px] text-[#84918a] block font-mono uppercase tracking-wider">
-                        Survival
+                        Win Chance
                       </span>
                       <span className={`inline-block font-mono font-black text-xs px-2.5 py-0.5 rounded-full border ${healthColor}`}>
                         {healthScore}%
@@ -343,11 +343,21 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                                   <span className="font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                                     {leg.market}
                                   </span>
-                                  <span className="text-zinc-400 font-mono text-[10px]">
-                                    Prob: {prob}%
+                                  <span className="text-zinc-500 font-mono text-[10px]">
+                                    Win Chance: {prob}%
                                   </span>
+                                  {leg.hasOptaData === true && (
+                                    <span className="text-[10px] font-bold text-[#183b2d] bg-[#e9f7e4] border border-[#b9e5b7] px-1.5 py-0.5 rounded">
+                                      Opta Verified
+                                    </span>
+                                  )}
+                                  {leg.hasOptaData === false && (
+                                    <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                      No Opta Data
+                                    </span>
+                                  )}
                                   <span className="text-zinc-400 font-mono text-[10px]">
-                                    {evText}
+                                    {evText.replace('EV', 'Edge')}
                                   </span>
                                 </div>
                               </div>

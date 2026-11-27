@@ -2,6 +2,9 @@ import type { Slip, SlipLeg, OptimizationGoal } from '../types'
 
 export interface DroppingMetrics {
   legId: string
+  hasOptaData?: boolean
+  optaStats?: any
+  trapWarning?: string | null
   trueProbability: number
   ev: number
   confidenceScore: number
@@ -9,7 +12,7 @@ export interface DroppingMetrics {
   sspIncrease: number
   oddsReduction: number
   impactScore: number
-  rationale: string       // Match-specific AI explanation
+  rationale: string       // Opta or honest no-data explanation
   matchLabel: string
   market: string
 }
@@ -66,69 +69,42 @@ export function calculateSlipHealth(legs: SlipLeg[], combinedOdds: number): Slip
   }
 }
 
-// ─── Match-aware Rationale Generator ──────────────────────────────────────────
-// FALLBACK ONLY — used when Gemini is unavailable. Never fabricates stats.
-// Rationale is derived purely from odds, EV, market type, and volatility.
+// ─── Honest No-Opta Rationale (Strict No-Fallback) ───────────────────────────
+// Never fabricates stats when live Opta coverage is missing.
 
-function generateMatchSpecificRationale(
+function buildNoOptaNotice(
   matchLabel: string,
   market: string,
-  odds: number,
-  ev: number
+  odds: number
 ): string {
-  const [home, away] = (matchLabel || '').split(' vs ').map(s => s.trim())
-  const h = home || 'Home'
-  const a = away || 'Away'
-  const m = market.toLowerCase()
   const formattedOdds = (odds || 1.85).toFixed(2)
-  const formattedEV = ev >= 0 ? `+${ev.toFixed(2)}` : ev.toFixed(2)
-
-  // Odds-based reasoning (verifiable from the slip itself)
-  if (ev < -0.15) {
-    return `${h} vs ${a}: ${market} @${formattedOdds} has negative expected value (EV ${formattedEV}) — implied probability exceeds likely true probability.`
-  }
-  if (odds > 4.0) {
-    return `${h} vs ${a}: ${market} @${formattedOdds} is a high-odds selection — risky in accumulators as one upset kills the slip.`
-  }
-
-  // Market-type reasoning (general football logic, no fabricated stats)
-  if (m.includes('over 2.5') || m.includes('over 3.5') || m.includes('early goal')) {
-    return `${h} vs ${a}: Goal-heavy markets like ${market} @${formattedOdds} add volatility to accumulators (EV ${formattedEV}).`
-  }
-  if (m.includes('btts') || m.includes('both teams')) {
-    return `${h} vs ${a}: BTTS depends on both attacks firing — one defensive setup breaks this leg @${formattedOdds} (EV ${formattedEV}).`
-  }
-  if (m.includes('under')) {
-    return `${h} vs ${a}: Under markets can be undone by a single goal — volatile for accumulators @${formattedOdds} (EV ${formattedEV}).`
-  }
-  if (m.includes('draw') || m.includes(' x ')) {
-    return `${h} vs ${a}: Draw selections are inherently low-probability — risky for accumulator survival @${formattedOdds} (EV ${formattedEV}).`
-  }
-
-  // Generic honest fallback
-  if (ev >= 0.05) {
-    return `${h} vs ${a}: ${market} @${formattedOdds} offers positive EV (${formattedEV}) — worth keeping based on odds value.`
-  }
-  return `${h} vs ${a}: ${market} @${formattedOdds} has marginal value (EV ${formattedEV}) — borderline for accumulator inclusion.`
+  return `No live Opta data available for ${matchLabel} (${market} @${formattedOdds}). We do not guess or invent numbers — try swapping markets or removing unverified legs.`
 }
 
 // ─── Gemini Direct API Evaluator ─────────────────────────────────────────────
 
-interface GeminiLegEval {
+interface OptaLegEval {
   legId: string
-  trueProbability: number   // 0–1
-  ev: number                // expected value
-  volatility: number        // 0–1
+  hasOptaData?: boolean
+  status?: 'VERIFIED' | 'RISKY' | 'NO_DATA'
+  trueProbability: number | null
+  ev: number | null
+  edge?: number | null
+  volatility: number
   shouldDrop: boolean
-  rationale: string         // Brief, real-world match explanation
+  trapWarning?: string | null
+  rationale: string
+  optaStats?: any
 }
 
-async function evaluateLegsWithGemini(legs: SlipLeg[], goal: OptimizationGoal): Promise<GeminiLegEval[]> {
+export async function evaluateLegsWithOpta(legs: SlipLeg[], goal: OptimizationGoal): Promise<OptaLegEval[]> {
   const payload = {
     legs: legs.map(l => ({
       id: l.id,
       matchLabel: l.matchLabel,
       market: l.market,
+      marketId: l.rawSelection?.marketId || '1',
+      specifier: l.rawSelection?.specifier || '',
       odds: Math.min(l.odds, 20),
       probability: l.probability,
       tier: l.tier,
@@ -137,10 +113,9 @@ async function evaluateLegsWithGemini(legs: SlipLeg[], goal: OptimizationGoal): 
       sport: 'football',
     })),
     goal,
-  };
+  }
 
-  // Strategy 1: Serverless & local endpoints
-  const endpoints = ['/api/eval-legs', '/api/local/eval-legs', 'http://localhost:3001/eval-legs'];
+  const endpoints = ['/api/local/eval-legs', '/api/eval-legs', 'http://localhost:3001/eval-legs']
 
   for (const ep of endpoints) {
     try {
@@ -148,13 +123,12 @@ async function evaluateLegsWithGemini(legs: SlipLeg[], goal: OptimizationGoal): 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      });
+      })
 
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json()
         if (data.success && Array.isArray(data.evals) && data.evals.length > 0) {
-          console.log('[SmartDrop] Evaluated via ' + ep);
-          return data.evals;
+          return data.evals
         }
       }
     } catch {
@@ -162,19 +136,18 @@ async function evaluateLegsWithGemini(legs: SlipLeg[], goal: OptimizationGoal): 
     }
   }
 
-  // Strategy 2: Dynamic match-specific rationale generator (always clean & team-specific)
-  return legs.map(l => {
-    const trueProb = l.probability ? (l.probability > 1 ? l.probability / 100 : l.probability) : 0.5
-    const singleLegOdds = Math.min(l.odds || 2.0, 15.0)
-    const rawEv = (trueProb * singleLegOdds) - 1
-    const ev = Math.max(-0.85, Math.min(0.50, rawEv))
-    const volatility = l.tier === 1 ? 0.25 : l.tier === 2 ? 0.50 : 0.75
-    const shouldDrop = ev < -0.05 || volatility > 0.65
-
-    const rationale = generateMatchSpecificRationale(l.matchLabel, l.market, singleLegOdds, ev)
-
-    return { legId: l.id, trueProbability: trueProb, ev, volatility, shouldDrop, rationale }
-  })
+  // STRICT NO-FALLBACK: If Opta server is unreachable, state clearly instead of inventing numbers
+  return legs.map(l => ({
+    legId: l.id,
+    hasOptaData: false,
+    status: 'NO_DATA' as const,
+    trueProbability: null,
+    ev: null,
+    edge: null,
+    volatility: 0.5,
+    shouldDrop: false,
+    rationale: `Unable to reach live Opta server to verify ${l.matchLabel}.`,
+  }))
 }
 
 // ─── Main engine ─────────────────────────────────────────────────────────────
@@ -184,48 +157,66 @@ export async function analyzeSmartDrops(slip: Slip, goal: OptimizationGoal): Pro
   const OSP = slip.survivalProbability
   const OSO = slip.combinedOdds
 
-  // ── Get Gemini / Match-aware evaluations for every leg ───────────────────────
-  const geminiEvals = await evaluateLegsWithGemini(slip.legs, goal)
+  // ── Get live Opta evaluations for every leg (strict no-fallback) ───────────
+  const optaEvals = await evaluateLegsWithOpta(slip.legs, goal)
 
   // ── Build dropping metrics ─────────────────────────────────────────────────
   const droppingMetrics: DroppingMetrics[] = slip.legs.map(leg => {
-    const gEval = geminiEvals.find(e => e.legId === leg.id) ?? {
+    const oEval = optaEvals.find(e => e.legId === leg.id) ?? {
       legId: leg.id,
-      trueProbability: leg.probability || 0.5,
-      ev: -0.15,
+      hasOptaData: false,
+      status: 'NO_DATA' as const,
+      trueProbability: null,
+      ev: null,
+      edge: null,
       volatility: 0.5,
-      shouldDrop: true,
-      rationale: generateMatchSpecificRationale(leg.matchLabel, leg.market, leg.odds, -0.15)
+      shouldDrop: false,
+      trapWarning: null,
+      rationale: buildNoOptaNotice(leg.matchLabel, leg.market, leg.odds),
     }
 
-    // Ensure EV is properly bounded for individual leg display
+    const hasOpta = oEval.hasOptaData === true && typeof oEval.trueProbability === 'number'
+    const impliedProb = leg.odds > 1 ? 1 / leg.odds : 0.5
+    const rawProb = hasOpta
+      ? normalizeProbability(oEval.trueProbability, impliedProb)
+      : normalizeProbability(leg.probability, impliedProb)
+
     const rawSingleOdds = Math.min(leg.odds || 2.0, 15.0)
-    const rawProb = normalizeProbability(leg.probability, 0.65)
-    const boundedEV = Math.max(-0.85, Math.min(0.50, gEval.ev !== undefined ? gEval.ev : (rawProb * rawSingleOdds - 1)))
-    const ospNorm = OSP > 1 ? OSP / 100 : OSP;
+    const computedEv = hasOpta && typeof oEval.ev === 'number'
+      ? oEval.ev
+      : (rawProb * rawSingleOdds - 1)
+    const boundedEV = hasOpta ? Math.max(-0.85, Math.min(0.60, computedEv)) : 0
+
+    const ospNorm = OSP > 1 ? OSP / 100 : OSP
     const ssp = OSP > 0 && rawProb > 0 ? (ospNorm / rawProb) * 100 : 0
     const sso = OSO > 0 && leg.odds > 0 ? OSO / leg.odds : 0
-    const sspIncrease  = ssp - OSP
+    const sspIncrease = ssp - OSP
     const oddsReduction = OSO - sso
 
-    const impactScore = (sspIncrease * 50) - (boundedEV * 10) + (gEval.volatility * 5)
+    // Rank legs by how much risk/trap they add (unverified or risky legs prioritized cleanly)
+    const trapPenalty = oEval.trapWarning ? 12 : 0
+    const unverifiedPenalty = !hasOpta ? 4 : 0
+    const impactScore = (sspIncrease * 50) - (boundedEV * 12) + (oEval.volatility * 6) + trapPenalty + unverifiedPenalty
 
     return {
-      legId:          leg.id,
-      trueProbability: gEval.trueProbability,
-      ev:             boundedEV,
-      confidenceScore: ((leg.tier || 2) / 3) * 100,
-      volatility:     gEval.volatility,
+      legId:           leg.id,
+      hasOptaData:     hasOpta,
+      optaStats:       oEval.optaStats,
+      trapWarning:     oEval.trapWarning ?? null,
+      trueProbability: rawProb,
+      ev:              boundedEV,
+      confidenceScore: hasOpta ? Math.round(rawProb * 100) : ((leg.tier || 2) / 3) * 100,
+      volatility:      oEval.volatility,
       sspIncrease,
       oddsReduction,
       impactScore,
-      rationale:      gEval.rationale,
-      matchLabel:     leg.matchLabel,
-      market:         leg.market,
+      rationale:       oEval.rationale || buildNoOptaNotice(leg.matchLabel, leg.market, leg.odds),
+      matchLabel:      leg.matchLabel,
+      market:          leg.market,
     }
   })
 
-  // ── Rank: highest impact = drop first ──────────────────────────────────────
+  // ── Rank: highest risk / impact = drop first ───────────────────────────────
   droppingMetrics.sort((a, b) => b.impactScore - a.impactScore)
 
   // ── Decide how many to drop based on goal ──────────────────────────────────
@@ -247,18 +238,18 @@ export async function analyzeSmartDrops(slip: Slip, goal: OptimizationGoal): Pro
       dropCount++
     }
   } else if (goal.mode === 'best_ev') {
-    dropCount = droppingMetrics.filter(m => m.ev < 0).length
+    dropCount = droppingMetrics.filter(m => (m.hasOptaData && m.ev < 0) || !!m.trapWarning).length
   } else if (goal.mode === 'safe_mode') {
-    dropCount = droppingMetrics.filter(m => m.trueProbability < 0.75).length
+    dropCount = droppingMetrics.filter(m => m.trueProbability < 0.72 || !!m.trapWarning).length
   } else if (goal.mode === 'dreamer') {
-    dropCount = droppingMetrics.filter(m => m.ev < -0.3 || m.volatility > 0.85).length
+    dropCount = droppingMetrics.filter(m => (m.hasOptaData && m.ev < -0.25) || m.volatility > 0.85).length
   } else {
     // balanced mode
-    const geminiDrops = geminiEvals.filter(e => e.shouldDrop).map(e => e.legId)
-    const toxicByMath = droppingMetrics.filter(m =>
-      m.ev < -0.05 || m.volatility > 0.65 || m.impactScore > 8
+    const optaDrops = optaEvals.filter(e => e.shouldDrop).map(e => e.legId)
+    const riskyByOpta = droppingMetrics.filter(m =>
+      (m.hasOptaData && (m.ev < -0.05 || m.volatility > 0.65 || m.impactScore > 8)) || !!m.trapWarning
     ).map(m => m.legId)
-    const toDrop = new Set([...geminiDrops, ...toxicByMath])
+    const toDrop = new Set([...optaDrops, ...riskyByOpta])
     const maxDrops = Math.max(1, Math.ceil(slip.legs.length * 0.4))
     dropCount = Math.min(toDrop.size, maxDrops)
     if (dropCount === 0 && droppingMetrics.length > 2) dropCount = 1
@@ -266,16 +257,27 @@ export async function analyzeSmartDrops(slip: Slip, goal: OptimizationGoal): Pro
 
   const legsToDrop = droppingMetrics.slice(0, dropCount).map(m => m.legId)
 
-  // ── Build optimized slip ────────────────────────────────────────────────────
+  // ── Build optimized slip with updated Opta metrics on kept legs ─────────────
   const keptLegs = slip.legs
     .filter(l => !legsToDrop.includes(l.id))
     .map(l => {
       const metric = droppingMetrics.find(m => m.legId === l.id)
-      return { ...l, rationale: metric?.rationale || l.rationale }
+      const optaSummary = metric?.optaStats
+        ? `Opta ${Math.round((metric.trueProbability || 0.5) * 100)}% chance · Expected goals ${(metric.optaStats.homeXG ?? 0).toFixed(1)}–${(metric.optaStats.awayXG ?? 0).toFixed(1)}`
+        : l.optaSummary
+      return {
+        ...l,
+        probability: metric?.hasOptaData ? metric.trueProbability : l.probability,
+        ev: metric?.hasOptaData ? metric.ev : l.ev,
+        hasOptaData: metric?.hasOptaData ?? false,
+        trapWarning: metric?.trapWarning ?? null,
+        optaSummary,
+        rationale: metric?.rationale || l.rationale,
+      }
     })
 
   const newOdds = keptLegs.reduce((acc, l) => acc * l.odds, 1)
-  const newProb = keptLegs.reduce((acc, l) => acc * (l.probability || 0.5), 1)
+  const newProb = keptLegs.reduce((acc, l) => acc * normalizeProbability(l.probability, 0.5), 1)
 
   const optimizedSlip: Slip = {
     ...slip,

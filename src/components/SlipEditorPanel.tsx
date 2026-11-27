@@ -1,6 +1,6 @@
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
 import type { DailySurePick } from '../data/sportybetCompetitions'
-import React, { useState, useCallback, useRef } from 'react'
+import React, { useState, useCallback, useRef, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Match, OptimizationGoal, OptimizationMode, Slip, SlipLeg, MarketOdds } from '../types'
 import { analyzeMatch } from '../engine/markets'
@@ -10,7 +10,7 @@ import { TicketPreviewModal } from './TicketPreviewModal'
 import { HealthScoreCard } from './HealthScoreCard'
 import { WeakLinkDetector } from './WeakLinkDetector'
 import type { EditResult } from '../engine/slipEditor'
-import { analyzeSmartDrops, calculateSlipHealth, type SmartDropResult } from '../engine/smartDropping'
+import { analyzeSmartDrops, calculateSlipHealth, evaluateLegsWithOpta, type SmartDropResult } from '../engine/smartDropping'
 import { auth, db } from '../config/firebase'
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
 
@@ -31,8 +31,8 @@ const GOAL_OPTIONS: {
   icon: string
   description: string
 }[] = [
-  { mode: 'balanced',        label: 'Smart Drop',       icon: 'fa-solid fa-scissors',      description: 'AI Flags and removes toxic picks to maximize survival.' },
-  { mode: 'target_odds',     label: 'Target Odds',      icon: 'fa-solid fa-bullseye',      description: 'Swap risky markets to hit a combined odds payout goal.' },
+  { mode: 'balanced',        label: 'Drop Risky Picks', icon: 'fa-solid fa-scissors',      description: 'Opta flags high-risk legs to drop so your slip has a much better chance of winning.' },
+  { mode: 'target_odds',     label: 'Target Payout',    icon: 'fa-solid fa-bullseye',      description: 'Trim risky legs down until your ticket hits a safer combined odds target.' },
 ]
 
 // ─── SportyBet market resolution helpers ─────────────────────────────────────
@@ -86,8 +86,10 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
   const [isGenerating, setIsGenerating] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isOptimizing, setIsOptimizing] = useState(false)
+  const [isAuditing, setIsAuditing] = useState(false)
   const [generatedCode, setGeneratedCode] = useState<string | null>(null)
   const [inspectingPick, setInspectingPick] = useState<DailySurePick | null>(null)
+  const [inspectInitialTab, setInspectInitialTab] = useState<'intelligence' | 'booming'>('intelligence')
   const [showGoalPanel, setShowGoalPanel] = useState(false)
   const [showTicketPreview, setShowTicketPreview] = useState(false)
   const [editLog, setEditLog]             = useState<EditResult[]>([])
@@ -99,9 +101,72 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     new Map(matches.map((m) => [m.id, m]))
   )
   const eventMarketsCache = useRef<Map<string, RawSportyMarket[]>>(new Map())
+  const autoAuditedRef = useRef<Set<string>>(new Set())
 
   const selectedSlip = slips[0]
   const currentHealth = selectedSlip ? calculateSlipHealth(selectedSlip.legs, selectedSlip.combinedOdds) : null;
+
+  const runOptaAudit = useCallback(async (slipToAudit: Slip, silent = false): Promise<Slip> => {
+    setIsAuditing(true)
+    try {
+      const evals = await evaluateLegsWithOpta(slipToAudit.legs, { mode: goalMode })
+      const updatedLegs: SlipLeg[] = slipToAudit.legs.map((leg) => {
+        const evItem = evals.find((e) => e.legId === leg.id)
+        if (!evItem) return leg
+        const hasOpta = evItem.hasOptaData === true && typeof evItem.trueProbability === 'number'
+        const probPct = hasOpta
+          ? Math.max(1, Math.min(99, Math.round((evItem.trueProbability || 0.5) * 100)))
+          : leg.probability
+        const optaSummary = hasOpta && evItem.optaStats
+          ? `Opta ${probPct}% chance · xG ${(evItem.optaStats.homeXG ?? 0).toFixed(1)}–${(evItem.optaStats.awayXG ?? 0).toFixed(1)}`
+          : undefined
+        return {
+          ...leg,
+          probability: probPct,
+          ev: hasOpta && typeof evItem.ev === 'number' ? evItem.ev : leg.ev,
+          hasOptaData: hasOpta,
+          trapWarning: evItem.trapWarning ?? null,
+          optaSummary,
+          tier: (probPct >= 75 ? 1 : probPct >= 58 ? 2 : 3) as 1 | 2 | 3,
+          rationale: evItem.rationale || `No live Opta data found for ${leg.matchLabel}.`,
+        }
+      })
+
+      const auditedSlip: Slip = {
+        ...slipToAudit,
+        legs: updatedLegs,
+        combinedOdds: calcCombinedOdds(updatedLegs),
+        survivalProbability: calcSurvival(updatedLegs),
+      }
+      onSlipUpdated(auditedSlip)
+
+      const verifiedCount = updatedLegs.filter((l) => l.hasOptaData).length
+      const noDataCount = updatedLegs.length - verifiedCount
+      if (!silent) {
+        if (noDataCount > 0) {
+          toast('info', 'Opta Audit Complete', `${verifiedCount} leg${verifiedCount !== 1 ? 's' : ''} verified with live Opta stats; ${noDataCount} had no Opta coverage.`)
+        } else {
+          toast('success', 'All Games Opta-Verified', `Every leg (${verifiedCount}/${updatedLegs.length}) has been analyzed with live Opta data.`)
+        }
+      }
+      return auditedSlip
+    } catch (err: any) {
+      if (!silent) toast('error', 'Opta Audit Failed', err?.message || 'Could not reach Opta engine.')
+      return slipToAudit
+    } finally {
+      setIsAuditing(false)
+    }
+  }, [goalMode, onSlipUpdated, toast])
+
+  useEffect(() => {
+    if (!selectedSlip || selectedSlip.legs.length === 0) return
+    if (autoAuditedRef.current.has(selectedSlip.id)) return
+    const needsAudit = selectedSlip.legs.some((l) => l.hasOptaData === undefined)
+    if (needsAudit) {
+      autoAuditedRef.current.add(selectedSlip.id)
+      runOptaAudit(selectedSlip, true)
+    }
+  }, [selectedSlip, runOptaAudit])
 
 
 
@@ -321,25 +386,8 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         const displayOdds = isNaN(pOdds) ? (enhancedMatch.availableMarkets.at(-1)?.odds ?? 2.0) : pOdds
 
         const impliedProb = 1 / Math.max(1.01, displayOdds)
-        const homeXG = enhancedMatch.football?.homeGoalsFor || 1.45
-        const awayXG = enhancedMatch.football?.awayGoalsFor || 1.15
-        const totalXG = homeXG + awayXG
-
-        let modelProb = impliedProb * 0.95
-        if (displayMkt.includes('Over 1.5')) {
-          modelProb = 1 - Math.exp(-totalXG) * (1 + totalXG)
-        } else if (displayMkt.includes('1X') || displayMkt.includes('Double Chance') || displayMkt.includes('X2')) {
-          modelProb = Math.min(0.88, impliedProb * 1.06)
-        } else if (displayMkt.includes('Over 2.5')) {
-          modelProb = 1 - Math.exp(-totalXG) * (1 + totalXG + (totalXG * totalXG) / 2)
-        } else if (displayMkt.includes('Under 3.5')) {
-          modelProb = Math.min(0.85, impliedProb * 1.04)
-        }
-        modelProb = Math.max(0.12, Math.min(0.92, modelProb))
-        const calculatedEv = Number((modelProb * displayOdds - 1).toFixed(3))
-        const hitRatePct = Math.round(modelProb * 100)
+        const hitRatePct = Math.max(5, Math.min(95, Math.round(impliedProb * 100)))
         const matchLabel = pHome && pAway ? `${pHome} vs ${pAway}` : `${enhancedMatch.homeTeam} vs ${enhancedMatch.awayTeam}`
-        const tacticalRationale = `${matchLabel}: calibrated ${hitRatePct}% probability for ${displayMkt} @${displayOdds.toFixed(2)}${calculatedEv > 0 ? ` (+${(calculatedEv * 100).toFixed(1)}% EV)` : ''}.`
 
         return {
           id: `leg-${Date.now()}-${i}`,
@@ -350,15 +398,16 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
           market:  displayMkt,
           odds:    displayOdds,
           probability: hitRatePct,
-          ev: calculatedEv,
-          tier: (modelProb >= 0.75 ? 1 : modelProb >= 0.60 ? 2 : 3) as 1 | 2 | 3,
-          rationale: tacticalRationale,
+          ev:      0,
+          tier: (impliedProb >= 0.70 ? 1 : impliedProb >= 0.50 ? 2 : 3) as 1 | 2 | 3,
+          rationale: `Imported from SportyBet @${displayOdds.toFixed(2)}. Auditing with live Opta data…`,
+          hasOptaData: undefined,
           isOriginal: true,
           rawSelection,
         }
       })
 
-      const newSlip = {
+      const importedSlip = {
         id: `slip-${Date.now()}`,
         name: `Code: ${bookingCode.toUpperCase()}`,
         mode: 'single_acca' as const,
@@ -369,31 +418,36 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         stakePercent: 10,
       }
       setLocalMatchMap(updatedMap)
-      setSlips([newSlip])
+      setSlips([importedSlip])
       setBookingCode('')
-      toast('success', 'Slip Loaded', `${parsedLegs.length} leg${parsedLegs.length !== 1 ? 's' : ''} imported. Auto-saving...`)
+
+      // Immediately audit EVERY imported leg with live Opta data (strict no-fallback)
+      autoAuditedRef.current.add(importedSlip.id)
+      const auditedSlip = await runOptaAudit(importedSlip, false)
+      const finalLegs = auditedSlip.legs
       
-      // Auto-save slip to dashboard and log global matches
+      // Auto-save audited slip to dashboard and log global matches
       if (auth.currentUser) {
         try {
           const slipsRef = collection(db, 'users', auth.currentUser.uid, 'slips')
           await addDoc(slipsRef, {
-            name: newSlip.name,
-            combinedOdds: newSlip.combinedOdds,
-            survivalProbability: newSlip.survivalProbability,
-            legs: newSlip.legs,
+            name: auditedSlip.name,
+            combinedOdds: auditedSlip.combinedOdds,
+            survivalProbability: auditedSlip.survivalProbability,
+            legs: finalLegs,
             status: 'active',
             createdAt: serverTimestamp()
           })
 
           const globalMatchesRef = collection(db, 'processed_matches')
-          for (const leg of parsedLegs) {
+          for (const leg of finalLegs) {
             await addDoc(globalMatchesRef, {
               matchLabel: leg.matchLabel,
               sport: leg.sport,
               market: leg.market,
               odds: leg.odds,
               probability: leg.probability,
+              hasOptaData: Boolean(leg.hasOptaData),
               processedAt: serverTimestamp(),
               processedBy: auth.currentUser.uid
             })
@@ -526,17 +580,17 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
       setShowGoalPanel(false);
       
       if (result.droppedLegs.length > 0) {
-        toast('info', 'AI Analysis Complete', 'Weak links detected. Review the recommendations to optimize your ticket.');
+        toast('info', 'Opta Slip Review Ready', 'Risky legs flagged. Review the recommendations below or swap markets individually.');
       } else {
-        toast('success', 'Perfect Slip!', 'Your ticket is mathematically sound. No drops recommended.');
+        toast('success', 'Strong Slip!', 'Opta found no high-risk legs on this ticket.');
       }
     } catch (err: any) {
-      toast('error', 'Analysis Failed', err.message || 'The AI could not analyze your slip right now.')
+      toast('error', 'Audit Failed', err.message || 'Opta could not review your slip right now.')
       console.error(err)
     } finally {
       setIsOptimizing(false)
     }
-  }, [selectedSlip, goalMode, targetOdds, targetSurvival])
+  }, [selectedSlip, goalMode, targetOdds, targetSurvival, toast])
 
   const handleApplyDrops = (legIdsToDrop: string[]) => {
     if (!selectedSlip) return;
@@ -609,13 +663,13 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
             <i className="fa-solid fa-wand-magic-sparkles" />
           </div>
           <div className="font-mono text-[10px] uppercase font-bold tracking-[0.1em] text-[#84918a] mb-2">
-            Ticket Optimizer
+            Opta Ticket Audit
           </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-[-1.5px] text-[#16201c] mb-3">
-            Import a booking code
+            Audit a SportyBet booking code
           </h2>
           <p className="text-xs sm:text-sm text-[#71807a] max-w-lg mx-auto mb-8 leading-relaxed">
-            Paste your SportyBet booking code. We’ll assess every leg and show what is helping—or hurting—your ticket’s survival rate.
+            Paste any SportyBet booking code. Opta checks every single match for real win probabilities, hidden traps, and safer market alternatives you can swap in one click.
           </p>
 
           <form onSubmit={handleLoadBookingCode} className="w-full max-w-md mx-auto space-y-3">
@@ -637,19 +691,19 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               {isLoading ? (
                 <>
                   <i className="fa-solid fa-circle-notch fa-spin text-xs text-[#dfff46]" />
-                  <span>Loading picks from SportyBet…</span>
+                  <span>Loading & auditing with Opta…</span>
                 </>
               ) : (
                 <>
                   <i className="fa-solid fa-bolt text-xs text-[#dfff46]" />
-                  <span>Load booking code</span>
+                  <span>Load & audit ticket</span>
                 </>
               )}
             </button>
           </form>
 
           <p className="text-[11px] text-[#8a9690] mt-6">
-            Supports official SportyBet booking codes (Nigeria, Ghana, Kenya, Zambia).
+            Supports official SportyBet booking codes (Nigeria, Ghana, Kenya, Zambia). Matches without live Opta data are flagged clearly—never guessed.
           </p>
         </div>
       </>
@@ -659,6 +713,8 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
   // ─── RENDER — slip loaded ─────────────────────────────────────────────────
 
   const survivalColor = selectedSlip.survivalProbability >= 60 ? 'text-emerald-600' : selectedSlip.survivalProbability >= 40 ? 'text-amber-500' : 'text-red-500'
+  const optaVerifiedCount = selectedSlip.legs.filter((l) => l.hasOptaData).length
+  const noOptaCount = selectedSlip.legs.length - optaVerifiedCount
 
   return (
     <>
@@ -673,13 +729,28 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
                 {selectedSlip.name}
               </span>
               <span className="text-xs text-[#71807a] font-medium">{selectedSlip.legs.length} {selectedSlip.legs.length === 1 ? 'game' : 'games'}</span>
+              <span className={`pill text-[10px] font-bold border ${noOptaCount === 0 ? 'bg-[#e9f7e4] text-[#183b2d] border-[#b9e5b7]' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                {isAuditing
+                  ? 'Checking Opta...'
+                  : noOptaCount === 0
+                    ? `✓ ${optaVerifiedCount}/${selectedSlip.legs.length} Opta Verified`
+                    : `${optaVerifiedCount} Opta Verified · ${noOptaCount} No Opta Data`}
+              </span>
             </div>
             <p className="text-xs sm:text-sm text-[#71807a]">
-              Estimated survival chance: <strong className={survivalColor}>{selectedSlip.survivalProbability < 0.1 ? '<0.1' : selectedSlip.survivalProbability.toFixed(1)}%</strong>
-              {' · '}Combined Odds: <strong className="font-mono text-[#16201c]">{selectedSlip.combinedOdds.toFixed(2)}x</strong>
+              Chance All Legs Win: <strong className={survivalColor}>{selectedSlip.survivalProbability < 0.1 ? '<0.1' : selectedSlip.survivalProbability.toFixed(1)}%</strong>
+              {' · '}Total Odds: <strong className="font-mono text-[#16201c]">{selectedSlip.combinedOdds.toFixed(2)}x</strong>
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap sm:justify-end">
+            <button
+              onClick={() => runOptaAudit(selectedSlip, false)}
+              disabled={isAuditing}
+              className="chip font-bold text-xs cursor-pointer disabled:opacity-50"
+            >
+              {isAuditing ? <i className="fa-solid fa-circle-notch fa-spin mr-1 text-emerald-600" /> : <i className="fa-solid fa-satellite-dish mr-1 text-emerald-600" />}
+              {isAuditing ? 'Auditing…' : 'Re-Audit Opta'}
+            </button>
             <button
               id="save-slip-btn"
               onClick={handleSaveSlip}
@@ -701,7 +772,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               onClick={() => setShowGoalPanel((v) => !v)}
               className="chip font-bold text-xs cursor-pointer"
             >
-              <i className="fa-solid fa-wand-magic-sparkles text-amber-500 mr-1" />AI Optimize
+              <i className="fa-solid fa-wand-magic-sparkles text-amber-500 mr-1" />Find Risky Picks
             </button>
             <button
               id="generate-code-btn"
@@ -710,10 +781,19 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               className="primary flex items-center justify-center gap-2 text-xs font-bold py-2.5 px-4 cursor-pointer disabled:opacity-50"
             >
               {isGenerating ? <i className="fa-solid fa-circle-notch fa-spin text-lime" /> : <i className="fa-solid fa-ticket text-lime" />}
-              <span>{isGenerating ? 'Booking…' : 'Generate SportyBet Code'}</span>
+              <span>{isGenerating ? 'Booking…' : 'Get New Booking Code'}</span>
             </button>
           </div>
         </div>
+
+        {noOptaCount > 0 && !isAuditing && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 flex items-start gap-3 text-xs text-amber-900">
+            <i className="fa-solid fa-circle-exclamation text-amber-600 mt-0.5 shrink-0" />
+            <div>
+              <strong>Strict No-Guessing Policy:</strong> {noOptaCount} match{noOptaCount !== 1 ? 'es' : ''} on this slip currently {noOptaCount === 1 ? 'has' : 'have'} no live Opta coverage. No stats are fabricated for those games—you can still swap markets using <strong>Change Market</strong> or drop unverified legs.
+            </div>
+          </div>
+        )}
 
         {/* ── Dashboard Health Score & Weak Links ──────────────────────────── */}
         {currentHealth && (
@@ -832,7 +912,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
                 <span className="relative z-10 block py-3 rounded-xl bg-slate-950 border border-slate-800 group-hover:border-transparent transition-colors">
                   <div className="relative z-10 flex items-center justify-center space-x-2 text-white">
                     {isOptimizing ? <i className="fa-solid fa-circle-notch fa-spin text-accent" /> : <i className="fa-solid fa-wand-magic-sparkles transition-transform duration-500 group-hover:rotate-12 text-accent" />}
-                    <span className="transition-all duration-500 group-hover:translate-x-1">{isOptimizing ? 'AI is Optimizing...' : 'Apply Optimization'}</span>
+                    <span className="transition-all duration-500 group-hover:translate-x-1">{isOptimizing ? 'Checking Every Leg with Opta…' : 'Check & Flag Risky Picks'}</span>
                   </div>
                 </span>
               </button>
@@ -844,49 +924,59 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
         {/* ── Legs ─────────────────────────────────────────────────────────── */}
         <div className="card overflow-hidden divide-y divide-[#e5e9e3] shadow-xs">
-          {selectedSlip.legs.map((leg, i) => (
-            <SlipLegRow
-              key={leg.id}
-              leg={leg}
-              index={i}
-              onInspect={() => {
-                const parts = leg.matchLabel.split(' vs ')
-                const p: DailySurePick = {
-                  id: leg.id,
-                  eventId: leg.rawSelection?.eventId || leg.matchId,
-                  matchLabel: leg.matchLabel,
-                  homeTeam: parts[0] || leg.matchLabel,
-                  awayTeam: parts[1] || '',
-                  league: leg.sport === 'football' ? 'European League' : (leg.sport || 'Sports'),
-                  country: 'International',
-                  kickoff: 'Upcoming',
-                  market: leg.market,
-                  marketName: leg.market,
-                  marketFamily: 'all',
-                  marketId: leg.rawSelection?.marketId || '1',
-                  outcomeId: leg.rawSelection?.outcomeId || '1',
-                  specifier: leg.rawSelection?.specifier || '',
-                  odds: leg.odds,
-                  probability: (leg.probability || 75) / 100,
-                  ev: leg.ev || 0.05,
-                  confidenceScore: leg.probability || 75,
-                  confidenceTier: leg.tier || 1,
-                  modelType: 'banker',
-                  badgeLabel: 'Statistical Selection',
-                  modelRationale: leg.rationale || '',
-                }
-                setInspectingPick(p)
-              }}
-              onRemove={() => handleRemoveLeg(leg.id)}
-            />
-          ))}
+          {selectedSlip.legs.map((leg, i) => {
+            const buildModalPick = (): DailySurePick => {
+              const parts = leg.matchLabel.split(' vs ')
+              return {
+                id: leg.id,
+                eventId: leg.rawSelection?.eventId || leg.matchId,
+                matchLabel: leg.matchLabel,
+                homeTeam: parts[0] || leg.matchLabel,
+                awayTeam: parts[1] || '',
+                league: leg.sport === 'football' ? 'Football' : (leg.sport || 'Football'),
+                country: 'International',
+                kickoff: 'Upcoming',
+                market: leg.market,
+                marketName: leg.market,
+                marketFamily: 'all',
+                marketId: leg.rawSelection?.marketId || '1',
+                outcomeId: leg.rawSelection?.outcomeId || '1',
+                specifier: leg.rawSelection?.specifier || '',
+                odds: leg.odds,
+                probability: (leg.probability || 50) / 100,
+                ev: leg.ev ?? 0,
+                confidenceScore: leg.probability || 50,
+                confidenceTier: leg.tier || 2,
+                modelType: leg.hasOptaData ? 'banker' : 'value_play',
+                badgeLabel: leg.hasOptaData ? 'Opta Audited' : 'No Live Opta Data',
+                modelRationale: leg.rationale || '',
+                trapWarning: leg.trapWarning ?? null,
+              }
+            }
+            return (
+              <SlipLegRow
+                key={leg.id}
+                leg={leg}
+                index={i}
+                onInspect={() => {
+                  setInspectInitialTab('intelligence')
+                  setInspectingPick(buildModalPick())
+                }}
+                onChangeMarket={() => {
+                  setInspectInitialTab('booming')
+                  setInspectingPick(buildModalPick())
+                }}
+                onRemove={() => handleRemoveLeg(leg.id)}
+              />
+            )
+          })}
         </div>
 
         {/* ── Optimization log ─────────────────────────────────────────────── */}
         {hasOptimized && editLog.length > 0 && (
           <div className="rounded-2xl border border-border bg-white p-5 shadow-sm">
             <h4 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
-              <i className="fa-solid fa-clipboard-list text-accent" />Optimization Log
+              <i className="fa-solid fa-clipboard-list text-accent" />Audit Log
             </h4>
             <ul className="space-y-2">
               {editLog.map((entry, i) => (
@@ -909,15 +999,28 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         <MatchIntelligenceModal
           matchPick={inspectingPick}
           allEventPicks={[inspectingPick]}
+          initialTab={inspectInitialTab}
           onSelectOutcome={(newPick) => {
             if (!selectedSlip) return
+            const newProbPct = Math.max(1, Math.min(99, Math.round(newPick.probability * 100)))
+            const hasNewOpta = Boolean(newPick.optaStats) || newPick.badgeLabel === 'Opta Audited'
+            const optaSummary = newPick.optaStats
+              ? `Opta ${newProbPct}% chance · xG ${(newPick.optaStats.homeXgPerGame ?? 0).toFixed(1)}–${(newPick.optaStats.awayXgPerGame ?? 0).toFixed(1)}`
+              : inspectingPick.id === newPick.id
+                ? undefined
+                : `Opta ${newProbPct}% chance`
             const newLegs = selectedSlip.legs.map((l) => {
               if (l.id === inspectingPick.id) {
                 return {
                   ...l,
                   market: newPick.market,
                   odds: newPick.odds,
-                  probability: Math.round(newPick.probability * 100),
+                  probability: newProbPct,
+                  ev: newPick.ev,
+                  hasOptaData: hasNewOpta,
+                  trapWarning: newPick.trapWarning ?? null,
+                  optaSummary: hasNewOpta ? optaSummary : undefined,
+                  tier: newPick.confidenceTier,
                   rationale: newPick.modelRationale,
                   wasSwapped: true,
                   previousMarket: l.market,
@@ -939,7 +1042,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
             }
             onSlipUpdated(updated)
             setInspectingPick(null)
-            toast('success', 'Selection Swapped', `Updated match to ${newPick.market} (@${newPick.odds.toFixed(2)})`)
+            toast('success', 'Market Changed', `Swapped to ${newPick.market} (@${newPick.odds.toFixed(2)})`)
           }}
           onClose={() => setInspectingPick(null)}
         />

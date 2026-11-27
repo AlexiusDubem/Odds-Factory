@@ -15,19 +15,19 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
         <div>
           <div className="eyebrow flex items-center gap-1.5 text-rose-700">
             <i className="fa-solid fa-triangle-exclamation"></i>
-            <span>Ticket Survival Hazard</span>
+            <span>Slip Risk Alert</span>
           </div>
           <h3 className="text-lg font-extrabold text-[#16201c] tracking-tight mt-0.5">
-            Weak Link Audit
+            Risky Picks Detected
           </h3>
         </div>
         <span className="pill text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-          {smartDropResult.droppedLegs.length} High-Risk Legs Flagged
+          {smartDropResult.droppedLegs.length} High-Risk {smartDropResult.droppedLegs.length === 1 ? 'Pick' : 'Picks'} Flagged
         </span>
       </div>
 
       <p className="text-xs text-[#71807a] leading-relaxed">
-        The statistical pipeline identified the following selections as having negative expected value or excessive volatility. Dropping them protects your ticket chance.
+        Opta flagged these games as risky or overpriced for an accumulator. Removing them—or swapping to a safer option using <strong>Change Market</strong>—protects your slip.
       </p>
 
       <div className="space-y-2.5">
@@ -41,12 +41,28 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
                 {idx + 1}
               </span>
               <div className="space-y-0.5">
-                <h4 className="font-extrabold text-[#16201c] text-sm">{drop.matchLabel}</h4>
-                <div className="flex items-center gap-2 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-extrabold text-[#16201c] text-sm">{drop.matchLabel}</h4>
+                  {drop.hasOptaData === false && (
+                    <span className="pill text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                      No Live Opta Data
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-xs flex-wrap">
                   <span className="font-bold text-rose-700">{drop.market}</span>
                   <span className="text-[#84918a]">·</span>
-                  <span className="font-mono text-[#71807a]">EV: {drop.ev >= 0 ? `+${drop.ev.toFixed(2)}` : drop.ev.toFixed(2)}</span>
+                  <span className="font-mono text-[#71807a]">
+                    {drop.hasOptaData === false
+                      ? 'Opta coverage unavailable'
+                      : `Profit Edge: ${drop.ev >= 0 ? `+${Math.round(drop.ev * 100)}%` : `${Math.round(drop.ev * 100)}%`}`}
+                  </span>
                 </div>
+                {drop.trapWarning && (
+                  <p className="text-[11px] font-bold text-rose-700 mt-0.5">
+                    <i className="fa-solid fa-triangle-exclamation mr-1" />{drop.trapWarning}
+                  </p>
+                )}
                 <p className="fine leading-relaxed">
                   {drop.rationale}
                 </p>
@@ -54,7 +70,7 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
             </div>
 
             <div className="shrink-0 text-right sm:border-l sm:border-[#e4e9e3] sm:pl-4">
-              <span className="text-[10px] font-mono text-[#84918a] uppercase block">Volatility</span>
+              <span className="text-[10px] font-mono text-[#84918a] uppercase block">Upset Risk</span>
               <span className="font-mono font-bold text-sm text-rose-600">
                 {Math.round(drop.volatility * 100)}%
               </span>
@@ -65,21 +81,21 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
 
       <div className="result-bar flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <div className="eyebrow">Ticket Projection After Drop</div>
+          <div className="eyebrow">After Dropping Risky Games</div>
           <div className="flex items-center gap-4 text-xs font-mono mt-1">
             <div>
-              <span className="text-[#84918a] block text-[10px]">Original Odds</span>
+              <span className="text-[#84918a] block text-[10px]">Before</span>
               <span className="line-through text-[#71807a]">
                 {(smartDropResult.optimizedSlip.combinedOdds + smartDropResult.droppedLegs.reduce((a, b) => a + b.oddsReduction, 0)).toFixed(2)}x
               </span>
             </div>
             <i className="fa-solid fa-arrow-right text-[#84918a]"></i>
             <div>
-              <span className="text-[#84918a] block text-[10px]">Optimized Odds</span>
+              <span className="text-[#84918a] block text-[10px]">New Total Odds</span>
               <b className="text-emerald-800 text-base">{smartDropResult.optimizedSlip.combinedOdds.toFixed(2)}x</b>
             </div>
             <div className="border-l border-[#dbe8d6] pl-4">
-              <span className="text-[#84918a] block text-[10px]">Estimated Win Probability Boost</span>
+              <span className="text-[#84918a] block text-[10px]">Win Chance Boost</span>
               <b className="text-emerald-800 text-base">+{Math.round(smartDropResult.droppedLegs.reduce((a, b) => a + b.sspIncrease, 0) * 100)}%</b>
             </div>
           </div>
@@ -90,14 +106,14 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
             onClick={onCancel}
             className="chip font-bold text-xs flex-1 sm:flex-none justify-center"
           >
-            Keep All Legs
+            Keep All Picks
           </button>
           <button
             onClick={() => onApplyDrops(smartDropResult.droppedLegs.map((l) => l.legId))}
             className="primary py-2 px-4 text-xs font-bold flex-1 sm:flex-none flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <i className="fa-solid fa-scissors text-lime text-xs"></i>
-            <span>Drop Weak Legs</span>
+            <span>Drop Risky Picks</span>
           </button>
         </div>
       </div>

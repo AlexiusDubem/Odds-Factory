@@ -15,12 +15,12 @@ export function HealthScoreCard({ health }: Props) {
         <div>
           <div className="eyebrow flex items-center gap-1.5">
             <i className="fa-solid fa-heart-pulse text-emerald-600"></i>
-            <span>Ticket Health Analysis</span>
+            <span>Opta Slip Health Check</span>
           </div>
           <h3 className="text-xl font-extrabold text-[#16201c] tracking-tight mt-0.5">
-            Health Rating: <span className={isHealthy ? 'text-emerald-700' : isModerate ? 'text-amber-600' : 'text-rose-600'}>{health.overallScore}/100</span>
+            Ticket Strength: <span className={isHealthy ? 'text-emerald-700' : isModerate ? 'text-amber-600' : 'text-rose-600'}>{health.overallScore}/100</span>
           </h3>
-          <p className="fine">Mathematical assessment of ticket survival, confidence, and value edge.</p>
+          <p className="fine">Quick look at how likely this ticket is to win and whether the odds give good value.</p>
         </div>
 
         <div className="flex items-center gap-3">
@@ -40,28 +40,28 @@ export function HealthScoreCard({ health }: Props) {
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3 rounded-xl bg-[#fbfcf9] border border-[#e4e9e3]">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Accumulator Risk</span>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Ticket Risk</span>
           <b className={`text-base font-extrabold mt-1 block ${health.riskScore > 75 ? 'text-rose-600' : health.riskScore > 45 ? 'text-amber-600' : 'text-emerald-700'}`}>
-            {health.riskScore > 75 ? 'Elevated' : health.riskScore > 45 ? 'Moderate' : 'Low'}
+            {health.riskScore > 75 ? 'High Risk' : health.riskScore > 45 ? 'Medium' : 'Safe Zone'}
           </b>
         </div>
 
         <div className="p-3 rounded-xl bg-[#fbfcf9] border border-[#e4e9e3]">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Stability Score</span>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Slip Balance</span>
           <b className="text-base font-mono font-extrabold text-[#16201c] mt-1 block">
             {health.stabilityScore}%
           </b>
         </div>
 
         <div className="p-3 rounded-xl bg-[#fbfcf9] border border-[#e4e9e3]">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Confidence Tier</span>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Opta Backing</span>
           <b className="text-base font-mono font-extrabold text-emerald-700 mt-1 block">
             {health.confidenceScore}%
           </b>
         </div>
 
         <div className="p-3 rounded-xl bg-[#fbfcf9] border border-[#e4e9e3]">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Estimated Value Edge</span>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Payout Value</span>
           <b className="text-base font-mono font-extrabold text-emerald-700 mt-1 block">
             {health.valueScore}%
           </b>

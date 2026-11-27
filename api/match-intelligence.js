@@ -27,8 +27,18 @@ export default async function handler(req, res) {
     day: 'numeric',
   })
 
-  // 1. Fetch verified real-time team statistics, form, and standings
+  // 1. Fetch verified real-time Opta/ESPN team statistics, form, and standings
   const realStats = await getLiveMatchStats(homeTeam, awayTeam, league)
+
+  // STRICT NO-FALLBACK RULE: If no genuine Opta/league data exists, tell the UI honestly
+  if (!realStats || !realStats.hasRealData) {
+    return res.status(200).json({
+      success: true,
+      hasRealData: false,
+      message: realStats?.message || `No live Opta data found for ${homeTeam} vs ${awayTeam}.`,
+      intelligence: null,
+    })
+  }
 
   const statsContext = `[VERIFIED REAL-TIME CURRENT 2026/2027 STATS]:
 - Match: ${realStats.home.team} vs ${realStats.away.team} (${league})

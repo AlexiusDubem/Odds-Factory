@@ -285,6 +285,25 @@ export async function getLiveMatchStats(homeTeam = '', awayTeam = '', leagueName
   const homeTeamStats = matchTeam(homeTeam, standings)
   const awayTeamStats = matchTeam(awayTeam, standings)
 
+  // STRICT NO-FALLBACK RULE: Do not fabricate synthetic averages or fake form if neither Opta nor ESPN has real stats
+  if (!homeTeamStats || !awayTeamStats) {
+    return {
+      hasRealData: false,
+      source: 'NO_DATA',
+      message: 'No live Opta or league standings data available for this fixture.',
+      home: { team: homeTeam, rank: null, record: 'N/A', form: [], gamesPlayed: 0, goalsFor: 0, goalsAgainst: 0, goalDiff: 0, points: 0, avgGoalsScored: null, avgGoalsConceded: null, tacticalStyle: 'unknown' },
+      away: { team: awayTeam, rank: null, record: 'N/A', form: [], gamesPlayed: 0, goalsFor: 0, goalsAgainst: 0, goalDiff: 0, points: 0, avgGoalsScored: null, avgGoalsConceded: null, tacticalStyle: 'unknown' },
+      expectedGoals: null,
+      cornersPerGame: null,
+      cardsPerGame: null,
+      bttsRate: null,
+      cleanSheetRate: null,
+      homeWinProb: null,
+      drawProb: null,
+      awayWinProb: null,
+    }
+  }
+
   const homeForm =
     (homeTeamStats && formMap[homeTeamStats.displayName.toLowerCase()]) ||
     formMap[homeTeam.toLowerCase()] ||

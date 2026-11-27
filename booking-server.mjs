@@ -14,7 +14,16 @@ import 'dotenv/config'
 import http from 'http'
 import { chromium } from 'playwright'
 import { getLiveMatchStats } from './api/real-sports-stats.js'
-import { enrichEventsWithOpta, evaluateMarketWithOpta, buildOptaPunditRationale } from './api/opta-engine.js'
+import {
+  enrichEventsWithOpta,
+  EXPANDED_SPORTYBET_MARKET_IDS,
+  scoreSportyOutcomeWithOpta,
+  isExcludedTriviaMarket,
+  getFotMobMatchesWindow,
+  buildFixtureOptaProfile,
+  evaluateMarketWithOpta,
+  buildOptaPunditRationale,
+} from './api/opta-engine.js'
 
 const IS_DEBUG = process.env.DEBUG === 'true' || process.env.NODE_ENV !== 'production'
 const debug = (...args) => { if (IS_DEBUG) console.log(...args) }
@@ -356,9 +365,7 @@ const server = http.createServer(async (req, res) => {
 
       console.log(`📡 Fetching real live fixtures from SportyBet for duration: ${durationParam} (timeline=${timeline}, maxHours=${maxHours})...`)
 
-      const ACTIVE_MARKET_IDS = [
-        1, 10, 11, 16, 18, 19, 20, 29, 30, 36, 60, 63, 166, 60100
-      ].join('%2C')
+      const ACTIVE_MARKET_IDS = EXPANDED_SPORTYBET_MARKET_IDS.join('%2C')
 
       const fetchTournaments = async (queryTimeline, extraParams = '') => {
         try {
@@ -728,143 +735,80 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // ── Live Opta xG, Form, Insights, H2H & Corners Enrichment ──────────────
-      const daysAhead = Math.min(4, Math.max(1, Math.ceil(maxHours / 24)))
-      const optaMap = await enrichEventsWithOpta(validEventJobs, daysAhead, 36)
+      // ── Live Opta xG, Form, Insights, H2H & Corners Enrichment (Strict No-Fallback) ──
+      const daysAhead = Math.min(5, Math.max(1, Math.ceil(maxHours / 24)))
+      const optaMap = await enrichEventsWithOpta(validEventJobs, daysAhead, 70)
+
+      const MARKET_FAMILY_LABELS = {
+        early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals up' },
+        match_result: { label: '1X2, DNB & Match Specials', desc: 'Straight Wins, Draw No Bet, Win to Nil, HT/FT' },
+        double_chance: { label: 'Double Chance', desc: 'Home/Draw (1X), Away/Draw (X2), Home/Away (12)' },
+        goals: { label: 'Goals & Multigoals', desc: 'Over 0.5/1.5/2.5, Asian Over 2 & 3, Multigoals 2-4' },
+        team_goals: { label: 'Team Goals', desc: 'Home or Away Over 0.5/1.5 Goals, Team Multigoals' },
+        combos: { label: 'Smart Combos', desc: 'Double Chance + Over 1.5, 1X2 + Over 1.5, GG + Over 2.5' },
+        halves: { label: 'Halves & Win Either Half', desc: 'Win Either Half, 1st/2nd Half Over 0.5 & DC' },
+        btts: { label: 'Both Teams Score (GG)', desc: 'Both teams to score in the match' },
+        corners: { label: 'Corners', desc: 'Match Corners Over 7.5/8.5/9.5, 1st Half & Team Corners' },
+        handicap: { label: 'Asian & Match Handicap', desc: 'Goal cushion & split Asian handicap lines' },
+      }
 
       const extractedPicks = []
+      const verifiedCompCounts = new Map()
+      const dynamicMarketMap = new Map()
       let optaVerifiedCount = 0
+      let skippedNoDataFixtures = 0
 
       for (const job of validEventJobs) {
         const { eventId, tournId, tournamentName, categoryName, leagueScope, homeTeam: home, awayTeam: away, matchLabel, eventObj: e } = job
         const opta = optaMap.get(eventId) || null
-        if (opta) optaVerifiedCount++
+        if (!opta) {
+          skippedNoDataFixtures++
+          continue
+        }
+
+        optaVerifiedCount++
         const ko = formatKickoff(e.estimateStartTime)
+        let matchHadQualifiedPick = false
 
         for (const m of (e.markets || [])) {
           const mId = String(m.id)
           const mDesc = m.desc || ''
           const specifier = m.specifier || ''
-          const family = getMarketFamily(mId, mDesc)
-          const mLower = mDesc.toLowerCase()
-
-          if (
-            mLower.includes('odd/even') ||
-            mLower.includes('last corner') ||
-            mLower.includes('exact corner') ||
-            mLower.includes('corner range') ||
-            mLower.includes('booking') ||
-            mLower.includes('card') ||
-            mLower.includes('sending off') ||
-            mLower.includes('minute') ||
-            mLower.includes('interval') ||
-            mLower.includes('clean sheet')
-          ) {
-            continue
-          }
 
           for (const o of (m.outcomes || [])) {
             const odds = parseFloat(o.odds)
-            if (!odds || isNaN(odds) || odds < 1.15 || odds > 2.50) continue
+            const scored = scoreSportyOutcomeWithOpta(
+              mId,
+              mDesc,
+              specifier,
+              String(o.id),
+              (o.desc || '').trim(),
+              odds,
+              opta,
+              home,
+              away,
+              tournamentName,
+              { minOdds: 1.12, maxOdds: 3.10, requirePositiveOpta: true }
+            )
+            if (!scored) continue
 
-            const oDesc = (o.desc || '').trim()
-            const oLower = oDesc.toLowerCase()
-            if (oLower.includes('under') || oLower === 'u') continue
-
-            const bookProb = parseFloat(o.probability) || 1 / odds
-            const optaEval = evaluateMarketWithOpta(opta, mId, mDesc, oDesc, specifier, odds, home, away)
-
-            if (opta) {
-              if (optaEval.trapWarning && optaEval.edge < -0.02) continue
-              if (optaEval.edge < -0.07) continue
-              if (optaEval.optaProb < 0.45) continue
+            matchHadQualifiedPick = true
+            const fam = scored.marketFamily
+            if (!dynamicMarketMap.has(fam)) {
+              const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'Live Opta-verified markets' }
+              dynamicMarketMap.set(fam, {
+                id: fam,
+                label: meta.label,
+                desc: meta.desc,
+                pickCount: 0,
+                eventIds: new Set(),
+                sampleBadges: new Set(),
+              })
             }
-
-            const prob = opta ? optaEval.blendedProb : bookProb
-
-            let riskTier = 3
-            if (mId === '1' && String(o.id) === '3' && odds < 1.70) riskTier = 3
-            if (prob >= 0.74 && odds <= 1.40 && !(mId === '1' && String(o.id) === '3')) {
-              riskTier = 1
-            } else if (prob >= 0.58 && odds <= 1.75) {
-              riskTier = 2
-            } else if (prob >= 0.46 && odds <= 2.25) {
-              riskTier = 3
-            } else {
-              continue
-            }
-
-            let modelType = 'banker'
-            let badgeLabel = 'Tier 1 Banker'
-            let formattedPickLabel = ''
-
-            if (mId === '60100') {
-              modelType = 'banker'
-              badgeLabel = '2UP Early Payout'
-              const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
-              formattedPickLabel = `${team} Win (2UP Early Payout)`
-            } else if (mId === '1') {
-              modelType = riskTier === 1 ? 'banker' : 'value_play'
-              badgeLabel = '1X2 Straight Win'
-              const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
-              formattedPickLabel = `${team} Straight Win`
-            } else if (mId === '10' || mId === '63') {
-              modelType = 'double_chance'
-              badgeLabel = 'Double Chance Lock'
-              formattedPickLabel = mId === '63' ? `1st Half Double Chance (${oDesc})` : `Double Chance (${oDesc})`
-            } else if (mId === '18') {
-              modelType = 'goals_lock'
-              if (specifier === 'total=2') {
-                badgeLabel = 'Asian Over 2.0 (Refund on 2)'
-                formattedPickLabel = 'Asian Over 2.0 Goals'
-              } else if (specifier === 'total=3') {
-                badgeLabel = 'Asian Over 3.0 (Refund on 3)'
-                formattedPickLabel = 'Asian Over 3.0 Goals'
-              } else if (specifier === 'total=1.5') {
-                badgeLabel = 'Over 1.5 Goals'
-                formattedPickLabel = 'Over 1.5 Goals'
-              } else if (specifier === 'total=2.5') {
-                badgeLabel = 'Over 2.5 Goals'
-                formattedPickLabel = 'Over 2.5 Goals'
-              } else if (specifier === 'total=0.5') {
-                badgeLabel = 'Over 0.5 Goals'
-                formattedPickLabel = 'Over 0.5 Goals'
-              } else {
-                badgeLabel = 'Goals Over'
-                formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
-              }
-            } else if (family === 'team_goals' || mId === '19' || mId === '20') {
-              modelType = 'goals_lock'
-              badgeLabel = 'Individual Team Goals'
-              const teamName = mDesc.replace(/Over\/Under/i, '').trim() || (mId === '19' ? home : away)
-              const tot = specifier.replace('total=', '') || '0.5'
-              formattedPickLabel = `${teamName} Over ${tot} Team Goals`
-            } else if (mId === '29' || mId === '30' || mId === '36') {
-              modelType = 'btts'
-              badgeLabel = 'Both Teams To Score (GG)'
-              formattedPickLabel = mId === '36' ? 'Over 2.5 & Both Teams To Score' : 'Both Teams To Score (GG)'
-            } else if (mId === '166') {
-              modelType = 'corner_lock'
-              badgeLabel = 'Corners Over'
-              const tot = specifier.replace('total=', '') || '8.5'
-              formattedPickLabel = `Corners Over ${tot}`
-            } else if (family === 'handicap' || mId === '16' || mId === '11') {
-              modelType = 'handicap_play'
-              badgeLabel = mId === '11' ? 'Draw No Bet' : 'Asian Handicap'
-              formattedPickLabel = mId === '11' ? `${oDesc} (Draw No Bet)` : `${oDesc} (Asian Handicap)`
-            } else {
-              modelType = 'value_play'
-              badgeLabel = 'Market Play'
-              formattedPickLabel = `${mDesc} — ${oDesc}`
-            }
-
-            const impliedProb = Number((1 / odds).toFixed(4))
-            const modelProb = Number(prob.toFixed(4))
-            const edge = opta ? optaEval.edge : Number((modelProb - impliedProb).toFixed(4))
-            const ev = Number((modelProb * odds - 1).toFixed(4))
-            const rationale = opta
-              ? buildOptaPunditRationale(opta, mDesc, oDesc, home, away, tournamentName, specifier)
-              : buildPunterRationale(mDesc, formattedPickLabel, home, away, tournamentName, odds, specifier)
+            const dm = dynamicMarketMap.get(fam)
+            dm.pickCount++
+            dm.eventIds.add(eventId)
+            if (dm.sampleBadges.size < 4) dm.sampleBadges.add(scored.badgeLabel)
 
             extractedPicks.push({
               id: `live-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
@@ -881,53 +825,40 @@ const server = http.createServer(async (req, res) => {
               kickoffTag: ko.tag,
               estimateStartTime: e.estimateStartTime || null,
               hoursFromNow: ko.diffHours,
-              market: formattedPickLabel,
-              marketName: mDesc,
-              marketFamily: family,
-              marketId: mId,
-              outcomeId: String(o.id),
-              specifier,
-              odds: Number(odds.toFixed(2)),
-              probability: Number(prob.toFixed(3)),
-              impliedProbability: impliedProb,
-              modelProbability: modelProb,
-              edge,
-              ev,
-              uncertaintyLevel: prob >= 0.80 ? 'LOW' : prob >= 0.65 ? 'MODERATE' : 'HIGH',
-              lineupStatus: ko.diffHours <= 1.0 ? 'confirmed' : 'unconfirmed',
-              dataAgeMinutes: 3,
-              varianceCategory: prob >= 0.76 ? 'lower_variance' : 'positive_edge',
-              confidenceScore: Math.round(prob * 100),
-              confidenceTier: riskTier,
-              modelType,
-              badgeLabel,
-              disclaimer: 'Estimates carry sporting variance. Stake responsibly.',
-              modelRationale: rationale,
-              optaStats: opta ? {
-                source: opta.source,
-                homeRank: opta.homeRank,
-                awayRank: opta.awayRank,
-                homeXgPerGame: opta.homeXgPerGame,
-                awayXgPerGame: opta.awayXgPerGame,
-                homeXgaPerGame: opta.homeXgaPerGame,
-                awayXgaPerGame: opta.awayXgaPerGame,
-                projectedTotalXg: opta.projectedTotalXg,
-                projectedCorners: opta.projectedCorners,
-                homeFormStr: opta.homeFormStr,
-                awayFormStr: opta.awayFormStr,
-                h2hSummary: opta.h2hSummary,
-                optaInsights: opta.optaInsights,
-                missingPlayersSample: opta.missingPlayersSample,
-                optaProb: optaEval.optaProb,
-                edge: optaEval.edge,
-                trapWarning: optaEval.trapWarning,
-              } : undefined,
+              ...scored,
             })
           }
         }
+
+        if (matchHadQualifiedPick) {
+          if (!verifiedCompCounts.has(tournId)) {
+            const lowerName = tournamentName.toLowerCase()
+            const tier = majorKeywords.some((k) => lowerName.includes(k))
+              ? 'major'
+              : secondaryKeywords.some((k) => lowerName.includes(k))
+              ? 'secondary'
+              : 'other'
+            verifiedCompCounts.set(tournId, { id: tournId, name: tournamentName, categoryName, eventCount: 0, tier })
+          }
+          verifiedCompCounts.get(tournId).eventCount++
+        }
       }
 
-      console.log(`✅ Extracted ${extractedPicks.length} live football picks (${optaVerifiedCount} Opta-enriched) across ${discoveredCompetitions.length} competitions for "${durationParam}"`)
+      const verifiedComps = [...verifiedCompCounts.values()].sort(
+        (a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName)
+      )
+      const discoveredMarkets = [...dynamicMarketMap.values()]
+        .map((m) => ({
+          id: m.id,
+          label: m.label,
+          desc: m.desc,
+          pickCount: m.pickCount,
+          fixtureCount: m.eventIds.size,
+          examples: [...m.sampleBadges],
+        }))
+        .sort((a, b) => b.fixtureCount - a.fixtureCount)
+
+      console.log(`✅ Extracted ${extractedPicks.length} Opta-verified picks (${optaVerifiedCount} fixtures, ${skippedNoDataFixtures} skipped w/o Opta data)`)
       res.writeHead(200)
       res.end(JSON.stringify({
         success: true,
@@ -935,8 +866,10 @@ const server = http.createServer(async (req, res) => {
         maxHours,
         count: extractedPicks.length,
         optaVerifiedFixtures: optaVerifiedCount,
-        competitionsCount: discoveredCompetitions.length,
-        competitions: discoveredCompetitions,
+        skippedNoDataFixtures,
+        competitionsCount: verifiedComps.length,
+        competitions: verifiedComps,
+        discoveredMarkets,
         fetchedAt: new Date().toISOString(),
         picks: extractedPicks
       }))
@@ -1192,105 +1125,209 @@ Be brutally honest. Use emojis. Format beautifully with headers and bullet point
   }
 
 
-  // ── POST /eval-legs — AI per-leg evaluator for SmartDrop ─────────────────
-  // Batches large slips into chunks of 12 legs per AI call to avoid timeouts.
-  if (req.method === 'POST' && (req.url === '/eval-legs' || req.url === '/api/eval-legs')) {
+  // ── GET /event-markets — Fetch & Opta-Score ALL SportyBet markets for 1 match ──
+  if (req.method === 'GET' && (req.url.startsWith('/event-markets') || req.url.startsWith('/api/event-markets'))) {
     try {
-      const { legs, goal } = await readBody(req)
-      if (!Array.isArray(legs) || legs.length === 0) throw new Error('No legs provided')
-
-      const API_KEY = process.env.GEMINI_API_KEY
-      const CHUNK_SIZE = 12
-
-      debug(`🧠 [SmartDrop] Evaluating ${legs.length} legs in batches of ${CHUNK_SIZE}…`)
-
-      // Fetch live data only for first 5 legs (fast, bounded)
-      const liveData = await fetchLiveDataForLegs(legs)
-      const hasData  = Object.values(liveData).some(d => d && (d.detail || d.pred))
-
-      const dataSection = hasData
-        ? `[LIVE MATCH DATA]\n${JSON.stringify(liveData, null, 2)}`
-        : `[NO LIVE DATA] You have no access to current form, injuries, or live stats. Do NOT invent specific statistics. Base analysis on odds value, market type risk, and general football logic only.`
-
-      const goalText = {
-        balanced:        'Balanced: drop legs with negative EV, high volatility, or poor real-world form.',
-        target_survival: `Target Survival ${goal?.targetSurvival ?? 10}%: drop every leg hurting the slip's survival probability.`,
-        target_odds:     `Target Odds ${goal?.targetOdds ?? 20}: drop legs until combined odds approach the target.`,
-        best_ev:         'Best EV: drop every leg where trueProbability × odds < 1.',
-        safe_mode:       'Safe Mode: drop every leg where your estimated true probability is below 75%.',
-        dreamer:         'Dreamer: only drop truly suicidal legs (EV < -0.3 or volatility > 0.85).',
-      }[goal?.mode ?? 'balanced'] ?? 'Balanced: drop legs with negative EV or high volatility.'
-
-      // Split into chunks
-      const chunks = []
-      for (let i = 0; i < legs.length; i += CHUNK_SIZE) {
-        chunks.push(legs.slice(i, i + CHUNK_SIZE))
+      const urlObj = new URL(req.url, 'http://localhost')
+      const eventId = urlObj.searchParams.get('eventId') || ''
+      const homeParam = urlObj.searchParams.get('homeTeam') || ''
+      const awayParam = urlObj.searchParams.get('awayTeam') || ''
+      const leagueParam = urlObj.searchParams.get('league') || ''
+      if (!eventId) {
+        res.writeHead(400)
+        res.end(JSON.stringify({ success: false, error: 'Missing eventId' }))
+        return
       }
 
-      // Process all chunks in parallel
-      const chunkResults = await Promise.all(chunks.map(async (chunk, chunkIdx) => {
-        const legsText = chunk.map((l, i) =>
-          `Leg ${chunkIdx * CHUNK_SIZE + i + 1} [ID: ${l.id}]:\n  Match: ${l.matchLabel}\n  Market: ${l.market}\n  Odds: ${Math.min(l.odds, 20)}\n  Engine probability: ${((l.probability || 0.5) * 100).toFixed(0)}%\n  Tier: ${l.tier ?? 2}`
-        ).join('\n\n')
+      const page = await getPage()
+      const reqCtx = page.context().request
+      const [evResp, fmMatches] = await Promise.all([
+        reqCtx.get(`https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(eventId)}&productId=3&_t=${Date.now()}`, {
+          headers: { 'Accept': 'application/json', 'Referer': 'https://www.sportybet.com/ng/' },
+          timeout: 8000,
+        }).then((r) => r.json()).catch(() => null),
+        getFotMobMatchesWindow(4).catch(() => []),
+      ])
 
-        const prompt = `You are OddsFactory's Risk Analyst. Evaluate each leg honestly — never fabricate statistics you don't have.
+      const evData = evResp?.data || {}
+      const resolvedHome = String(homeParam || evData.homeTeamName || '').trim()
+      const resolvedAway = String(awayParam || evData.awayTeamName || '').trim()
+      const resolvedLeague = String(leagueParam || evData.sport?.category?.tournament?.name || 'Football').trim()
 
-${dataSection}
+      let opta = null
+      if (resolvedHome && resolvedAway) {
+        opta = await buildFixtureOptaProfile(
+          { homeTeam: resolvedHome, awayTeam: resolvedAway, leagueName: resolvedLeague },
+          fmMatches,
+          false
+        ).catch(() => null)
+      }
 
-GOAL: ${goalText}
+      const scoredPicks = []
+      const rawOptions = []
 
-LEGS TO EVALUATE:
-${legsText}
+      for (const m of (evData.markets || [])) {
+        const mId = String(m.id)
+        const mDesc = m.desc || ''
+        const specifier = m.specifier || ''
+        if (isExcludedTriviaMarket(mDesc)) continue
 
-HONESTY RULES:
-1. Name the EXACT teams (e.g. "Arsenal vs Chelsea").
-2. If [LIVE MATCH DATA] is above, use it. Otherwise DO NOT invent statistics.
-3. Base analysis on: odds value (EV math), market type risk, general football logic, match context (derby/cup).
-4. Good: "Man City vs Burnley: Low odds @1.25 — thin EV, one slip kills the acca."
-5. Bad (NEVER): "Arsenal scored 3+ in last 5" — you don't have this data without live feed.
-6. Keep each rationale under 20 words.
-7. EV = trueProbability * odds - 1, bounded -0.9 to +0.5.
+        for (const o of (m.outcomes || [])) {
+          const odds = parseFloat(o.odds)
+          if (!odds || isNaN(odds) || odds < 1.05 || odds > 6.50) continue
+          const oDesc = (o.desc || '').trim()
+          const oLower = oDesc.toLowerCase()
+          if (oLower.includes('under') || oLower === 'u') continue
 
-Return ONLY a raw JSON array, no markdown:
-[{"legId": "exact ID", "trueProbability": 0.1-0.9, "ev": number, "volatility": 0.1-0.9, "shouldDrop": boolean, "rationale": "honest reason naming teams, no invented stats"}]`
+          rawOptions.push({
+            id: `live-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
+            eventId,
+            matchLabel: `${resolvedHome} vs ${resolvedAway}`,
+            homeTeam: resolvedHome,
+            awayTeam: resolvedAway,
+            league: resolvedLeague,
+            market: `${mDesc}: ${oDesc}`,
+            marketName: mDesc,
+            marketId: mId,
+            outcomeId: String(o.id),
+            specifier,
+            odds: Number(odds.toFixed(2)),
+          })
 
-        try {
-          const jsonStr = await callUnifiedAI(prompt, true)
-          return JSON.parse(jsonStr || '[]')
-        } catch (e) {
-          console.error(`[SmartDrop] Chunk ${chunkIdx + 1} failed:`, e.message)
-          return []
+          if (opta) {
+            const scored = scoreSportyOutcomeWithOpta(
+              mId, mDesc, specifier, String(o.id), oDesc, odds, opta,
+              resolvedHome, resolvedAway, resolvedLeague,
+              { minOdds: 1.08, maxOdds: 4.50, requirePositiveOpta: false }
+            )
+            if (scored) {
+              scoredPicks.push({
+                id: `live-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
+                eventId,
+                matchLabel: `${resolvedHome} vs ${resolvedAway}`,
+                homeTeam: resolvedHome,
+                awayTeam: resolvedAway,
+                league: resolvedLeague,
+                country: 'International',
+                sport: 'football',
+                kickoff: 'Upcoming',
+                ...scored,
+              })
+            }
+          }
+        }
+      }
+
+      scoredPicks.sort((a, b) => ((b.optaStats?.optaProb || b.probability) + Math.max(0, b.optaStats?.edge || 0) * 0.6) - ((a.optaStats?.optaProb || a.probability) + Math.max(0, a.optaStats?.edge || 0) * 0.6))
+
+      res.writeHead(200)
+      res.end(JSON.stringify({
+        success: true,
+        eventId,
+        homeTeam: resolvedHome,
+        awayTeam: resolvedAway,
+        league: resolvedLeague,
+        hasOptaData: Boolean(opta),
+        message: opta ? null : 'No live Opta stats found for this fixture — statistics cannot be verified.',
+        optaStats: opta,
+        picks: scoredPicks,
+        rawOptions: opta ? [] : rawOptions.slice(0, 60),
+      }))
+    } catch (err) {
+      console.error('Error in /event-markets:', err.message)
+      res.writeHead(500)
+      res.end(JSON.stringify({ success: false, error: err.message }))
+    }
+    return
+  }
+
+  // ── POST /eval-legs — Opta-Powered per-leg evaluator (Strict No-Fallback) ──
+  if (req.method === 'POST' && (req.url === '/eval-legs' || req.url === '/api/eval-legs')) {
+    try {
+      const { legs } = await readBody(req)
+      if (!Array.isArray(legs) || legs.length === 0) throw new Error('No legs provided')
+
+      const fmMatches = await getFotMobMatchesWindow(5)
+      const evals = await Promise.all(legs.map(async (l) => {
+        const [home = '', away = ''] = (l.matchLabel || '').split(' vs ').map((s) => s.trim())
+        const homeTeam = l.homeTeam || home
+        const awayTeam = l.awayTeam || away
+        const odds = parseFloat(l.odds) || 1.5
+
+        let opta = null
+        if (homeTeam && awayTeam) {
+          opta = await buildFixtureOptaProfile({ homeTeam, awayTeam, leagueName: l.league || '' }, fmMatches, false).catch(() => null)
+        }
+
+        if (!opta || !opta.probs) {
+          return {
+            legId: l.id,
+            hasOptaData: false,
+            status: 'NO_DATA',
+            trueProbability: null,
+            ev: null,
+            edge: null,
+            volatility: 0.5,
+            shouldDrop: false,
+            trapWarning: null,
+            rationale: `No live Opta data found for ${l.matchLabel} — match cannot be verified against team xG or form.`,
+            optaStats: null,
+          }
+        }
+
+        const optaEval = evaluateMarketWithOpta(opta, l.marketId || '1', l.marketName || l.market || '', l.market || '', l.specifier || '', odds, homeTeam, awayTeam)
+        const trueProb = optaEval.blendedProb
+        const ev = Number((trueProb * odds - 1).toFixed(3))
+        const edge = optaEval.edge
+        const mLower = (l.market || '').toLowerCase()
+        const isHighRisk = Boolean(optaEval.trapWarning) || edge < -0.04 || trueProb < 0.52 || (mLower.includes('under') && odds > 1.85) || odds > 2.60
+        const volatility = trueProb >= 0.74 ? 0.22 : trueProb >= 0.58 ? 0.42 : 0.72
+
+        let rationale = buildOptaPunditRationale(opta, l.marketName || l.market || '', l.market || '', homeTeam, awayTeam, l.league || '', l.specifier || '')
+        if (isHighRisk) {
+          const warn = optaEval.trapWarning
+            ? `Risk Alert: ${optaEval.trapWarning}.`
+            : edge < -0.04
+            ? `Risk Alert: Bookmaker odds (@${odds.toFixed(2)}) pay below Opta's ${Math.round(optaEval.optaProb * 100)}% win chance.`
+            : `High Risk: Only ${Math.round(trueProb * 100)}% Opta win chance — consider swapping to a safer line.`
+          rationale = `${warn} ${rationale || ''}`.trim()
+        }
+
+        return {
+          legId: l.id,
+          hasOptaData: true,
+          status: isHighRisk ? 'RISKY' : 'VERIFIED',
+          trueProbability: Number(trueProb.toFixed(3)),
+          optaProbability: optaEval.optaProb,
+          ev,
+          edge,
+          volatility,
+          shouldDrop: isHighRisk,
+          trapWarning: optaEval.trapWarning,
+          rationale,
+          optaStats: {
+            homeRank: opta.homeRank,
+            awayRank: opta.awayRank,
+            homeXgPerGame: opta.homeXgPerGame,
+            awayXgPerGame: opta.awayXgPerGame,
+            homeXgaPerGame: opta.homeXgaPerGame,
+            awayXgaPerGame: opta.awayXgaPerGame,
+            projectedTotalXg: opta.projectedTotalXg,
+            projectedCorners: opta.projectedCorners,
+            homeFormStr: opta.homeFormStr,
+            awayFormStr: opta.awayFormStr,
+            h2hSummary: opta.h2hSummary,
+            optaInsights: opta.optaInsights,
+            missingPlayersSample: opta.missingPlayersSample,
+            optaProb: optaEval.optaProb,
+            edge: optaEval.edge,
+            trapWarning: optaEval.trapWarning,
+          },
         }
       }))
 
-      let evals = chunkResults.flat()
-      if (evals.length === 0) {
-        evals = legs.map((l) => {
-          const odds = parseFloat(l.odds) || 1.5
-          const prob = l.probability ? (l.probability > 1 ? l.probability / 100 : l.probability) : 1 / odds
-          const ev = Number((prob * odds - 1).toFixed(3))
-          const m = (l.market || '').toLowerCase()
-          const isHighVariance = m.includes('over 2.5') || m.includes('over 3.5') || m.includes('btts') || odds > 2.20
-          const isNegativeEv = ev < -0.06
-          const shouldDrop = isNegativeEv || (isHighVariance && odds > 2.0)
-          const [home = 'Home', away = 'Away'] = (l.matchLabel || '').split(' vs ')
-          const rationale = shouldDrop
-            ? `${home} vs ${away}: ${l.market} @${odds.toFixed(2)} carries elevated variance (EV ${ev >= 0 ? `+${ev}` : ev}) — consider safer cushion line.`
-            : `${home} vs ${away}: ${l.market} @${odds.toFixed(2)} maintains a calibrated ${Math.round(prob * 100)}% model survival rating.`
-          return {
-            legId: l.id,
-            trueProbability: Number(prob.toFixed(2)),
-            ev,
-            volatility: isHighVariance ? 0.65 : 0.25,
-            shouldDrop,
-            rationale,
-          }
-        })
-      }
-      debug(`✅ [SmartDrop] Got ${evals.length}/${legs.length} evals across ${chunks.length} batch(es)`)
-
       res.writeHead(200)
-      res.end(JSON.stringify({ success: true, evals, dataSource: hasData ? 'live_api' : 'gemini_research' }))
+      res.end(JSON.stringify({ success: true, evals, dataSource: 'opta_live' }))
     } catch (err) {
       console.error('Eval-legs error:', err.message)
       res.writeHead(200)
@@ -1299,64 +1336,41 @@ Return ONLY a raw JSON array, no markdown:
     return
   }
 
-  // ── POST /match-intelligence — Real Match Intelligence & Real Stats ──
+  // ── POST /match-intelligence — Real Match Intelligence & Real Stats (Strict No-Fallback) ──
   if (req.method === 'POST' && (req.url === '/match-intelligence' || req.url === '/api/match-intelligence')) {
     try {
       const { homeTeam = '', awayTeam = '', league = '', market = '', odds = 1.5 } = await readBody(req)
       console.log(`🧠 [Match Intelligence] Analyzing ${homeTeam} vs ${awayTeam} (${league})…`)
 
-      const dateStr = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-      const prompt = `You are the senior football analysis and betting-market evaluation engine powering Odds Factory.
-
-CALENDAR ANCHOR & SEASON CONTEXT:
-- Today is ${dateStr}. We are in the active 2026/2027 season.
-- CRITICAL: Ground all analysis strictly in current 2026/2027 season dynamics. Do NOT quote obsolete 2022/2023 players, managers, or outdated team forms. Ensure team names and tactical setups reflect reality today.
-
-ODDS FACTORY MASTER INSTRUCTION:
-- Analyze football fixtures using verified data without market bias.
-- You have NO default favorite market. Evaluate every available and relevant market (Match Result, Double Chance, DNB, Goals O/U, Team Goals, Corners, Bookings/Cards, Handicaps) independently.
-- Evidence over familiarity. Never output generic template text.
-
-Analyze the upcoming fixture:
-Match: ${homeTeam} vs ${awayTeam}
-Competition: ${league}
-Current Market: ${market} @${odds}
-
-Return ONLY a raw JSON object with this exact structure:
-{
-  "homeFormSummary": "concise string describing ${homeTeam}'s actual recent home form, scoring consistency, and tactical shape",
-  "awayFormSummary": "concise string describing ${awayTeam}'s actual recent away form, defensive vulnerabilities, and away concessions",
-  "h2hSummary": "concise string detailing genuine head-to-head tactical balance between ${homeTeam} and ${awayTeam}",
-  "expectedGoals": 2.7,
-  "cornersPerGame": 9.4,
-  "bttsRate": "62%",
-  "cleanSheetRate": "34%",
-  "cardsPerGame": "3.4",
-  "tacticalDynamic": "concise string analyzing pace, wing attack volume, pressing intensity, or counter-attacking match dynamic",
-  "aiEvidenceRationale": "concise 1-2 sentence evidence-backed rationale naming ${homeTeam} and ${awayTeam}, citing statistical and tactical proof for ${market}",
-  "bestAlternativeMarket": "name of the strongest alternative market discovered for this fixture (e.g. Over 8.5 Total Corners or Draw No Bet)",
-  "alternativeRationale": "concise explanation of why this alternative provides superior statistical safety or value"
-}`
-
-      let intelligence
       const realStats = await getLiveMatchStats(homeTeam, awayTeam, league)
+      if (!realStats || !realStats.hasRealData) {
+        res.writeHead(200)
+        res.end(JSON.stringify({
+          success: true,
+          hasRealData: false,
+          message: realStats?.message || `No live Opta data found for ${homeTeam} vs ${awayTeam}.`,
+          intelligence: null,
+        }))
+        return
+      }
+
       const numOdds = parseFloat(odds) || 1.5
-      const homeFav = realStats.home.rank < realStats.away.rank || numOdds < 1.90
+      const homeFav = (realStats.home.rank || 99) < (realStats.away.rank || 99) || numOdds < 1.90
       const isStraightWin = market.toLowerCase().includes('1x2') || market.toLowerCase().includes('winner') || market.toLowerCase().includes('win')
 
-      intelligence = {
+      const intelligence = {
         homeForm: realStats.home.form,
         awayForm: realStats.away.form,
-        homeFormSummary: `${realStats.home.team} (Rank #${realStats.home.rank}, ${realStats.home.points} pts, ${realStats.home.record}) averages ${realStats.home.avgGoalsScored} goals scored and ${realStats.home.avgGoalsConceded} conceded per match.`,
-        awayFormSummary: `${realStats.away.team} (Rank #${realStats.away.rank}, ${realStats.away.points} pts, ${realStats.away.record}) averages ${realStats.away.avgGoalsScored} goals scored and ${realStats.away.avgGoalsConceded} conceded per match.`,
-        h2hSummary: `${realStats.home.team} holds a ${realStats.home.goalDiff >= realStats.away.goalDiff ? '+' : ''}${realStats.home.goalDiff - realStats.away.goalDiff} goal differential advantage over ${realStats.away.team} in ${league}.`,
+        homeFormSummary: `${realStats.home.team} (${realStats.home.rank ? `Rank #${realStats.home.rank}, ` : ''}${realStats.home.record}) averages ${realStats.home.avgGoalsScored} xG scored and ${realStats.home.avgGoalsConceded} xGA conceded per match.`,
+        awayFormSummary: `${realStats.away.team} (${realStats.away.rank ? `Rank #${realStats.away.rank}, ` : ''}${realStats.away.record}) averages ${realStats.away.avgGoalsScored} xG scored and ${realStats.away.avgGoalsConceded} xGA conceded per match.`,
+        h2hSummary: realStats.optaDetails?.h2hSummary || `${realStats.home.team} vs ${realStats.away.team} (${league}): Combined Opta goal projection is ${realStats.expectedGoals}.`,
         expectedGoals: realStats.expectedGoals,
         cornersPerGame: realStats.cornersPerGame,
         bttsRate: realStats.bttsRate,
         cleanSheetRate: realStats.cleanSheetRate,
         cardsPerGame: realStats.cardsPerGame,
         tacticalDynamic: `${homeFav ? `${realStats.home.team} attacking transition advantage` : 'Balanced competitive matchup'} in ${league}.`,
-        aiEvidenceRationale: `${realStats.home.team} (Rank #${realStats.home.rank}, ${realStats.home.points} pts) vs ${realStats.away.team} (Rank #${realStats.away.rank}, ${realStats.away.points} pts): ${realStats.home.team}'s ${realStats.home.avgGoalsScored} GF/match and ${realStats.away.team}'s ${realStats.away.avgGoalsConceded} concessions reinforce ${market} @${numOdds.toFixed(2)}.`,
+        aiEvidenceRationale: `${realStats.home.team} (${realStats.home.avgGoalsScored} xG/match, Form ${realStats.home.form.join('-')}) vs ${realStats.away.team} (${realStats.away.avgGoalsScored} xG/match, Form ${realStats.away.form.join('-')}): ${realStats.expectedGoals} expected match goals support ${market} @${numOdds.toFixed(2)}.`,
         bestAlternativeMarket: isStraightWin && numOdds > 1.70 ? 'Double Chance (1X)' : 'Over 8.5 Total Corners',
         alternativeRationale: `${realStats.home.team}'s home record and ${realStats.expectedGoals} match xG provide high safety margin.`,
       }
@@ -1390,6 +1404,10 @@ Return ONLY a raw JSON object with this exact structure:
           const edge = Number((prob - impliedProb).toFixed(4))
           const ev = Number((prob * numOdds - 1).toFixed(4))
           const stats = await getLiveMatchStats(p.homeTeam, p.awayTeam, p.league)
+          if (!stats || !stats.hasRealData) {
+            rationales[p.id] = `No live Opta data found for ${p.homeTeam} vs ${p.awayTeam}.`
+            continue
+          }
 
           const structuredPayload = {
             request_id: p.id,
@@ -1408,39 +1426,35 @@ Return ONLY a raw JSON object with this exact structure:
               edge,
             },
             model: {
-              name: 'bivariate_poisson_engine_v1',
-              methodology: 'Bivariate Poisson Goal Distribution & SportyBet Market De-margining',
+              name: 'opta_dixon_coles_v2',
+              methodology: 'Live Opta xG, Form, Home/Away Splits & Dixon-Coles Score Matrix',
               calibrated: true,
             },
             evidence: [
-              `${stats.home.team} averages ${stats.home.avgGoalsScored} GF/match; ${stats.away.team} concedes ${stats.away.avgGoalsConceded} GA/match.`,
-              `Match expected goals (xG) calculated at ${stats.expectedGoals}.`,
+              `${stats.home.team} averages ${stats.home.avgGoalsScored} xG/match; ${stats.away.team} concedes ${stats.away.avgGoalsConceded} xGA/match.`,
+              `Combined Opta expected goals calculated at ${stats.expectedGoals}.`,
             ],
-            risk_flags: [
-              'Pre-match lineups are unconfirmed; subject to tactical changes.',
-            ],
+            risk_flags: [],
             data_quality: {
               freshness_minutes: 2,
               completeness_score: 0.95,
             },
           }
 
-          // Request structured narration from Gemini (or fallback safely)
           let narrativeText = ''
           try {
-            const prompt = `Explain the following verified prediction decision using only provided numbers: ${JSON.stringify(structuredPayload)}`
+            const prompt = `Explain the following verified Opta prediction using plain punter English and only the supplied stats: ${JSON.stringify(structuredPayload)}`
             const geminiRaw = await callGemini(prompt, process.env.GEMINI_API_KEY, true, GEMINI_SYSTEM_INSTRUCTION)
             const parsed = JSON.parse(geminiRaw)
             const validated = validateNarratorOutput(parsed, 'ELIGIBLE')
-            narrativeText = `${validated.headline}: ${validated.summary} (Edge +${(edge * 100).toFixed(1)}%).`
+            narrativeText = `${validated.headline}: ${validated.summary}`
           } catch {
-            // Deterministic evidence-backed fallback
-            narrativeText = `Model estimate ${Math.round(prob * 100)}% vs market implied ${Math.round(impliedProb * 100)}% (edge +${(edge * 100).toFixed(1)}%). ${stats.home.team} (${stats.home.avgGoalsScored} GF) vs ${stats.away.team} (${stats.away.avgGoalsConceded} GA).`
+            narrativeText = `${stats.home.team} (${stats.home.avgGoalsScored} xG/match, Form: ${stats.home.form.join('-')}) vs ${stats.away.team} (${stats.away.avgGoalsScored} xG/match, Form: ${stats.away.form.join('-')}): ${stats.expectedGoals} expected goals support ${p.market} (${Math.round(prob * 100)}% Opta win chance).`
           }
 
           rationales[p.id] = narrativeText
         } catch {
-          rationales[p.id] = `${p.homeTeam} vs ${p.awayTeam} (${p.league}): Model statistical calibration validates ${p.market} @${p.odds}.`
+          rationales[p.id] = `No live Opta data available for ${p.homeTeam} vs ${p.awayTeam}.`
         }
       }
 

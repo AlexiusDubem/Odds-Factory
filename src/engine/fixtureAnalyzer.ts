@@ -144,11 +144,38 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
     const a = allowed.toLowerCase()
     if (a === 'all') return true
 
-    // SportyBet "MAIN" category: 1X2, Double Chance, DNB, 2-Up
+    // Direct family match (supports all dynamically discovered market families)
+    if (famLower === a) {
+      return true
+    }
+
+    // SportyBet "MAIN" category: 1X2, Double Chance, DNB, 1-UP, 2-UP
     if ((a === 'main' || a === 'match_result') && (
-      famLower === 'match_result' || famLower === 'double_chance' || famLower === 'dnb' ||
-      nameLower.includes('1x2') || nameLower.includes('winner') || nameLower.includes('2-up') ||
+      famLower === 'match_result' || famLower === 'double_chance' || famLower === 'early_payout' || famLower === 'dnb' ||
+      nameLower.includes('1x2') || nameLower.includes('winner') || nameLower.includes('2-up') || nameLower.includes('1up') ||
       nameLower.includes('double chance') || nameLower.includes('draw no bet')
+    )) {
+      return true
+    }
+
+    // SportyBet "EARLY_PAYOUT" (1UP / 2UP)
+    if (a === 'early_payout' && (famLower === 'early_payout' || nameLower.includes('1up') || nameLower.includes('2up') || nameLower.includes('2-up'))) {
+      return true
+    }
+
+    // SportyBet "DOUBLE_CHANCE"
+    if (a === 'double_chance' && (famLower === 'double_chance' || nameLower.includes('double chance'))) {
+      return true
+    }
+
+    // SportyBet "COMBOS"
+    if (a === 'combos' && (famLower === 'combos' || nameLower.includes('&'))) {
+      return true
+    }
+
+    // SportyBet "HALVES"
+    if ((a === 'halves' || a === 'half' || a === 'intervals_halves') && (
+      famLower === 'halves' || famLower === 'intervals_halves' || nameLower.includes('half')
     )) {
       return true
     }
@@ -379,9 +406,13 @@ export function analyzeFixtureIndependently(
     // Evaluation Score:
     // Prioritizes core punter markets: 2UP (Early Payout), 1X2 Straight Win, Double Chance,
     // Over 1.5 / 2.5 Goals, Asian Over 2 / 3, Individual Team Goals, Both Teams to Score (GG), and Corners Over!
+    const is1UP = pick.marketId === '60200' || pick.marketId === '60110' || nameLower.includes('1up')
     const is2UP = pick.marketId === '60100' || nameLower.includes('2up') || nameLower.includes('2-up')
     const is1X2 = pick.marketId === '1' || nameLower.includes('1x2') || (nameLower.includes('winner') && !nameLower.includes('corner'))
-    const isDC = pick.marketId === '10' || pick.marketId === '63' || nameLower.includes('double chance')
+    const isDC = pick.marketId === '10' || pick.marketId === '63' || pick.marketId === '85' || nameLower.includes('double chance')
+    const isCombo = pick.marketFamily === 'combos' || nameLower.includes('&')
+    const isWinEitherHalf = pick.marketId === '50' || pick.marketId === '51' || nameLower.includes('win either half')
+    const isMultigoals = pick.marketId === '548' || pick.marketId === '549' || pick.marketId === '550' || nameLower.includes('multigoals')
     const isOverGoals = outcomeLower.includes('over') || mLower.includes('over')
     const isOver0_5 = isOverGoals && (mLower.includes('0.5') || outcomeLower.includes('0.5') || pick.specifier === 'total=0.5')
     const isOver1_5 = isOverGoals && (mLower.includes('1.5') || outcomeLower.includes('1.5') || pick.specifier === 'total=1.5')
@@ -398,13 +429,25 @@ export function analyzeFixtureIndependently(
     // Sweet spot of solid punter odds (1.20 to 1.85)
     if (odds >= 1.25 && odds <= 1.75) {
       score += 20
-    } else if (odds >= 1.18) {
+    } else if (odds >= 1.15) {
       score += 15
     }
 
-    // ── Boost for High-Confidence Core Punter Markets ───────────────
+    // ── Boost for High-Confidence Core & Advanced Punter Markets ───────────────
+    if (is1UP && trueProb >= 0.62) {
+      score += 26 // 1UP Early Payout
+    }
     if (is2UP && trueProb >= 0.52) {
       score += 26 // 1X2 2UP Early Payout
+    }
+    if (isCombo && trueProb >= 0.55) {
+      score += 25 // Double Chance + Over 1.5, 1X2 + Over 1.5, etc.
+    }
+    if (isWinEitherHalf && trueProb >= 0.56) {
+      score += 25 // Win Either Half
+    }
+    if (isMultigoals && trueProb >= 0.62) {
+      score += 25 // Multigoals 1-3, 2-4, 2-5
     }
     if (isOver1_5 && trueProb >= 0.65) {
       score += 26 // Over 1.5 Goals

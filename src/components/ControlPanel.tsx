@@ -57,6 +57,12 @@ export const ControlPanel = () => {
 
   // Analytics Filter State
   const [timeFilter, setTimeFilter] = useState<number>(24 * 60 * 60 * 1000) // Default 24h
+  const [optaHealth, setOptaHealth] = useState<{ live: boolean; fixtures: number; skipped: number; detail: string }>({
+    live: false,
+    fixtures: 0,
+    skipped: 0,
+    detail: 'Checking…',
+  })
 
   // Fetch genuine admin, telemetry, and broadcast data
   const fetchAdminData = async () => {
@@ -193,6 +199,35 @@ export const ControlPanel = () => {
       setTotalSlips(allSlipsCount)
       setTotalMatches(matchCount)
       setDroppedPicks(sortedPicks)
+
+      // 5. Probe live SportyBet + Opta backend health cleanly
+      let probeOk = false
+      for (const ep of ['/api/local/today-sure-picks?duration=today', '/api/today-sure-picks?duration=today']) {
+        try {
+          const r = await fetch(ep)
+          if (r.ok) {
+            const payload = await r.json()
+            if (payload.success) {
+              setOptaHealth({
+                live: true,
+                fixtures: payload.optaVerifiedFixtures || 0,
+                skipped: payload.skippedNoDataFixtures || 0,
+                detail: `${payload.optaVerifiedFixtures || 0} Opta matches live · ${payload.skippedNoDataFixtures || 0} skipped (no data)`,
+              })
+              probeOk = true
+              break
+            }
+          }
+        } catch {}
+      }
+      if (!probeOk) {
+        setOptaHealth({
+          live: false,
+          fixtures: 0,
+          skipped: 0,
+          detail: 'Offline or unreachable right now',
+        })
+      }
     } catch (err: any) {
       console.error('Failed to fetch admin data:', err)
     } finally {
@@ -594,8 +629,8 @@ export const ControlPanel = () => {
           <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-base font-black text-zinc-950 tracking-tight">Top Dropped Traps</h3>
-                <p className="text-[11px] text-zinc-400 font-medium">Risky selections flagged by AI</p>
+                <h3 className="text-base font-black text-zinc-950 tracking-tight">Top Flagged Risky Picks</h3>
+                <p className="text-[11px] text-zinc-400 font-medium">High-risk selections caught by Opta audit</p>
               </div>
 
               <select
@@ -645,33 +680,37 @@ export const ControlPanel = () => {
             <h3 className="text-base font-black text-zinc-950 tracking-tight">System Infrastructure</h3>
             
             <div className="space-y-2 text-xs font-medium">
-              <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
+              <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-zinc-700">
-                  <i className="fa-solid fa-server text-emerald-500"></i>
-                  SportyBet API Live Feed
+                  <i className={`fa-solid fa-server ${optaHealth.live ? 'text-emerald-500' : 'text-amber-500'}`}></i>
+                  SportyBet + Opta Live Feed
                 </span>
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  Connected (200 OK)
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  optaHealth.live
+                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                    : 'text-amber-800 bg-amber-50 border-amber-200'
+                }`}>
+                  {optaHealth.live ? optaHealth.detail : optaHealth.detail}
                 </span>
               </div>
 
               <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
                 <span className="flex items-center gap-2 text-zinc-700">
-                  <i className="fa-solid fa-brain text-blue-500"></i>
-                  AI Reasoning Engine
+                  <i className="fa-solid fa-shield-check text-blue-500"></i>
+                  Opta Data Policy
                 </span>
                 <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                  Active (Multi-Provider)
+                  Strict No-Fallback Active
                 </span>
               </div>
 
               <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
                 <span className="flex items-center gap-2 text-zinc-700">
                   <i className="fa-solid fa-cloud text-purple-500"></i>
-                  Vercel Serverless Cluster
+                  Firebase & API Hosting
                 </span>
                 <span className="text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full">
-                  Operational
+                  {isFirebaseConfigured ? 'Connected' : 'Local Mode'}
                 </span>
               </div>
             </div>

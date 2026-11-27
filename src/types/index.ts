@@ -141,6 +141,12 @@ export interface SlipLeg {
   previousMarket?: string
   /** True if this leg's market was changed by the optimizer */
   wasSwapped?: boolean
+  /** True if verified against live Opta match & xG statistics */
+  hasOptaData?: boolean
+  /** Summary of live Opta xG, form, corners, or trap alert */
+  optaSummary?: string
+  /** Warning if Opta flags this line as a trap or regression candidate */
+  trapWarning?: string | null
   rawSelection?: {
     eventId?: string
     marketId?: string

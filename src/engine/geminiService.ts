@@ -1,36 +1,48 @@
 /**
- * Odds Factory — Gemini AI Intelligence Service
- * 
- * Secure Serverless Architecture:
- * All Gemini API calls are processed securely on the backend (/api/match-intelligence
- * and /api/batch-rationales). The private API key (GEMINI_API_KEY) is NEVER exposed
- * to the browser or bundled with client-side code.
+ * Odds Factory — Live Opta & Intelligence Client Service
  */
-
-import type { DailySurePick } from '../data/sportybetCompetitions'
+import type { DailySurePick, OptaStats } from '../data/sportybetCompetitions'
 
 export interface LiveMatchIntelligence {
+  hasRealData?: boolean
+  message?: string
   homeForm: string[]
   awayForm: string[]
   homeFormSummary: string
   awayFormSummary: string
   h2hSummary: string
-  expectedGoals: number
-  cornersPerGame: number
-  bttsRate: string
-  cleanSheetRate: string
-  cardsPerGame: string
+  expectedGoals: number | null
+  cornersPerGame: number | null
+  bttsRate: string | null
+  cleanSheetRate: string | null
+  cardsPerGame: string | null
   tacticalDynamic: string
   aiEvidenceRationale: string
+  bestAlternativeMarket?: string
+  alternativeRationale?: string
+}
+
+export interface EventMarketsResponse {
+  success: boolean
+  eventId: string
+  homeTeam: string
+  awayTeam: string
+  league: string
+  hasOptaData: boolean
+  message?: string | null
+  optaStats?: OptaStats | null
+  picks: DailySurePick[]
+  rawOptions?: DailySurePick[]
 }
 
 /**
- * Fetch deep match intelligence and real stats for a fixture via serverless backend
+ * Fetch deep Opta match intelligence and real stats for a fixture.
+ * Strict No-Fallback: explicitly returns `hasRealData: false` when no Opta data is available.
  */
 export async function fetchLiveMatchIntelligence(
   pick: DailySurePick
 ): Promise<LiveMatchIntelligence | null> {
-  const endpoints = ['/api/match-intelligence', '/api/local/match-intelligence']
+  const endpoints = ['/api/local/match-intelligence', '/api/match-intelligence', 'http://localhost:3001/match-intelligence']
 
   for (const endpoint of endpoints) {
     try {
@@ -48,12 +60,32 @@ export async function fetchLiveMatchIntelligence(
 
       if (res.ok) {
         const data = await res.json()
-        if (data.success && data.intelligence) {
-          return data.intelligence
+        if (data.success) {
+          if (data.hasRealData === false) {
+            return {
+              hasRealData: false,
+              message: data.message || `No live Opta data available for ${pick.homeTeam} vs ${pick.awayTeam}.`,
+              homeForm: [],
+              awayForm: [],
+              homeFormSummary: '',
+              awayFormSummary: '',
+              h2hSummary: '',
+              expectedGoals: null,
+              cornersPerGame: null,
+              bttsRate: null,
+              cleanSheetRate: null,
+              cardsPerGame: null,
+              tacticalDynamic: '',
+              aiEvidenceRationale: '',
+            }
+          }
+          if (data.intelligence) {
+            return { ...data.intelligence, hasRealData: true }
+          }
         }
       }
     } catch {
-      // Continue to next endpoint fallback
+      // Try next endpoint
     }
   }
 
@@ -61,14 +93,46 @@ export async function fetchLiveMatchIntelligence(
 }
 
 /**
- * Generate evidence-driven AI rationales for a batch of ticket legs via serverless backend
+ * Fetch ALL available SportyBet markets + Opta probabilities for a single match.
+ * Used by Inspect, Alternative Boom, and Audit "Change Market".
+ */
+export async function fetchEventMarketsWithOpta(
+  eventId: string,
+  homeTeam = '',
+  awayTeam = '',
+  league = ''
+): Promise<EventMarketsResponse | null> {
+  if (!eventId) return null
+  const qs = new URLSearchParams({ eventId, homeTeam, awayTeam, league }).toString()
+  const endpoints = [
+    `/api/local/event-markets?${qs}`,
+    `/api/event-markets?${qs}`,
+    `http://localhost:3001/event-markets?${qs}`,
+  ]
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint)
+      if (res.ok) {
+        const data = await res.json()
+        if (data && data.success) return data
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+  return null
+}
+
+/**
+ * Generate evidence-driven Opta rationales for a batch of ticket legs
  */
 export async function batchGenerateEvidenceRationales(
   picks: DailySurePick[]
 ): Promise<Record<string, string>> {
   if (picks.length === 0) return {}
 
-  const endpoints = ['/api/batch-rationales', '/api/local/batch-rationales']
+  const endpoints = ['/api/local/batch-rationales', '/api/batch-rationales']
 
   for (const endpoint of endpoints) {
     try {
@@ -83,6 +147,7 @@ export async function batchGenerateEvidenceRationales(
             league: p.league,
             market: p.market,
             odds: p.odds,
+            probability: p.probability,
           })),
         }),
       })
@@ -94,7 +159,7 @@ export async function batchGenerateEvidenceRationales(
         }
       }
     } catch {
-      // Continue to next endpoint fallback
+      // Try next endpoint
     }
   }
 

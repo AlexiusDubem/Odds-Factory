@@ -1,8 +1,8 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import {
-  DAILY_SURE_PICKS,
   type DailySurePick,
   type DiscoveredCompetition,
+  type DiscoveredMarket,
 } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
@@ -87,29 +87,6 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
   },
 }
 
-export interface SportyBetCategoryItem {
-  id: string
-  label: string
-  shortLabel: string
-  icon: string
-  badge: string
-  desc: string
-  families: string[]
-}
-
-export const SPORTYBET_CATEGORIES_LIST: SportyBetCategoryItem[] = [
-  { id: 'ALL', label: 'ALL Markets', shortLabel: 'ALL', icon: 'fa-solid fa-layer-group', badge: 'FULL BOOK', desc: 'All high-conviction markets', families: ['ALL'] },
-  { id: 'MAIN', label: 'MAIN (1X2/DC)', shortLabel: 'MAIN', icon: 'fa-solid fa-star', badge: '1X2 / 2UP / DC', desc: '1X2, 2-Up Early Payout, Double Chance, Draw No Bet', families: ['match_result', 'double_chance', 'dnb'] },
-  { id: 'GOALS', label: 'GOALS (Over/GG)', shortLabel: 'GOALS', icon: 'fa-solid fa-futbol', badge: 'OVERS & GG', desc: 'Over 1.5, Over 2.5 Goals, Both Teams To Score (GG)', families: ['goals', 'btts'] },
-  { id: 'CORNERS', label: 'CORNERS', shortLabel: 'CORNERS', icon: 'fa-solid fa-flag', badge: 'CORNER LINES', desc: 'Corners Over 7.5, 8.5, 9.5, Match Corners', families: ['corners'] },
-  { id: 'HALF', label: 'HALF', shortLabel: 'HALF', icon: 'fa-solid fa-stopwatch', badge: '1ST / 2ND HALF', desc: '1st Half Double Chance, 1st Half Over 0.5', families: ['intervals_halves'] },
-  { id: 'TEAM', label: 'TEAM', shortLabel: 'TEAM', icon: 'fa-solid fa-shield', badge: 'TEAM TOTALS', desc: 'Home/Away Over 0.5/1.5, Team Clean Sheet', families: ['team_goals', 'cleansheet'] },
-  { id: 'SPECIAL', label: 'SPECIAL (2-UP)', shortLabel: 'SPECIAL', icon: 'fa-solid fa-bolt', badge: '2UP & COMBOS', desc: '2-Up Early Payout, Multi-Goals, Combos', families: ['match_result', 'goals'] },
-  { id: 'MATCH', label: 'MATCH COMBOS', shortLabel: 'MATCH', icon: 'fa-solid fa-fire', badge: 'RESULT COMBOS', desc: 'Match Result + Over Combos', families: ['match_result', 'goals'] },
-  { id: 'BOOKING', label: 'BOOKING/CARDS', shortLabel: 'BOOKING', icon: 'fa-solid fa-clone', badge: 'CARDS', desc: 'Cards Over 3.5, Total Booking Points', families: ['cards_bookings'] },
-  { id: 'MINUTES', label: 'MINUTES', shortLabel: 'MINUTES', icon: 'fa-solid fa-clock-rotate-left', badge: 'TIME-BASED', desc: 'Goal before 30:00, 15-Minute Outcomes', families: ['intervals_halves'] },
-]
-
 export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [showPunterKycModal, setShowPunterKycModal] = useState<boolean>(false)
   const [punterDna, setPunterDna] = useState<PunterDna>(() => {
@@ -121,9 +98,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     }
   })
 
-  // ── Live Feed State ───────────────────────────────────────────────────────
-  const [allLivePicks, setAllLivePicks] = useState<DailySurePick[]>(DAILY_SURE_PICKS)
+  // ── Live Feed State (Strict Opta-Only, No Fallback) ───────────────────────
+  const [allLivePicks, setAllLivePicks] = useState<DailySurePick[]>([])
   const [discoveredCompetitions, setDiscoveredCompetitions] = useState<DiscoveredCompetition[]>([])
+  const [discoveredMarkets, setDiscoveredMarkets] = useState<DiscoveredMarket[]>([])
+  const [optaStatsMeta, setOptaStatsMeta] = useState<{ verified: number; skipped: number }>({ verified: 0, skipped: 0 })
+  const [feedError, setFeedError] = useState<string | null>(null)
   const [isLoadingLive, setIsLoadingLive] = useState<boolean>(true)
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false)
   const [lastFeedTime, setLastFeedTime] = useState<string | null>(null)
@@ -138,7 +118,6 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   // ── User Selection Criteria ───────────────────────────────────────────────
   const [duration, setDuration] = useState<MatchDuration>('weekend')
-  const [selectedSportyCategory, setSelectedSportyCategory] = useState<string>('ALL')
   const [selectedCompetitions, setSelectedCompetitions] = useState<string[]>(['ALL'])
   const [selectedMarketFamilies, setSelectedMarketFamilies] = useState<string[]>(['ALL'])
   const [riskLevel, setRiskLevel] = useState<RiskLevel>(1)
@@ -158,6 +137,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [expandedRationales, setExpandedRationales] = useState<Record<string, boolean>>({})
   const [challengeResults, setChallengeResults] = useState<Record<string, ChallengeResult>>({})
   const [inspectingPick, setInspectingPick] = useState<DailySurePick | null>(null)
+  const [inspectInitialTab, setInspectInitialTab] = useState<'intelligence' | 'booming'>('intelligence')
 
   // ── Booking Code State ────────────────────────────────────────────────────
   const [isBooking, setIsBooking] = useState(false)
@@ -215,10 +195,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     [selectedCompetitions]
   )
 
-  // ── Fetch Real Live Matches from SportyBet API ────────────────────────────
+  // ── Fetch Real Live Matches from SportyBet + Opta Engine (Strict No-Fallback) ──
   const fetchLiveSportyBetMatches = useCallback(
     async (selectedDuration: MatchDuration = duration) => {
       setIsLoadingLive(true)
+      setFeedError(null)
       try {
         let res = await fetch(`/api/local/today-sure-picks?duration=${selectedDuration}`).catch(() => null)
         if (!res || !res.ok) {
@@ -230,22 +211,32 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
         if (res && res.ok) {
           const data = await res.json()
-          if (data.success && Array.isArray(data.picks) && data.picks.length > 0) {
+          if (data.success && Array.isArray(data.picks)) {
             setAllLivePicks(data.picks)
-            if (Array.isArray(data.competitions)) {
-              setDiscoveredCompetitions(data.competitions)
-            }
+            setDiscoveredCompetitions(Array.isArray(data.competitions) ? data.competitions : [])
+            setDiscoveredMarkets(Array.isArray(data.discoveredMarkets) ? data.discoveredMarkets : [])
+            setOptaStatsMeta({
+              verified: Number(data.optaVerifiedFixtures || 0),
+              skipped: Number(data.skippedNoDataFixtures || 0),
+            })
             if (data.fetchedAt) setLastFeedTime(data.fetchedAt)
             setIsLiveConnected(true)
+            if (data.picks.length === 0) {
+              setFeedError('No matches in this timeframe have live Opta data right now. Try expanding your timeframe (e.g. Today & Tomorrow or Weekend).')
+            }
             setIsLoadingLive(false)
             return
           }
         }
       } catch {
-        // Fallback to verified pool
+        // Handled cleanly below without fabricated fallback data
       }
 
-      setAllLivePicks(DAILY_SURE_PICKS)
+      setAllLivePicks([])
+      setDiscoveredCompetitions([])
+      setDiscoveredMarkets([])
+      setOptaStatsMeta({ verified: 0, skipped: 0 })
+      setFeedError('Could not connect to live Opta & SportyBet feed. Check your connection and try again.')
       setIsLiveConnected(false)
       setIsLoadingLive(false)
     },
@@ -276,12 +267,19 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setSelectedCompetitions(next)
   }
 
-  const handleSelectSportyCategory = (catId: string) => {
-    setSelectedSportyCategory(catId)
-    const found = SPORTYBET_CATEGORIES_LIST.find((c) => c.id === catId)
-    if (found) {
-      setSelectedMarketFamilies(found.families)
+  const handleToggleMarketFamily = (famId: string) => {
+    if (famId === 'ALL') {
+      setSelectedMarketFamilies(['ALL'])
+      return
     }
+    let next = selectedMarketFamilies.filter(m => m !== 'ALL')
+    if (next.includes(famId)) {
+      next = next.filter(m => m !== famId)
+      if (next.length === 0) next = ['ALL']
+    } else {
+      next.push(famId)
+    }
+    setSelectedMarketFamilies(next)
   }
 
   // ── 1-Click "Surprise Me" Banker Generator (Ensures Diverse Mix) ───────────
@@ -845,9 +843,29 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             </h3>
           </div>
           <span className="text-[11px] font-mono text-zinc-500">
-            {isLoadingLive ? 'Syncing SportyBet live lines…' : 'Live Feed Active · 100% Verified Fixtures'}
+            {isLoadingLive
+              ? 'Scraping Opta xG & SportyBet live lines…'
+              : optaStatsMeta.verified > 0
+              ? `${optaStatsMeta.verified} Opta-Verified Games · ${optaStatsMeta.skipped} Skipped (No Opta Data)`
+              : 'Live Opta Feed Ready'}
           </span>
         </div>
+
+        {feedError && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
+            <span>
+              <i className="fa-solid fa-triangle-exclamation mr-1.5 text-amber-600" />
+              {feedError}
+            </span>
+            <button
+              type="button"
+              onClick={() => fetchLiveSportyBetMatches(duration)}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* 1. Date & Timeframe Selector */}
         <div className="space-y-2">
@@ -882,35 +900,50 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </div>
         </div>
 
-        {/* 2. SportyBet Official Categories Bar */}
+        {/* 2. Dynamic SportyBet Markets Discovered (100% Live From Feed) */}
         <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
           <div className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
               <i className="fa-solid fa-layer-group text-[#183b2d]" />
-              <span>SportyBet Official Market Categories</span>
+              <span>Available SportyBet Markets (Live Discovery)</span>
             </span>
             <span className="font-mono text-[10px] text-[#183b2d] font-bold">
-              {selectedSportyCategory === 'ALL' ? 'ALL Categories Active' : `${selectedSportyCategory} Active`}
+              {selectedMarketFamilies.includes('ALL') ? `All ${discoveredMarkets.length || ''} Market Types Active` : `${selectedMarketFamilies.length} Market Types Selected`}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            {SPORTYBET_CATEGORIES_LIST.map((cat) => {
-              const isSelected = selectedSportyCategory === cat.id
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => handleToggleMarketFamily('ALL')}
+              className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                selectedMarketFamilies.includes('ALL')
+                  ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
+                  : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+              }`}
+            >
+              <i className="fa-solid fa-layer-group text-[10px]" />
+              <span>ALL Markets</span>
+              <span className={`text-[9px] font-mono px-1.5 rounded ${selectedMarketFamilies.includes('ALL') ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                {allLivePicks.length}
+              </span>
+            </button>
+            {discoveredMarkets.map((mkt) => {
+              const isSelected = selectedMarketFamilies.includes(mkt.id)
               return (
                 <button
-                  key={cat.id}
+                  key={mkt.id}
                   type="button"
-                  onClick={() => handleSelectSportyCategory(cat.id)}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border ${
+                  onClick={() => handleToggleMarketFamily(mkt.id)}
+                  title={`${mkt.desc} (${(mkt.examples || []).join(', ')})`}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                     isSelected
                       ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
                       : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
                   }`}
                 >
-                  <i className={`${cat.icon} text-[10px]`} />
-                  <span>{cat.label}</span>
-                  <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded ${isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
-                    {cat.badge}
+                  <span>{mkt.label}</span>
+                  <span className={`text-[9px] font-mono px-1.5 rounded ${isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                    {mkt.fixtureCount} matches
                   </span>
                 </button>
               )
@@ -1276,11 +1309,25 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setInspectingPick(pick)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-600 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
+                        onClick={() => {
+                          setInspectInitialTab('intelligence')
+                          setInspectingPick(pick)
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
                       >
                         <i className="fa-solid fa-chart-simple mr-1 text-emerald-600" />
                         Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectInitialTab('booming')
+                          setInspectingPick(pick)
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#183b2d] bg-[#eef5f1] hover:bg-[#dfeee5] border border-[#c7ded0] transition-colors cursor-pointer"
+                      >
+                        <i className="fa-solid fa-arrows-rotate mr-1" />
+                        Change Market
                       </button>
                       <button
                         type="button"
@@ -1317,47 +1364,47 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         @{pick.odds.toFixed(2)}
                       </span>
                       <span className="text-[10px] font-mono font-bold text-[#183b2d]">
-                        {Math.round((pick.probability || 0.75) * 100)}% Model Chance
+                        {Math.round((pick.optaStats?.optaProb || pick.probability || 0.75) * 100)}% Opta Win Chance
                       </span>
                     </div>
                   </div>
 
                   {/* Concise Opta & Pundit Breakdown */}
-                  <div className="p-3 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-relaxed space-y-1.5">
+                  <div className="p-3.5 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-relaxed space-y-1.5">
                     <div>
-                      <span className="font-bold text-[#16201c] mr-1.5">Opta Analysis:</span>
-                      {pick.modelRationale || 'Form and tactical superiority favor this selection.'}
+                      <span className="font-bold text-[#16201c] mr-1.5">Why Opta Picked This:</span>
+                      {pick.modelRationale || 'Opta xG and current form favor this selection.'}
                     </div>
                     {opta && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
-                        <span>Total xG: <strong>{opta.projectedTotalXg ?? '—'}</strong></span>
-                        <span>Corners Proj: <strong>{opta.projectedCorners ?? '—'}</strong></span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1.5 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
+                        <span>Expected Goals: <strong>{opta.projectedTotalXg ?? '—'}</strong></span>
+                        <span>Projected Corners: <strong>{opta.projectedCorners ?? '—'}</strong></span>
                         <span>Form: <strong>{opta.homeFormStr}</strong> vs <strong>{opta.awayFormStr}</strong></span>
                         {typeof opta.edge === 'number' && (
                           <span className={opta.edge >= 0 ? 'text-emerald-700 font-bold' : 'text-zinc-500'}>
-                            Opta Edge: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
+                            Profit Edge: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
                           </span>
                         )}
                       </div>
                     )}
                   </div>
 
-                  {/* AI Selection Challenger Alert */}
+                  {/* Clean Alternative Boom Suggestion Card */}
                   {challenge && challenge.action === 'REPLACE' && challenge.recommendedAlternative && (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="p-3.5 rounded-xl bg-[#eef6f0] border border-[#c5e0cd] text-xs text-[#16201c] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="space-y-0.5">
-                        <div className="font-bold flex items-center gap-1 text-amber-950">
-                          <i className="fa-solid fa-triangle-exclamation text-amber-600" />
-                          <span>Alternative Market Suggested:</span>
+                        <div className="font-extrabold flex items-center gap-1.5 text-[#183b2d]">
+                          <i className="fa-solid fa-fire text-amber-500" />
+                          <span>{challenge.title}</span>
                         </div>
-                        <div className="text-[11px] text-amber-800">
+                        <div className="text-[11px] text-[#33463c]">
                           {challenge.explanation}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleApplySwap(pick.id, challenge.recommendedAlternative!)}
-                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer shrink-0"
+                        className="px-3.5 py-2 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-xs transition-colors cursor-pointer shrink-0 shadow-2xs"
                       >
                         Swap to {challenge.recommendedAlternative.market} (@{challenge.recommendedAlternative.odds.toFixed(2)})
                       </button>
@@ -1552,6 +1599,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         <MatchIntelligenceModal
           matchPick={inspectingPick}
           allEventPicks={allLivePicks}
+          initialTab={inspectInitialTab}
           onSelectOutcome={handleSelectOutcomeFromModal}
           onClose={() => setInspectingPick(null)}
         />

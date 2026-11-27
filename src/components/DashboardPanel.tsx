@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { collection, query, getDocs, orderBy, limit } from 'firebase/firestore'
 import { auth, db } from '../config/firebase'
 import type { Slip } from '../types'
-import { DAILY_SURE_PICKS, type DailySurePick } from '../data/sportybetCompetitions'
+import type { DailySurePick } from '../data/sportybetCompetitions'
 
 interface Props {
   onLoadSlip?: (slip: Slip) => void
@@ -14,61 +14,80 @@ export const DashboardPanel = ({ }: Props) => {
   const [slips, setSlips] = useState<Slip[]>([])
   const [livePicks, setLivePicks] = useState<DailySurePick[]>([])
   const [loading, setLoading] = useState(true)
+  const [feedError, setFeedError] = useState<string | null>(null)
+  const [optaTelemetry, setOptaTelemetry] = useState<{ fixtures: number; skipped: number }>({ fixtures: 0, skipped: 0 })
   const [feedFetchedAt, setFeedFetchedAt] = useState<string | null>(null)
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      // 1. Fetch user's saved slips
-      if (auth.currentUser) {
-        try {
-          const slipsRef = collection(db, 'users', auth.currentUser.uid, 'slips')
-          const snap = await getDocs(query(slipsRef, orderBy('createdAt', 'desc'), limit(10)))
-          const fetchedSlips: Slip[] = []
-          snap.forEach((doc) => {
-            fetchedSlips.push({ id: doc.id, ...doc.data() } as Slip)
-          })
-          setSlips(fetchedSlips)
-        } catch (err) {
-          console.warn('Dashboard slips fetch error:', err)
-        }
-      }
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true)
+    setFeedError(null)
 
-      // 2. Fetch live SportyBet sure picks
+    // 1. Fetch user's saved slips
+    if (auth.currentUser) {
       try {
-        const endpoints = [
-          '/api/local/today-sure-picks?duration=today',
-          '/api/today-sure-picks?duration=today',
-          'http://localhost:3001/today-sure-picks?duration=today',
-        ]
-        for (const url of endpoints) {
-          const res = await fetch(url).catch(() => null)
-          if (res && res.ok) {
-            const data = await res.json()
-            if (data.success && Array.isArray(data.picks) && data.picks.length > 0) {
-              setLivePicks(data.picks.slice(0, 5))
-              if (data.fetchedAt) setFeedFetchedAt(data.fetchedAt)
-              setLoading(false)
-              return
-            }
-          }
-        }
-      } catch {
-        // Fallback below
+        const slipsRef = collection(db, 'users', auth.currentUser.uid, 'slips')
+        const snap = await getDocs(query(slipsRef, orderBy('createdAt', 'desc'), limit(10)))
+        const fetchedSlips: Slip[] = []
+        snap.forEach((doc) => {
+          fetchedSlips.push({ id: doc.id, ...doc.data() } as Slip)
+        })
+        setSlips(fetchedSlips)
+      } catch (err) {
+        console.warn('Dashboard slips fetch error:', err)
       }
-
-      setLivePicks(DAILY_SURE_PICKS.slice(0, 4))
-      setLoading(false)
     }
 
-    fetchDashboardData()
+    // 2. Fetch live Opta-verified SportyBet sure picks (STRICT NO-FALLBACK)
+    try {
+      const endpoints = [
+        '/api/local/today-sure-picks?duration=today',
+        '/api/today-sure-picks?duration=today',
+        'http://localhost:3001/today-sure-picks?duration=today',
+      ]
+      for (const url of endpoints) {
+        const res = await fetch(url).catch(() => null)
+        if (res && res.ok) {
+          const data = await res.json()
+          if (data.success && Array.isArray(data.picks)) {
+            setLivePicks(data.picks.slice(0, 5))
+            setOptaTelemetry({
+              fixtures: data.optaVerifiedFixtures || 0,
+              skipped: data.skippedNoDataFixtures || 0,
+            })
+            if (data.fetchedAt) setFeedFetchedAt(data.fetchedAt)
+            if (data.picks.length === 0) {
+              setFeedError('No matches with live Opta data are available for today right now.')
+            }
+            setLoading(false)
+            return
+          }
+        }
+      }
+      setLivePicks([])
+      setFeedError('Could not connect to live SportyBet & Opta feed. Click Retry to sync.')
+    } catch {
+      setLivePicks([])
+      setFeedError('Unable to reach live Opta analysis feed.')
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
+  useEffect(() => {
+    fetchDashboardData()
+  }, [fetchDashboardData])
 
   const avgHealth =
     slips.length > 0
       ? (slips.reduce((acc, s) => acc + (s.survivalProbability || 0), 0) / slips.length).toFixed(1)
       : null
 
-  const totalOptimized = slips.length
+  const totalSavedSlips = slips.length
+
+  // Derive real slip metrics for right-hand benchmark card
+  const allSavedLegs = slips.flatMap((s) => s.legs || [])
+  const optaBackedLegs = allSavedLegs.filter((l) => l.hasOptaData).length
+  const avgLegsPerSlip = slips.length > 0 ? (allSavedLegs.length / slips.length).toFixed(1) : '—'
 
   // Conic gradient degree for the health meter
   const healthNumber = avgHealth !== null ? parseFloat(avgHealth) : 0
@@ -76,8 +95,8 @@ export const DashboardPanel = ({ }: Props) => {
 
   // Format the feed timestamp for the live badge
   const feedLabel = feedFetchedAt
-    ? `Feed synced ${new Date(feedFetchedAt).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })}`
-    : 'LIVE SPORTYBET FEED ACTIVE'
+    ? `Opta synced ${new Date(feedFetchedAt).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })} · ${optaTelemetry.fixtures} matches`
+    : 'OPTA LIVE FOOTBALL FEED'
 
   return (
     <div className="space-y-7 pb-12 animate-in fade-in duration-200">
@@ -91,13 +110,13 @@ export const DashboardPanel = ({ }: Props) => {
 
         <div className="relative z-10 max-w-[620px] space-y-3.5">
           <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#b4d4bd]">
-            SportyBet multi-market intelligence · 2026/27
+            Opta Football Analysis + Live SportyBet Odds
           </div>
           <h2 className="text-3xl sm:text-[38px] font-extrabold tracking-[-2.3px] leading-[1.13] text-white m-0">
-            Less guesswork.<br />Better tickets.
+            Smart picks.<br />Fewer busted slips.
           </h2>
-          <p className="text-xs sm:text-[14px] text-[#c7d8cc] max-w-[480px] leading-relaxed m-0 pb-2">
-            Build a smaller, healthier accumulator with data-led selections designed around probability—not noise.
+          <p className="text-xs sm:text-[14px] text-[#c7d8cc] max-w-[490px] leading-relaxed m-0 pb-2">
+            Every recommendation is backed by live Opta team form, expected goals, and SportyBet markets—if a game has no real data, we skip it completely.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -106,13 +125,13 @@ export const DashboardPanel = ({ }: Props) => {
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[9px] bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-extrabold text-xs transition-all shadow-xs cursor-pointer"
             >
               <i className="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
-              <span>Generate sure picks</span>
+              <span>Build Opta Ticket</span>
             </Link>
             <Link
               to="/audit"
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[9px] bg-transparent hover:bg-white/10 text-white font-extrabold text-xs border border-[#62816d] transition-all cursor-pointer"
             >
-              <span>Audit booking code</span>
+              <span>Audit Booking Code</span>
             </Link>
           </div>
         </div>
@@ -127,60 +146,59 @@ export const DashboardPanel = ({ }: Props) => {
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="bg-white border border-[#e5e9e5] rounded-[13px] p-5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-1">
           <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-            Ticket health
+            Average Win Chance
           </div>
           <div className="text-[25px] font-extrabold tracking-[-1px] text-[#16201c]">
             {avgHealth !== null ? (
-              <>{avgHealth} <small className="text-xs font-normal text-[#71807a]">/ 100</small></>
+              <>{avgHealth}%</>
             ) : (
-              <span className="text-[18px] text-[#aab8b2]">No data yet</span>
+              <span className="text-[18px] text-[#aab8b2]">No slips yet</span>
             )}
           </div>
-          <p className="text-[11px] text-[#71807a] m-0">Average quality of saved slips</p>
+          <p className="text-[11px] text-[#71807a] m-0">Average win rating across your saved slips</p>
         </div>
 
         <div className="bg-white border border-[#e5e9e5] rounded-[13px] p-5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-1">
           <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-            Expected edge
+            Average Profit Edge
           </div>
           <div className="text-[25px] font-extrabold tracking-[-1px] text-[#15966a]">
             {slips.length > 0
               ? (() => {
-                  const allLegs = slips.flatMap(s => s.legs || [])
-                  const positiveEV = allLegs.filter(l => l.ev && l.ev > 0)
+                  const positiveEV = allSavedLegs.filter(l => l.ev && l.ev > 0)
                   if (positiveEV.length === 0) return '—'
                   const avg = positiveEV.reduce((a, l) => a + (l.ev || 0), 0) / positiveEV.length
                   return `+${(avg * 100).toFixed(1)}%`
                 })()
               : '—'}
           </div>
-          <p className="text-[11px] text-[#71807a] m-0">Over bookmaker implied odds</p>
+          <p className="text-[11px] text-[#71807a] m-0">Extra payout value over bookmaker odds</p>
         </div>
 
         <div className="bg-white border border-[#e5e9e5] rounded-[13px] p-5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-1">
           <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-            Saved optimizations
+            Saved Slips
           </div>
           <div className="text-[25px] font-extrabold tracking-[-1px] text-[#16201c]">
-            {totalOptimized}
+            {totalSavedSlips}
           </div>
-          <p className="text-[11px] text-[#71807a] m-0">Tickets improved this season</p>
+          <p className="text-[11px] text-[#71807a] m-0">Tickets built or audited in your account</p>
         </div>
       </section>
 
-      {/* ── Content Grid: Strongest Signals + Slip Health ──────────────── */}
+      {/* ── Content Grid: Today's Top Opta Picks + Slip Check ─────────── */}
       <section className="grid grid-cols-1 lg:grid-cols-[1.45fr_0.9fr] gap-6">
-        {/* Left Column: Today's Strongest Signals */}
+        {/* Left Column: Today's Top Opta Picks */}
         <div className="space-y-3.5">
           <div className="flex items-baseline justify-between">
             <h3 className="text-base font-extrabold tracking-[-0.5px] text-[#16201c] m-0">
-              Today’s strongest signals
+              Today’s top Opta-verified picks
             </h3>
             <Link
               to="/builder"
               className="font-mono text-[10px] font-medium text-[#688177] hover:text-[#16201c] transition-colors"
             >
-              VIEW ALL PICKS →
+              BUILD A TICKET →
             </Link>
           </div>
 
@@ -188,14 +206,29 @@ export const DashboardPanel = ({ }: Props) => {
             {loading ? (
               <div className="p-8 text-center text-xs font-mono text-[#71807a]">
                 <i className="fa-solid fa-circle-notch fa-spin mr-2 text-[#183b2d]"></i>
-                Syncing SportyBet live probability signals…
+                Checking SportyBet matches against live Opta data…
+              </div>
+            ) : feedError || livePicks.length === 0 ? (
+              <div className="p-8 text-center space-y-3">
+                <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
+                  <i className="fa-solid fa-triangle-exclamation text-sm"></i>
+                </div>
+                <p className="text-xs text-[#52615b] max-w-sm mx-auto leading-relaxed">
+                  {feedError || 'No live Opta-verified matches available right now. We never display unverified or placeholder picks.'}
+                </p>
+                <button
+                  onClick={fetchDashboardData}
+                  className="chip font-bold text-xs cursor-pointer"
+                >
+                  <i className="fa-solid fa-rotate-right mr-1.5"></i>Retry Opta Sync
+                </button>
               </div>
             ) : (
               livePicks.map((pick) => {
                 const prob = pick.probability || 0.75
                 const impliedProb = 1 / pick.odds
                 const edge = prob - impliedProb
-                const isLowerVariance = prob >= 0.78
+                const isSafeBanker = prob >= 0.78
 
                 return (
                   <article
@@ -205,43 +238,39 @@ export const DashboardPanel = ({ }: Props) => {
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="font-mono text-[10px] uppercase text-[#85918b]">
-                        {pick.country || 'Europe'} · {pick.league || 'League'} · {pick.kickoff || 'Today'}
+                        {pick.country || 'Football'} · {pick.league || 'League'} · {pick.kickoff || 'Today'}
                       </div>
                       <div className="font-extrabold text-[14px] tracking-[-0.25px] text-[#16201c] truncate">
                         {pick.homeTeam} <span className="text-[#a2aca6] font-normal text-xs">vs</span> {pick.awayTeam}
                       </div>
                       <div className="text-[11px] text-[#71807a]">
-                        Market: <strong className="text-[#16201c] font-semibold">{pick.market}</strong>
+                        Pick: <strong className="text-[#16201c] font-semibold">{pick.market}</strong>
                       </div>
-                      {/* Full statistical disclosure */}
-                      <div className="flex items-center gap-2.5 flex-wrap font-mono text-[10px] text-[#52615b] pt-0.5">
+                      <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-[#52615b] pt-0.5">
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Model Est: <b>{(prob * 100).toFixed(1)}%</b>
+                          Opta Win Chance: <b>{Math.round(prob * 100)}%</b>
                         </span>
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Implied: <b>{(impliedProb * 100).toFixed(1)}%</b>
+                          Bookie Odds Say: <b>{Math.round(impliedProb * 100)}%</b>
                         </span>
                         <span className="bg-[#e9f7e4] text-[#15966a] px-1.5 py-0.5 rounded font-bold">
-                          Edge: +{(edge * 100).toFixed(1)}%
-                        </span>
-                        <span className="text-[#84918a]">
-                          Lineups: unconfirmed
+                          Edge: {edge >= 0 ? `+${(edge * 100).toFixed(1)}%` : `${(edge * 100).toFixed(1)}%`}
                         </span>
                       </div>
                     </div>
 
                     <div className="text-right shrink-0">
                       <b className="font-mono text-lg font-bold text-[#16201c] block">
-                        {pick.odds.toFixed(2)}
+                        @{pick.odds.toFixed(2)}
                       </b>
                       <span
                         className={`inline-block font-mono text-[9px] font-semibold px-2 py-0.5 rounded-[5px] mt-1 ${
-                          isLowerVariance
+                          isSafeBanker
                             ? 'bg-[#e9f7e4] text-[#287252]'
                             : 'bg-[#f0f4f1] text-[#3d5248]'
                         }`}
                       >
-                        {isLowerVariance ? 'LOWER VARIANCE' : 'POSITIVE EDGE'}
+                        {isSafeBanker ? 'SAFE BANKER' : 'VALUE PLAY'}
                       </span>
                     </div>
                   </article>
@@ -250,7 +279,7 @@ export const DashboardPanel = ({ }: Props) => {
             )}
 
             <div className="p-3 bg-[#f7f8f4] text-[10px] text-[#71807a] leading-relaxed">
-              <strong className="text-[#16201c]">Statutory Notice:</strong> Model estimates are statistical projections based on supplied match data. Estimates carry inherent sports variance and do not guarantee future results. Stake only what you can afford to lose.
+              <strong className="text-[#16201c]">Strict Opta Policy:</strong> Only matches with verified live Opta team stats appear here{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} matches without data were automatically skipped today)` : ''}. Football always carries upset risk—stake responsibly.
             </div>
           </div>
         </div>
@@ -259,19 +288,19 @@ export const DashboardPanel = ({ }: Props) => {
         <div className="space-y-3.5">
           <div className="flex items-baseline justify-between">
             <h3 className="text-base font-extrabold tracking-[-0.5px] text-[#16201c] m-0">
-              Slip health
+              Your slip summary
             </h3>
             <Link
               to="/audit"
               className="font-mono text-[10px] font-medium text-[#688177] hover:text-[#16201c] transition-colors"
             >
-              HOW IT WORKS
+              AUDIT A CODE →
             </Link>
           </div>
 
           <div className="bg-white border border-[#e5e9e5] rounded-[14px] p-5 sm:p-6 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-4">
             <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-              Your current benchmark
+              Saved ticket check
             </div>
 
             {/* Circular Meter Ring */}
@@ -285,28 +314,30 @@ export const DashboardPanel = ({ }: Props) => {
                 <div className="absolute w-[94px] h-[94px] rounded-full bg-white"></div>
                 <div className="absolute inset-0 flex flex-col justify-center items-center text-center">
                   <span className="text-2xl font-extrabold tracking-[-1px] text-[#16201c] leading-none">
-                    {avgHealth !== null ? Math.round(healthNumber) : '—'}
+                    {avgHealth !== null ? `${Math.round(healthNumber)}%` : '—'}
                   </span>
                   <small className="font-mono text-[9px] text-[#71807a] uppercase tracking-normal mt-0.5">
-                    {avgHealth !== null ? 'HEALTH SCORE' : 'NO SLIPS YET'}
+                    {avgHealth !== null ? 'AVG WIN CHANCE' : 'NO SLIPS YET'}
                   </small>
                 </div>
               </div>
             </div>
 
-            {/* Health Rows */}
+            {/* Real Computed Metrics */}
             <div className="divide-y divide-[#e5e9e5] pt-1 text-xs">
               <div className="flex justify-between items-center py-2.5">
-                <span className="text-[#52615b]">Selection discipline</span>
-                <b className="font-mono text-[11px] text-[#15966a] font-bold">STRONG</b>
+                <span className="text-[#52615b]">Average games per slip</span>
+                <b className="font-mono text-[11px] text-[#16201c] font-bold">{avgLegsPerSlip}</b>
               </div>
               <div className="flex justify-between items-center py-2.5">
-                <span className="text-[#52615b]">Market diversity</span>
-                <b className="font-mono text-[11px] text-[#d27923] font-bold">WATCH</b>
+                <span className="text-[#52615b]">Opta-checked games</span>
+                <b className="font-mono text-[11px] text-[#15966a] font-bold">
+                  {allSavedLegs.length > 0 ? `${optaBackedLegs}/${allSavedLegs.length}` : '—'}
+                </b>
               </div>
               <div className="flex justify-between items-center py-2.5">
-                <span className="text-[#52615b]">Risk concentration</span>
-                <b className="font-mono text-[11px] text-[#15966a] font-bold">LOW</b>
+                <span className="text-[#52615b]">Data fallback rule</span>
+                <b className="font-mono text-[11px] text-[#15966a] font-bold">OPTA ONLY</b>
               </div>
             </div>
 
@@ -314,11 +345,11 @@ export const DashboardPanel = ({ }: Props) => {
               to="/audit"
               className="w-full mt-3 inline-flex items-center justify-center py-3 rounded-[8px] bg-[#16201c] hover:bg-black text-white font-extrabold text-xs transition-colors cursor-pointer text-center"
             >
-              Improve a booking code →
+              Audit a SportyBet code →
             </Link>
 
             <p className="font-sans text-[11px] text-[#71807a] text-center m-0 pt-1">
-              Your next optimized slip can be stronger.
+              Drop risky picks or swap markets in one tap before staking.
             </p>
           </div>
         </div>
