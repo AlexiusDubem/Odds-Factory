@@ -1,4 +1,4 @@
-export type Sport = 'football' | 'basketball' | 'tennis' | 'ice_hockey' | 'table_tennis' | 'volleyball' | 'baseball' | 'cricket' | 'badminton' | 'darts' | 'futsal' | string
+export type Sport = 'football' | 'tennis' | 'ice_hockey' | 'table_tennis' | 'volleyball' | 'baseball' | 'cricket' | 'badminton' | 'darts' | 'futsal' | string
 
 /** How the user wants the optimizer to approach this slip */
 export type OptimizationMode =
@@ -22,16 +22,9 @@ export type FootballProfile =
   | 'chaos'
   | 'balanced'
 
-export type BasketballProfile =
-  | 'high_scoring'
-  | 'low_scoring'
-  | 'controlled_favorite'
-  | 'volatile'
-  | 'even_matchup'
-
 export type GenericProfile = 'generic_favorite' | 'generic_underdog' | 'generic_balanced' | 'generic_volatile'
 
-export type MatchProfile = FootballProfile | BasketballProfile | GenericProfile | string
+export type MatchProfile = FootballProfile | GenericProfile | string
 
 export type ConfidenceTier = 1 | 2 | 3
 
@@ -61,22 +54,6 @@ export interface FootballStats {
   awayGoalsAgainst: number
 }
 
-export interface BasketballStats {
-  pace: number
-  offensiveRating: number
-  defensiveRating: number
-  pointsPerGame: number
-  reboundsPerGame: number
-  assistsPerGame: number
-  avgTotalPoints: number
-  overUnderHitRate: number
-  starPlayerImpact: number
-  backToBackGames: number
-  homePPG: number
-  awayPPG: number
-  league: 'nba' | 'euro' | 'other'
-}
-
 export interface MarketOdds {
   market: string
   odds: number
@@ -94,7 +71,6 @@ export interface Match {
   isHome: boolean
   context: MatchContext[]
   football?: FootballStats
-  basketball?: BasketballStats
   motivation: number
   fatigue: number
   injuries: string[]

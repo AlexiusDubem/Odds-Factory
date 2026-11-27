@@ -266,7 +266,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
             fatigue: 50,
             injuries: [],
             availableMarkets: [],
-            football: sport === 'football' || sport === 'soccer' ? {
+            football: {
               goalsFor: 1.5,
               goalsAgainst: 1.5,
               homeGoalsFor: 1.5,
@@ -279,22 +279,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               cleanSheetRate: 0.3,
               bttsRate: 0.5,
               tempo: 50
-            } : undefined,
-            basketball: sport === 'basketball' ? {
-              league: 'other',
-              avgTotalPoints: 200,
-              pace: 100,
-              offensiveRating: 110,
-              defensiveRating: 110,
-              pointsPerGame: 100,
-              reboundsPerGame: 40,
-              assistsPerGame: 20,
-              homePPG: 100,
-              awayPPG: 100,
-              starPlayerImpact: 10,
-              backToBackGames: 0,
-              overUnderHitRate: 0.5
-            } : undefined
+            }
           }
         }
 

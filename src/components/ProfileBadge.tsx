@@ -26,7 +26,6 @@ interface Props {
 function getSportIcon(sport: string) {
   const lower = sport.toLowerCase()
   if (lower.includes('football') || lower.includes('soccer')) return 'fa-regular fa-futbol'
-  if (lower.includes('basketball')) return 'fa-solid fa-basketball'
   if (lower.includes('tennis') && !lower.includes('table')) return 'fa-solid fa-table-tennis-paddle-ball' // using this as a stand-in, FA free doesn't have a perfect free tennis ball always
   if (lower.includes('table tennis')) return 'fa-solid fa-table-tennis-paddle-ball'
   if (lower.includes('ice hockey') || lower.includes('hockey')) return 'fa-solid fa-hockey-puck'

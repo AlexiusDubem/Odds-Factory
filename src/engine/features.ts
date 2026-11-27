@@ -71,48 +71,6 @@ export function computeFootballFeatures(match: Match): ComputedFeatures {
   }
 }
 
-export function computeBasketballFeatures(match: Match): ComputedFeatures {
-  const stats = match.basketball!
-  const paceScore = Math.min(100, stats.pace * 2.2)
-  const offensiveEfficiency = stats.offensiveRating
-  const defensiveEfficiency = stats.defensiveRating
-  const totalPointsEnvironment = Math.min(
-    100,
-    (stats.avgTotalPoints / 2.5) * 0.8 + stats.overUnderHitRate * 40
-  )
-  const starPlayerImpact = stats.starPlayerImpact
-  const backToBackFatigue = Math.min(
-    100,
-    stats.backToBackGames * 30 + (match.context.includes('back_to_back') ? 25 : 0)
-  )
-  const fatigueIndex = backToBackFatigue
-  const motivationScore = Math.min(
-    100,
-    match.motivation * 20 +
-      (match.context.includes('playoffs') ? 15 : 0) +
-      (match.isHome ? 8 : 0)
-  )
-
-  // NEW ANALYTICAL LOGIC
-  const h2hAdvantage = match.h2hWinRate ?? 50
-  const formMomentum = match.formScore ?? 50
-
-  return {
-    paceScore,
-    offensiveEfficiency,
-    defensiveEfficiency,
-    totalPointsEnvironment,
-    starPlayerImpact,
-    backToBackFatigue,
-    fatigueIndex,
-    motivationScore,
-    h2hAdvantage,
-    formMomentum
-  }
-}
-
 export function computeFeatures(match: Match): ComputedFeatures {
-  return match.sport === 'football'
-    ? computeFootballFeatures(match)
-    : computeBasketballFeatures(match)
+  return computeFootballFeatures(match)
 }

@@ -981,6 +981,26 @@ export interface DiscoveredCompetition {
   tier: 'major' | 'secondary' | 'other'
 }
 
+export interface OptaStats {
+  source?: string
+  homeRank?: number | null
+  awayRank?: number | null
+  homeXgPerGame?: number
+  awayXgPerGame?: number
+  homeXgaPerGame?: number
+  awayXgaPerGame?: number
+  projectedTotalXg?: number
+  projectedCorners?: number
+  homeFormStr?: string
+  awayFormStr?: string
+  h2hSummary?: string | null
+  optaInsights?: string[]
+  missingPlayersSample?: string[]
+  optaProb?: number
+  edge?: number
+  trapWarning?: string | null
+}
+
 export interface DailySurePick {
   id: string
   eventId: string
@@ -990,7 +1010,7 @@ export interface DailySurePick {
   awayTeam: string
   league: string
   country: string
-  sport?: 'football' | 'basketball' | string
+  sport?: 'football' | string
   category?: string
   kickoff: string
   kickoffTag?: string
@@ -1019,6 +1039,7 @@ export interface DailySurePick {
   modelType: SurePickType
   badgeLabel: string
   modelRationale: string
+  optaStats?: OptaStats
 }
 
 export function enrichPickWithStats(p: DailySurePick): DailySurePick {

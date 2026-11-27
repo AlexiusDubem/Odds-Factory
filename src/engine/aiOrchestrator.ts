@@ -91,9 +91,6 @@ Darts: list_tournaments, list_players, search_players, list_matches, get_match,
 
 Hockey: list_leagues, list_teams, search_teams, list_matches, get_match, get_predictions.
 
-Basketball: list_leagues, list_teams, search_teams, list_events, get_event, get_predictions,
-  search_players, get_player, get_box_score, get_team_stats, get_pregame, get_standings.
-
 Horse Racing: list_meetings, list_races, get_race, list_runners, get_runner, compare_odds,
   search_horses, search_jockeys, search_trainers, get_horse, get_jockey.
 `
@@ -366,7 +363,6 @@ Return a Markdown report with ✅ KEEP / ❌ CUT verdicts for each leg.`,
 Analyze each leg using sport-specific context:
 - Football: xG, recent form, defensive record
 - Tennis: surface, H2H, recent form
-- Basketball: off/def rating, rest days, injuries
 - CS2: map pool, team ELO, player KD
 - Darts: leg averages, checkout %, ranking
 Return a Markdown report with sport-specific confidence scores and verdicts.`,
@@ -388,8 +384,7 @@ ${dataSection}
 ${actionInstructions[action]}
 
 Valid Safe Market Strings (use EXACTLY):
-Football: "Over 0.5", "Over 1.5", "Under 2.5", "Under 3.5", "Under 4.5", "Home or Draw", "Away or Draw", "Draw No Bet", "BTTS Yes", "Both Halves Under 1.5 Yes"
-Basketball: "Over Total Points", "Under Total Points", "Spread on Favorite", "Moneyline"
+Football: "Over 0.5", "Over 1.5", "Asian Over 2.0", "Asian Over 3.0", "Over 2.5", "Home or Draw", "Away or Draw", "Draw No Bet", "BTTS Yes", "2UP Early Payout", "Corners Over 8.5"
 `
   }
 

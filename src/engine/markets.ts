@@ -46,34 +46,6 @@ const FOOTBALL_MARKETS: Record<string, MarketConfig> = {
   },
 }
 
-const BASKETBALL_MARKETS: Record<string, MarketConfig> = {
-  high_scoring: {
-    primary: ['Over Total Points', 'Moneyline'],
-    secondary: ['Team Over', 'Spread on Favorite'],
-    avoid: ['Tight Spread', 'Under Total Points'],
-  },
-  low_scoring: {
-    primary: ['Under Total Points', 'Moneyline'],
-    secondary: ['Team Under', 'Spread on Favorite'],
-    avoid: ['Over Total Points', 'Team Over'],
-  },
-  controlled_favorite: {
-    primary: ['Spread on Favorite', 'Moneyline (Favorite)', 'Moneyline'],
-    secondary: ['Asian Handicap', 'Over Total Points'],
-    avoid: ['Big Underdog Moneyline'],
-  },
-  volatile: {
-    primary: ['Over Total Points', 'Moneyline'],
-    secondary: ['Spread on Underdog', 'Team Over'],
-    avoid: ['Tight Spread'],
-  },
-  even_matchup: {
-    primary: ['Over Total Points', 'Moneyline'],
-    secondary: ['Spread on Underdog', 'Asian Handicap'],
-    avoid: [],
-  },
-}
-
 const GENERIC_MARKETS: Record<string, MarketConfig> = {
   generic_favorite: {
     primary: ['Moneyline (Favorite)', 'Match Winner', 'Moneyline'],
@@ -199,8 +171,6 @@ export function analyzeMatch(match: Match, availableMarketsMap?: Map<string, Arr
   const sportLower = match.sport.toLowerCase()
   if (sportLower === 'football' || sportLower === 'soccer') {
     config = FOOTBALL_MARKETS[profile]
-  } else if (sportLower === 'basketball') {
-    config = BASKETBALL_MARKETS[profile]
   } else {
     config = GENERIC_MARKETS[profile] ?? GENERIC_MARKETS.generic_balanced
   }

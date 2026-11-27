@@ -188,7 +188,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       { id: 'today', label: `Today (${todayStr})`, sub: 'Today (Lagos WAT)', icon: 'fa-solid fa-bolt', iconColor: 'text-emerald-600' },
       { id: 'tomorrow', label: `Tomorrow (${tmrwStr})`, sub: 'Tomorrow (Lagos WAT)', icon: 'fa-solid fa-sun', iconColor: 'text-amber-500' },
       { id: 'today_tomorrow', label: 'Today & Tomorrow', sub: '48h merged slate', icon: 'fa-solid fa-calendar-days', iconColor: 'text-blue-500' },
-      { id: 'midnight', label: 'Midnight Fixtures', sub: '10 PM – 6 AM • NBA & NCAA', icon: 'fa-solid fa-moon', iconColor: 'text-indigo-500' },
+      { id: 'midnight', label: 'Midnight Fixtures', sub: '10 PM – 6 AM • Late Night Football', icon: 'fa-solid fa-moon', iconColor: 'text-indigo-500' },
       { id: '3days', label: 'Next 3 Days', sub: 'Midweek & weekend slate', icon: 'fa-solid fa-crosshairs', iconColor: 'text-purple-500' },
       { id: '1week', label: '7-Day Longshot', sub: 'Full week accumulator', icon: 'fa-solid fa-calendar-week', iconColor: 'text-emerald-600' },
     ]
@@ -302,12 +302,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     const getCompPriority = (p?: DailySurePick) => {
       if (!p) return 0
       const l = (p.league || '').toLowerCase()
-      if (l.includes('champions league') || l.includes('ucl')) return 1000
-      if (l.includes('europa league')) return 900
-      if (l.includes('conference league')) return 850
-      if (l.includes('premier league') || l.includes('nba')) return 800
-      if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750
-      return 100
+      const optaBonus = p.optaStats ? 150 : 0
+      if (l.includes('champions league') || l.includes('ucl')) return 1000 + optaBonus
+      if (l.includes('europa league')) return 900 + optaBonus
+      if (l.includes('conference league')) return 850 + optaBonus
+      if (l.includes('premier league')) return 800 + optaBonus
+      if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750 + optaBonus
+      return 100 + optaBonus
     }
 
     const sortedGroups = [...fixtureMap.values()].sort((a, b) => {
@@ -336,7 +337,6 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         group.find(p => p.market.includes('Over 2.5') && p.odds >= 1.40 && p.odds <= 2.20),
         group.find(p => p.marketFamily === 'corners' && p.odds >= 1.25 && p.odds <= 1.70),
         group.find(p => p.marketFamily === 'btts' && p.odds >= 1.35 && p.odds <= 1.80),
-        group.find(p => p.sport === 'basketball' && p.odds >= 1.25 && p.odds <= 1.85),
         group[0]
       ].filter(Boolean) as DailySurePick[]
 
@@ -387,12 +387,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       const getCompPriority = (picks: DailySurePick[]) => {
         if (!picks || picks.length === 0) return 0
         const l = (picks[0].league || '').toLowerCase()
-        if (l.includes('champions league') || l.includes('ucl')) return 1000
-        if (l.includes('europa league')) return 900
-        if (l.includes('conference league')) return 850
-        if (l.includes('premier league') || l.includes('nba')) return 800
-        if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750
-        return 100
+        const optaBonus = picks[0].optaStats ? 150 : 0
+        if (l.includes('champions league') || l.includes('ucl')) return 1000 + optaBonus
+        if (l.includes('europa league')) return 900 + optaBonus
+        if (l.includes('conference league')) return 850 + optaBonus
+        if (l.includes('premier league')) return 800 + optaBonus
+        if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750 + optaBonus
+        return 100 + optaBonus
       }
 
       const fixturePool = Array.from(fixtureMap.values()).sort((a, b) => {
@@ -448,9 +449,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         .map(f => {
           const raw = f.chosenMarket!.rawPick
           let badge = raw.badgeLabel || 'Verified Play'
-          if (raw.sport === 'basketball' || raw.league.includes('NBA') || raw.league.includes('NCAA')) {
-            badge = raw.marketId === '219' ? 'Basketball Moneyline' : 'Points Over'
-          } else if (raw.marketId === '60100') badge = '2UP Early Payout'
+          if (raw.marketId === '60100') badge = '2UP Early Payout'
           else if (raw.badgeLabel?.includes('Asian Over')) badge = raw.badgeLabel
           else if (raw.badgeLabel?.includes('Team Goals') || raw.marketId === '19' || raw.marketId === '20') badge = raw.badgeLabel || 'Individual Team Goals'
           else if (raw.marketId === '10') badge = 'Double Chance'
@@ -750,7 +749,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       id: p.id,
       matchId: p.eventId,
       matchLabel: p.matchLabel,
-      sport: (p.sport as 'football' | 'basketball') || 'football',
+      sport: 'football',
       profile: 'balanced',
       market: p.market,
       odds: p.odds,
@@ -806,7 +805,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             Odds Factory <span className="text-[#dfff46]">Punter Engine</span>
           </h2>
           <p className="text-xs sm:text-[13px] text-[#c7d8cc] max-w-xl leading-relaxed m-0">
-            Football & midnight basketball predictions. Clean accumulator generation with verified lines and direct SportyBet booking.
+            Live Opta-verified football predictions (xG, Form, H2H &amp; Trap Screening). Clean accumulator generation with direct SportyBet booking.
           </p>
         </div>
 
@@ -945,7 +944,6 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             </button>
             {discoveredCompetitions.map((comp) => {
               const isSelected = selectedCompetitions.includes(comp.id) || selectedCompetitions.includes(comp.name)
-              const isBB = comp.name.includes('NBA') || comp.name.includes('NCAA')
               return (
                 <button
                   key={comp.id}
@@ -957,7 +955,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
                   }`}
                 >
-                  <i className={`${isBB ? 'fa-solid fa-basketball text-orange-500' : 'fa-solid fa-trophy text-amber-500'} text-xs`} />
+                  <i className="fa-solid fa-trophy text-amber-500 text-xs" />
                   <span>{comp.name}</span>
                   <span className={`text-[9px] font-mono px-1 rounded ${isSelected ? 'bg-white/20 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
                     {comp.eventCount}
@@ -1248,7 +1246,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               const challenge = challengeResults[pick.id]
               const isExpanded = !!expandedRationales[pick.id]
               const analysis = analyzedFixtures.find(f => f.fixtureId === pick.eventId)
-              const isBB = pick.sport === 'basketball' || pick.league.includes('NBA') || pick.league.includes('NCAA')
+              const opta = pick.optaStats
 
               return (
                 <div
@@ -1261,10 +1259,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       <span className="w-5 h-5 rounded-full bg-[#f8faf8] text-[#183b2d] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 border border-[#e3e9e5]">
                         {index + 1}
                       </span>
-                      {isBB && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-bold shrink-0">
-                          <i className="fa-solid fa-basketball text-[9px]" />
-                          Basketball
+                      {opta && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold shrink-0">
+                          <i className="fa-solid fa-check-double text-[9px]" />
+                          Opta Verified
                         </span>
                       )}
                       <span className="text-xs font-bold text-[#16201c] truncate">
@@ -1324,10 +1322,24 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     </div>
                   </div>
 
-                  {/* Concise Pundit Breakdown */}
-                  <div className="p-3 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-relaxed">
-                    <span className="font-bold text-[#16201c] mr-1.5">Pundit Breakdown:</span>
-                    {pick.modelRationale || 'Form and tactical superiority favor this selection.'}
+                  {/* Concise Opta & Pundit Breakdown */}
+                  <div className="p-3 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-relaxed space-y-1.5">
+                    <div>
+                      <span className="font-bold text-[#16201c] mr-1.5">Opta Analysis:</span>
+                      {pick.modelRationale || 'Form and tactical superiority favor this selection.'}
+                    </div>
+                    {opta && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
+                        <span>Total xG: <strong>{opta.projectedTotalXg ?? '—'}</strong></span>
+                        <span>Corners Proj: <strong>{opta.projectedCorners ?? '—'}</strong></span>
+                        <span>Form: <strong>{opta.homeFormStr}</strong> vs <strong>{opta.awayFormStr}</strong></span>
+                        {typeof opta.edge === 'number' && (
+                          <span className={opta.edge >= 0 ? 'text-emerald-700 font-bold' : 'text-zinc-500'}>
+                            Opta Edge: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* AI Selection Challenger Alert */}

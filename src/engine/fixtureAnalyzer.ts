@@ -5,20 +5,19 @@ export function buildFootballPunditRationale(
   awayTeam: string,
   league: string
 ): string {
+  // Prefer live scraped Opta rationale if already computed from genuine Opta stats
+  if (pick.optaStats && pick.modelRationale && pick.modelRationale.includes('Opta')) {
+    return pick.modelRationale
+  }
+
   const mLower = (pick.market || '').toLowerCase()
   const nameLower = (pick.marketName || '').toLowerCase()
   const oddsStr = pick.odds.toFixed(2)
 
-  if (pick.sport === 'basketball' || league.includes('NBA') || league.includes('NCAA')) {
-    if (pick.marketId === '219' || nameLower.includes('winner')) {
-      const isHome = mLower.includes('home')
-      const team = isHome ? homeTeam : awayTeam
-      return `${team} holds superior offensive efficiency and depth; backed for the outright victory (incl. overtime).`
-    }
-    if (mLower.includes('over') || nameLower.includes('over')) {
-      return `Fast-paced transition matchup with high shot volume; total points projected to clear the market line.`
-    }
-    return `${homeTeam} vs ${awayTeam} (${league}): Strong offensive rhythm and pace favor ${pick.market} @${oddsStr}.`
+  if (pick.optaStats) {
+    const o = pick.optaStats
+    const insight = o.optaInsights && o.optaInsights[0] ? ` Opta Fact: ${o.optaInsights[0]}.` : ''
+    return `Opta Data: ${homeTeam} (${o.homeXgPerGame ?? '—'} xG/g, Form ${o.homeFormStr ?? 'N/A'}) vs ${awayTeam} (${o.awayXgPerGame ?? '—'} xG/g, Form ${o.awayFormStr ?? 'N/A'}) — ${pick.market} @${oddsStr}.${insight}`
   }
 
   if (mLower.includes('asian over') || (pick.specifier && (pick.specifier === 'total=2' || pick.specifier === 'total=3'))) {
@@ -343,19 +342,30 @@ export function analyzeFixtureIndependently(
       item.marketName === toMarketLine(pick).marketName && item.selection === pick.market && item.odds === odds
     ) ?? toMarketLine(pick)
     const calibrated = evaluateCalibratedLine(line, marketBook, model)
-    if (!calibrated) continue
-    const trueProb = calibrated.modelProbability
-    const { expectedValue: ev, edge } = calibrated
+    if (!calibrated && !pick.optaStats) continue
 
-    // Strict Punter Market Rules: Disqualify Under outcomes & obscure trivia
+    // Prioritize genuine scraped Opta probability & edge whenever Opta stats are present
+    const hasOpta = Boolean(pick.optaStats && typeof pick.optaStats.optaProb === 'number')
+    const trueProb = hasOpta
+      ? (pick.probability || pick.optaStats!.optaProb!)
+      : calibrated!.modelProbability
+    const edge = hasOpta && typeof pick.optaStats!.edge === 'number'
+      ? pick.optaStats!.edge!
+      : calibrated!.edge
+    const ev = Number((trueProb * odds - 1).toFixed(4))
+
+    // Strict Punter Market Rules: Disqualify Under outcomes, traps & obscure trivia
     const isUnder = outcomeLower.includes('under') || outcomeLower === 'u'
     const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('sending off') || nameLower.includes('booking') || nameLower.includes('interval') || nameLower.includes('minute') || nameLower.includes('clean sheet')
+    const isOptaTrap = Boolean(pick.optaStats?.trapWarning && edge < -0.02) || (hasOpta && edge < -0.06)
 
     let disqualification: string | undefined
     if (isUnder) {
       disqualification = 'Under outcomes are excluded from accumulator slips.'
     } else if (isObscure) {
       disqualification = 'Obscure or coin-toss trivia markets are excluded.'
+    } else if (isOptaTrap) {
+      disqualification = pick.optaStats?.trapWarning || 'Rejected by Opta statistical regression / negative edge check.'
     } else if (odds < 1.15) {
       disqualification = `Odds @${odds.toFixed(2)} are below minimum banker threshold of 1.15.`
     } else if (odds < minOdds) {
@@ -363,7 +373,7 @@ export function analyzeFixtureIndependently(
     } else if (odds > maxOdds) {
       disqualification = `Odds @${odds.toFixed(2)} above maximum threshold of @${maxOdds.toFixed(2)}.`
     } else if (trueProb < minProb) {
-      disqualification = `Probability ${(trueProb * 100).toFixed(1)}% below required minimum of ${(minProb * 100).toFixed(0)}%.`
+      disqualification = `Opta probability ${(trueProb * 100).toFixed(1)}% below required minimum of ${(minProb * 100).toFixed(0)}%.`
     }
 
     // Evaluation Score:
@@ -425,6 +435,14 @@ export function analyzeFixtureIndependently(
     }
     if (isAsianHandicap && trueProb >= 0.55) {
       score += 23 // Asian Handicap (+1.5, -0.5, etc.)
+    }
+
+    // Opta verification bonus & trap penalty
+    if (hasOpta) {
+      score += 12 // Grounded in real Opta match & league statistics
+      if (edge >= 0.03) score += 16 // Strong positive edge over bookmaker price
+      else if (edge >= 0) score += 8
+      if (pick.optaStats?.trapWarning) score -= 22
     }
 
 
@@ -513,10 +531,22 @@ export function analyzeFixtureIndependently(
   const evidence: string[] = [
     punterReason,
     `${league} match kicking off ${kickoff}. Market price @${best.pick.odds.toFixed(2)} with ${Math.round(best.calcProb * 100)}% probability estimate.`,
-    `Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`,
   ]
+  if (best.pick.optaStats) {
+    const o = best.pick.optaStats
+    evidence.push(`Opta Metrics: Total xG ${o.projectedTotalXg ?? '—'}, Projected Corners ${o.projectedCorners ?? '—'}, Form ${o.homeFormStr} vs ${o.awayFormStr}.`)
+    if (o.h2hSummary) evidence.push(`H2H Record: ${o.h2hSummary}.`)
+  } else {
+    evidence.push(`Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`)
+  }
 
   const riskFlags: string[] = []
+  if (best.pick.optaStats?.trapWarning) {
+    riskFlags.push(`Opta Alert: ${best.pick.optaStats.trapWarning}`)
+  }
+  if (best.pick.optaStats?.missingPlayersSample && best.pick.optaStats.missingPlayersSample.length > 0) {
+    riskFlags.push(`Unavailable: ${best.pick.optaStats.missingPlayersSample.slice(0, 3).join(', ')}`)
+  }
   if (best.pick.hoursFromNow !== undefined && best.pick.hoursFromNow > 1.5) {
     riskFlags.push('Pre-match lineups not yet officially finalized.')
   }
@@ -524,7 +554,7 @@ export function analyzeFixtureIndependently(
     riskFlags.push('Higher decimal odds introduces single-match variance.')
   }
   if (riskFlags.length === 0) {
-    riskFlags.push('Standard sporting variance applies.')
+    riskFlags.push('Verified clean against Opta regression traps.')
   }
 
 

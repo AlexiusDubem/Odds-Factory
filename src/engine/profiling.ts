@@ -1,5 +1,4 @@
 import type {
-  BasketballProfile,
   ComputedFeatures,
   FootballProfile,
   GenericProfile,
@@ -14,14 +13,6 @@ const FOOTBALL_LABELS: Record<FootballProfile, string> = {
   controlled: 'Controlled / Dominant',
   chaos: 'Chaos / Volatile',
   balanced: 'Balanced',
-}
-
-const BASKETBALL_LABELS: Record<BasketballProfile, string> = {
-  high_scoring: 'High Scoring Profile',
-  low_scoring: 'Low Scoring / Defensive',
-  controlled_favorite: 'Controlled / Favorite',
-  volatile: 'Volatile Profile',
-  even_matchup: 'Even Matchup',
 }
 
 const GENERIC_LABELS: Record<GenericProfile, string> = {
@@ -65,52 +56,6 @@ export function profileFootball(
   return 'balanced'
 }
 
-export function profileBasketball(
-  features: ComputedFeatures,
-  match: Match
-): BasketballProfile {
-  const stats = match.basketball
-  if (!stats) return 'even_matchup'
-
-  const highTotalThreshold =
-    stats.league === 'nba' ? 220 : stats.league === 'euro' ? 170 : 160
-
-  const isVolatile =
-    match.context.includes('playoffs') ||
-    match.injuries.length > 1 ||
-    (features.backToBackFatigue ?? 0) > 50
-
-  if (isVolatile && (features.totalPointsEnvironment ?? 0) > 55) {
-    return 'volatile'
-  }
-
-  if (
-    (features.totalPointsEnvironment ?? 0) > 60 ||
-    (stats.avgTotalPoints > highTotalThreshold &&
-      (features.paceScore ?? 0) > 55 &&
-      (features.defensiveEfficiency ?? 110) > 108)
-  ) {
-    return 'high_scoring'
-  }
-
-  if (
-    (features.totalPointsEnvironment ?? 0) < 40 ||
-    ((features.paceScore ?? 0) < 45 &&
-      (features.defensiveEfficiency ?? 110) < 105)
-  ) {
-    return 'low_scoring'
-  }
-
-  const ratingDiff = Math.abs(
-    (features.offensiveEfficiency ?? 110) - (features.defensiveEfficiency ?? 110)
-  )
-  if (ratingDiff > 8 && match.isHome && (features.motivationScore ?? 0) > 50) {
-    return 'controlled_favorite'
-  }
-
-  return 'even_matchup'
-}
-
 export function profileGeneric(features: ComputedFeatures, match: Match): GenericProfile {
   if (match.context.includes('friendly') || match.context.includes('youth') || (features.volatility ?? 0) > 60) {
     return 'generic_volatile'
@@ -136,9 +81,6 @@ export function profileMatch(match: Match): {
   if (sportLower === 'football' || sportLower === 'soccer') {
     profile = profileFootball(features, match)
     profileLabel = FOOTBALL_LABELS[profile as FootballProfile]
-  } else if (sportLower === 'basketball') {
-    profile = profileBasketball(features, match)
-    profileLabel = BASKETBALL_LABELS[profile as BasketballProfile]
   } else {
     profile = profileGeneric(features, match)
     profileLabel = GENERIC_LABELS[profile as GenericProfile]

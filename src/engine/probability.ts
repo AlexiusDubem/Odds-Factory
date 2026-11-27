@@ -47,13 +47,6 @@ const BASE_PROBABILITIES: Record<string, Record<string, number>> = {
     chaos: 63,
     balanced: 65,
   },
-  basketball: {
-    high_scoring: 70,
-    low_scoring: 69,
-    controlled_favorite: 67,
-    volatile: 62,
-    even_matchup: 64,
-  },
   generic: {
     generic_favorite: 68,
     generic_underdog: 63,
@@ -109,9 +102,7 @@ export function estimateProbability(
 
   const sportKey = sport.toLowerCase() === 'football' || sport.toLowerCase() === 'soccer' 
     ? 'football' 
-    : sport.toLowerCase() === 'basketball' 
-      ? 'basketball' 
-      : 'generic'
+    : 'generic'
       
   const base = BASE_PROBABILITIES[sportKey][profile as string] ?? 62
   const marketAdj = MARKET_ADJUSTMENTS[market] ?? 0

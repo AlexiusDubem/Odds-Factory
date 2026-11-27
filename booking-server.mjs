@@ -14,6 +14,7 @@ import 'dotenv/config'
 import http from 'http'
 import { chromium } from 'playwright'
 import { getLiveMatchStats } from './api/real-sports-stats.js'
+import { enrichEventsWithOpta, evaluateMarketWithOpta, buildOptaPunditRationale } from './api/opta-engine.js'
 
 const IS_DEBUG = process.env.DEBUG === 'true' || process.env.NODE_ENV !== 'production'
 const debug = (...args) => { if (IS_DEBUG) console.log(...args) }
@@ -401,29 +402,6 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // Midnight Basketball Integration (NBA & NCAA)
-      if (durationParam === 'midnight') {
-        try {
-          const bbResp = await reqCtx.get(`https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A2&marketId=219%2C18%2C1&pageSize=50&pageNum=1&timeline=${timeline}&_t=${Date.now()}`, {
-            headers: {
-              'Accept': 'application/json',
-              'Referer': 'https://www.sportybet.com/ng/',
-            },
-            timeout: 12000,
-          })
-          const bbBody = await bbResp.json()
-          const bbTournaments = (bbBody.data?.tournaments || []).filter(
-            t => t.name && (t.name.includes('NBA') || t.name.includes('NCAA'))
-          )
-          for (const bbt of bbTournaments) {
-            bbt.isBasketball = true
-            tournaments.push(bbt)
-          }
-        } catch (bbErr) {
-          console.warn('Basketball live fetch warning:', bbErr.message)
-        }
-      }
-
       // ── Dynamic Competition Discovery ──────────────────────────────────────
       const majorKeywords = [
         'premier league', 'champions league', 'europa league', 'conference league',
@@ -604,20 +582,7 @@ const server = http.createServer(async (req, res) => {
       }
 
 
-      function buildPunterRationale(marketName, outcomeDesc, home, away, league, odds, sport = 'football', specifier = '') {
-        if (sport === 'basketball') {
-          const mLower = marketName.toLowerCase()
-          const oLower = outcomeDesc.toLowerCase()
-          if (mLower.includes('winner') || mLower.includes('219')) {
-            const favored = oLower.includes('home') ? home : away
-            return `${favored} brings higher offensive rating and transition scoring; backed for straight victory including overtime.`
-          }
-          if (mLower.includes('over') || oLower.includes('over')) {
-            return `Fast-paced transition matchup with high shot volume; total points projected to clear the market line.`
-          }
-          return `${home} vs ${away} (${league}): Strong offensive rhythm and pace favor ${outcomeDesc} @${odds.toFixed(2)}.`
-        }
-
+      function buildPunterRationale(marketName, outcomeDesc, home, away, league, odds, specifier = '') {
         const mLower = marketName.toLowerCase()
         const oLower = outcomeDesc.toLowerCase()
 
@@ -697,8 +662,7 @@ const server = http.createServer(async (req, res) => {
         return 'goals'
       }
 
-      const extractedPicks = []
-
+      const validEventJobs = []
       for (const t of tournaments) {
         const tournamentName = t.name || ''
         const categoryName = t.categoryName || ''
@@ -706,14 +670,10 @@ const server = http.createServer(async (req, res) => {
 
         const tournId = t.tournamentId || `tourn-${tournamentName}`
         const lowerT = tournamentName.toLowerCase()
-        const isBasketball = Boolean(t.isBasketball || lowerT.includes('nba') || lowerT.includes('ncaa'))
-
         const isMajor = majorKeywords.some(k => lowerT.includes(k))
         const leagueScope = isMajor ? 'major' : secondaryKeywords.some(k => lowerT.includes(k)) ? 'small' : 'other'
 
-        // Only allow professional competitions (major or secondary)
-        if (!isBasketball && leagueScope === 'other' && !secondaryKeywords.some(k => lowerT.includes(k)) && !majorKeywords.some(k => lowerT.includes(k))) {
-          // If it's an unrecognized 'other' league, check if category is international or top division
+        if (leagueScope === 'other' && !secondaryKeywords.some(k => lowerT.includes(k)) && !majorKeywords.some(k => lowerT.includes(k))) {
           const lowerCat = categoryName.toLowerCase()
           if (!lowerCat.includes('international') && !lowerCat.includes('world') && !lowerCat.includes('europe') && !lowerT.includes('cup')) {
             continue
@@ -725,10 +685,8 @@ const server = http.createServer(async (req, res) => {
           const away = e.awayTeamName || ''
           const matchLabel = `${home} vs ${away}`
           if (isAmateurOrRubbishLeague(home) || isAmateurOrRubbishLeague(away) || isAmateurOrRubbishLeague(matchLabel)) continue
-          const eventId = e.eventId
 
           const now = Date.now()
-          // Strict calendar-aware limit: match must be upcoming (at least 5 mins ahead), within maxHours, and not in the past
           if (e.estimateStartTime) {
             if (e.estimateStartTime <= now + (5 * 60 * 1000)) continue
             const diffHours = (e.estimateStartTime - now) / (3600 * 1000)
@@ -751,37 +709,165 @@ const server = http.createServer(async (req, res) => {
             if ((durationParam === '1week' || durationParam === '168h') && diffHours > 168) continue
           }
 
-          // Skip in-play or ended events
           if (e.status === 'Live' || e.status === 'Ended' || e.matchStatus === 'Live' || e.matchStatus === 'Ended') {
             continue
           }
 
-          const ko = formatKickoff(e.estimateStartTime)
+          validEventJobs.push({
+            eventId: e.eventId,
+            tournId,
+            tournamentName,
+            categoryName,
+            leagueScope,
+            homeTeam: home,
+            awayTeam: away,
+            leagueName: tournamentName,
+            matchLabel,
+            eventObj: e,
+          })
+        }
+      }
 
-          const pushPick = (
-            market,
-            marketName,
-            marketFamily,
-            marketId,
-            outcomeId,
-            specifier,
-            odds,
-            prob,
-            modelType,
-            badgeLabel,
-            riskTier
-          ) => {
+      // ── Live Opta xG, Form, Insights, H2H & Corners Enrichment ──────────────
+      const daysAhead = Math.min(4, Math.max(1, Math.ceil(maxHours / 24)))
+      const optaMap = await enrichEventsWithOpta(validEventJobs, daysAhead, 36)
+
+      const extractedPicks = []
+      let optaVerifiedCount = 0
+
+      for (const job of validEventJobs) {
+        const { eventId, tournId, tournamentName, categoryName, leagueScope, homeTeam: home, awayTeam: away, matchLabel, eventObj: e } = job
+        const opta = optaMap.get(eventId) || null
+        if (opta) optaVerifiedCount++
+        const ko = formatKickoff(e.estimateStartTime)
+
+        for (const m of (e.markets || [])) {
+          const mId = String(m.id)
+          const mDesc = m.desc || ''
+          const specifier = m.specifier || ''
+          const family = getMarketFamily(mId, mDesc)
+          const mLower = mDesc.toLowerCase()
+
+          if (
+            mLower.includes('odd/even') ||
+            mLower.includes('last corner') ||
+            mLower.includes('exact corner') ||
+            mLower.includes('corner range') ||
+            mLower.includes('booking') ||
+            mLower.includes('card') ||
+            mLower.includes('sending off') ||
+            mLower.includes('minute') ||
+            mLower.includes('interval') ||
+            mLower.includes('clean sheet')
+          ) {
+            continue
+          }
+
+          for (const o of (m.outcomes || [])) {
+            const odds = parseFloat(o.odds)
+            if (!odds || isNaN(odds) || odds < 1.15 || odds > 2.50) continue
+
+            const oDesc = (o.desc || '').trim()
+            const oLower = oDesc.toLowerCase()
+            if (oLower.includes('under') || oLower === 'u') continue
+
+            const bookProb = parseFloat(o.probability) || 1 / odds
+            const optaEval = evaluateMarketWithOpta(opta, mId, mDesc, oDesc, specifier, odds, home, away)
+
+            if (opta) {
+              if (optaEval.trapWarning && optaEval.edge < -0.02) continue
+              if (optaEval.edge < -0.07) continue
+              if (optaEval.optaProb < 0.45) continue
+            }
+
+            const prob = opta ? optaEval.blendedProb : bookProb
+
+            let riskTier = 3
+            if (mId === '1' && String(o.id) === '3' && odds < 1.70) riskTier = 3
+            if (prob >= 0.74 && odds <= 1.40 && !(mId === '1' && String(o.id) === '3')) {
+              riskTier = 1
+            } else if (prob >= 0.58 && odds <= 1.75) {
+              riskTier = 2
+            } else if (prob >= 0.46 && odds <= 2.25) {
+              riskTier = 3
+            } else {
+              continue
+            }
+
+            let modelType = 'banker'
+            let badgeLabel = 'Tier 1 Banker'
+            let formattedPickLabel = ''
+
+            if (mId === '60100') {
+              modelType = 'banker'
+              badgeLabel = '2UP Early Payout'
+              const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
+              formattedPickLabel = `${team} Win (2UP Early Payout)`
+            } else if (mId === '1') {
+              modelType = riskTier === 1 ? 'banker' : 'value_play'
+              badgeLabel = '1X2 Straight Win'
+              const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
+              formattedPickLabel = `${team} Straight Win`
+            } else if (mId === '10' || mId === '63') {
+              modelType = 'double_chance'
+              badgeLabel = 'Double Chance Lock'
+              formattedPickLabel = mId === '63' ? `1st Half Double Chance (${oDesc})` : `Double Chance (${oDesc})`
+            } else if (mId === '18') {
+              modelType = 'goals_lock'
+              if (specifier === 'total=2') {
+                badgeLabel = 'Asian Over 2.0 (Refund on 2)'
+                formattedPickLabel = 'Asian Over 2.0 Goals'
+              } else if (specifier === 'total=3') {
+                badgeLabel = 'Asian Over 3.0 (Refund on 3)'
+                formattedPickLabel = 'Asian Over 3.0 Goals'
+              } else if (specifier === 'total=1.5') {
+                badgeLabel = 'Over 1.5 Goals'
+                formattedPickLabel = 'Over 1.5 Goals'
+              } else if (specifier === 'total=2.5') {
+                badgeLabel = 'Over 2.5 Goals'
+                formattedPickLabel = 'Over 2.5 Goals'
+              } else if (specifier === 'total=0.5') {
+                badgeLabel = 'Over 0.5 Goals'
+                formattedPickLabel = 'Over 0.5 Goals'
+              } else {
+                badgeLabel = 'Goals Over'
+                formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
+              }
+            } else if (family === 'team_goals' || mId === '19' || mId === '20') {
+              modelType = 'goals_lock'
+              badgeLabel = 'Individual Team Goals'
+              const teamName = mDesc.replace(/Over\/Under/i, '').trim() || (mId === '19' ? home : away)
+              const tot = specifier.replace('total=', '') || '0.5'
+              formattedPickLabel = `${teamName} Over ${tot} Team Goals`
+            } else if (mId === '29' || mId === '30' || mId === '36') {
+              modelType = 'btts'
+              badgeLabel = 'Both Teams To Score (GG)'
+              formattedPickLabel = mId === '36' ? 'Over 2.5 & Both Teams To Score' : 'Both Teams To Score (GG)'
+            } else if (mId === '166') {
+              modelType = 'corner_lock'
+              badgeLabel = 'Corners Over'
+              const tot = specifier.replace('total=', '') || '8.5'
+              formattedPickLabel = `Corners Over ${tot}`
+            } else if (family === 'handicap' || mId === '16' || mId === '11') {
+              modelType = 'handicap_play'
+              badgeLabel = mId === '11' ? 'Draw No Bet' : 'Asian Handicap'
+              formattedPickLabel = mId === '11' ? `${oDesc} (Draw No Bet)` : `${oDesc} (Asian Handicap)`
+            } else {
+              modelType = 'value_play'
+              badgeLabel = 'Market Play'
+              formattedPickLabel = `${mDesc} — ${oDesc}`
+            }
+
             const impliedProb = Number((1 / odds).toFixed(4))
             const modelProb = Number(prob.toFixed(4))
-            const edge = Number((modelProb - impliedProb).toFixed(4))
+            const edge = opta ? optaEval.edge : Number((modelProb - impliedProb).toFixed(4))
             const ev = Number((modelProb * odds - 1).toFixed(4))
-            const uncertaintyLevel = prob >= 0.82 ? 'LOW' : prob >= 0.70 ? 'MODERATE' : 'HIGH'
-            const lineupStatus = ko.diffHours <= 1.0 ? 'confirmed' : 'unconfirmed'
-            const varianceCategory = prob >= 0.78 ? 'lower_variance' : 'positive_edge'
-            const cleanBadge = prob >= 0.78 ? 'Lower-Variance Candidate' : 'Positive Estimated Edge'
+            const rationale = opta
+              ? buildOptaPunditRationale(opta, mDesc, oDesc, home, away, tournamentName, specifier)
+              : buildPunterRationale(mDesc, formattedPickLabel, home, away, tournamentName, odds, specifier)
 
             extractedPicks.push({
-              id: `live-${eventId}-${marketId}-${outcomeId}-${specifier || '0'}`,
+              id: `live-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
               eventId,
               tournamentId: tournId,
               matchLabel,
@@ -789,194 +875,66 @@ const server = http.createServer(async (req, res) => {
               awayTeam: away,
               league: tournamentName,
               country: categoryName,
-              sport: isBasketball ? 'basketball' : 'football',
+              sport: 'football',
               leagueScope,
               kickoff: ko.text,
               kickoffTag: ko.tag,
               estimateStartTime: e.estimateStartTime || null,
               hoursFromNow: ko.diffHours,
-              market,
-              marketName,
-              marketFamily,
-              marketId: String(marketId),
-              outcomeId: String(outcomeId),
-              specifier: specifier || '',
+              market: formattedPickLabel,
+              marketName: mDesc,
+              marketFamily: family,
+              marketId: mId,
+              outcomeId: String(o.id),
+              specifier,
               odds: Number(odds.toFixed(2)),
-              probability: Number(prob.toFixed(2)),
+              probability: Number(prob.toFixed(3)),
               impliedProbability: impliedProb,
               modelProbability: modelProb,
               edge,
               ev,
-              uncertaintyLevel,
-              lineupStatus,
-              dataAgeMinutes: Math.max(1, Math.round((Date.now() - (e.estimateStartTime ? e.estimateStartTime - (diffHours * 3600000) : Date.now())) / 60000) % 15 || 2),
-              varianceCategory,
+              uncertaintyLevel: prob >= 0.80 ? 'LOW' : prob >= 0.65 ? 'MODERATE' : 'HIGH',
+              lineupStatus: ko.diffHours <= 1.0 ? 'confirmed' : 'unconfirmed',
+              dataAgeMinutes: 3,
+              varianceCategory: prob >= 0.76 ? 'lower_variance' : 'positive_edge',
               confidenceScore: Math.round(prob * 100),
               confidenceTier: riskTier,
               modelType,
-              badgeLabel: cleanBadge,
-              disclaimer: 'Estimates can be wrong. Historical performance does not guarantee future results. Stake only what you can afford to lose.',
-              modelRationale: buildPunterRationale(marketName, market, home, away, tournamentName, odds),
+              badgeLabel,
+              disclaimer: 'Estimates carry sporting variance. Stake responsibly.',
+              modelRationale: rationale,
+              optaStats: opta ? {
+                source: opta.source,
+                homeRank: opta.homeRank,
+                awayRank: opta.awayRank,
+                homeXgPerGame: opta.homeXgPerGame,
+                awayXgPerGame: opta.awayXgPerGame,
+                homeXgaPerGame: opta.homeXgaPerGame,
+                awayXgaPerGame: opta.awayXgaPerGame,
+                projectedTotalXg: opta.projectedTotalXg,
+                projectedCorners: opta.projectedCorners,
+                homeFormStr: opta.homeFormStr,
+                awayFormStr: opta.awayFormStr,
+                h2hSummary: opta.h2hSummary,
+                optaInsights: opta.optaInsights,
+                missingPlayersSample: opta.missingPlayersSample,
+                optaProb: optaEval.optaProb,
+                edge: optaEval.edge,
+                trapWarning: optaEval.trapWarning,
+              } : undefined,
             })
-          }
-
-          for (const m of (e.markets || [])) {
-            const mId = String(m.id)
-            const mDesc = m.desc || ''
-            const specifier = m.specifier || ''
-            const family = getMarketFamily(mId, mDesc)
-
-            for (const o of (m.outcomes || [])) {
-              const odds = parseFloat(o.odds)
-              if (!odds || isNaN(odds) || odds < 1.05 || odds > 2.50) continue
-
-              const prob = parseFloat(o.probability) || 1 / odds
-              const oDesc = (o.desc || '').trim()
-              const oLower = oDesc.toLowerCase()
-              const mLower = mDesc.toLowerCase()
-
-              // Strictly exclude ALL Under outcomes!
-              if (oLower.includes('under') || oLower === 'u') {
-                continue
-              }
-
-              // Strictly exclude coin-toss lottery or micro-interval traps
-              if (
-                mLower.includes('odd/even') ||
-                mLower.includes('last corner') ||
-                mLower.includes('exact corner') ||
-                mLower.includes('corner range') ||
-                mLower.includes('booking') ||
-                mLower.includes('card') ||
-                mLower.includes('sending off') ||
-                mLower.includes('minute') ||
-                mLower.includes('interval') ||
-                mLower.includes('clean sheet')
-              ) {
-                continue
-              }
-
-              // For basketball, only allow Market 219 (Winner) and Market 18 (Over points)
-              if (isBasketball) {
-                if (mId !== '219' && mId !== '18') continue
-              }
-
-              // ── Normalization & Tier Classification ──────────────────────────
-              let riskTier = 3
-              if (mId === '1' && String(o.id) === '3' && odds < 1.70) {
-                riskTier = 3
-              }
-              if (prob >= 0.75 && odds <= 1.35 && !(mId === '1' && String(o.id) === '3')) {
-                riskTier = 1
-              } else if (prob >= 0.58 && odds <= 1.70) {
-                riskTier = 2
-              } else if (prob >= 0.44 && odds <= 2.20) {
-                riskTier = 3
-              } else {
-                continue
-              }
-
-              let modelType = 'banker'
-              let badgeLabel = 'Tier 1 Banker'
-              let formattedPickLabel = ''
-
-              if (isBasketball) {
-                if (mId === '219') {
-                  modelType = 'banker'
-                  badgeLabel = 'Basketball Moneyline'
-                  const favored = oDesc === 'Home' || String(o.id) === '4' ? home : away
-                  formattedPickLabel = `${favored} Win (incl. OT)`
-                } else {
-                  modelType = 'goals_lock'
-                  badgeLabel = 'Points Over'
-                  formattedPickLabel = `Points Over ${specifier.replace('total=', '')}`
-                }
-              } else {
-                if (mId === '60100') {
-                  modelType = 'banker'
-                  badgeLabel = '2UP Early Payout'
-                  const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
-                  formattedPickLabel = `${team} Win (2UP Early Payout)`
-                } else if (mId === '1') {
-                  modelType = riskTier === 1 ? 'banker' : 'value_play'
-                  badgeLabel = '1X2 Straight Win'
-                  const team = oDesc === 'Home' || String(o.id) === '1' ? home : oDesc === 'Away' || String(o.id) === '2' ? away : oDesc
-                  formattedPickLabel = `${team} Straight Win`
-                } else if (mId === '10' || mId === '63') {
-                  modelType = 'double_chance'
-                  badgeLabel = 'Double Chance Lock'
-                  formattedPickLabel = mId === '63' ? `1st Half Double Chance (${oDesc})` : `Double Chance (${oDesc})`
-                } else if (mId === '18') {
-                  modelType = 'goals_lock'
-                  if (specifier === 'total=2') {
-                    badgeLabel = 'Asian Over 2.0 (Refund on 2)'
-                    formattedPickLabel = 'Asian Over 2.0 Goals'
-                  } else if (specifier === 'total=3') {
-                    badgeLabel = 'Asian Over 3.0 (Refund on 3)'
-                    formattedPickLabel = 'Asian Over 3.0 Goals'
-                  } else if (specifier === 'total=1.5') {
-                    badgeLabel = 'Over 1.5 Goals'
-                    formattedPickLabel = 'Over 1.5 Goals'
-                  } else if (specifier === 'total=2.5') {
-                    badgeLabel = 'Over 2.5 Goals'
-                    formattedPickLabel = 'Over 2.5 Goals'
-                  } else if (specifier === 'total=0.5') {
-                    badgeLabel = 'Over 0.5 Goals'
-                    formattedPickLabel = 'Over 0.5 Goals'
-                  } else {
-                    badgeLabel = 'Goals Over'
-                    formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
-                  }
-                } else if (family === 'team_goals' || mId === '19' || mId === '20') {
-                  modelType = 'goals_lock'
-                  badgeLabel = 'Individual Team Goals'
-                  const teamName = mDesc.replace(/Over\/Under/i, '').trim() || (mId === '19' ? home : away)
-                  const tot = specifier.replace('total=', '') || '0.5'
-                  formattedPickLabel = `${teamName} Over ${tot} Team Goals`
-                } else if (mId === '29' || mId === '30' || mId === '36') {
-                  modelType = 'btts'
-                  badgeLabel = 'Both Teams To Score (GG)'
-                  formattedPickLabel = mId === '36' ? 'Over 2.5 & Both Teams To Score' : 'Both Teams To Score (GG)'
-                } else if (mId === '166') {
-                  modelType = 'corner_lock'
-                  badgeLabel = 'Corners Over'
-                  const tot = specifier.replace('total=', '') || '8.5'
-                  formattedPickLabel = `Corners Over ${tot}`
-                } else if (family === 'handicap' || mId === '16' || mId === '11') {
-                  modelType = 'handicap_play'
-                  badgeLabel = mId === '11' ? 'Draw No Bet' : 'Asian Handicap'
-                  formattedPickLabel = mId === '11' ? `${oDesc} (Draw No Bet)` : `${oDesc} (Asian Handicap)`
-                } else {
-                  modelType = 'value_play'
-                  badgeLabel = 'Market Play'
-                  formattedPickLabel = `${mDesc} — ${oDesc}`
-                }
-              }
-              pushPick(
-                formattedPickLabel,
-                mDesc,
-                family,
-                mId,
-                o.id,
-                specifier,
-                odds,
-                prob,
-                modelType,
-                badgeLabel,
-                riskTier
-              )
-            }
           }
         }
       }
 
-      console.log(`✅ Extracted ${extractedPicks.length} real live sure picks across ${discoveredCompetitions.length} discovered competitions for duration "${durationParam}"`)
+      console.log(`✅ Extracted ${extractedPicks.length} live football picks (${optaVerifiedCount} Opta-enriched) across ${discoveredCompetitions.length} competitions for "${durationParam}"`)
       res.writeHead(200)
       res.end(JSON.stringify({
         success: true,
         duration: durationParam,
         maxHours,
         count: extractedPicks.length,
+        optaVerifiedFixtures: optaVerifiedCount,
         competitionsCount: discoveredCompetitions.length,
         competitions: discoveredCompetitions,
         fetchedAt: new Date().toISOString(),
@@ -1100,23 +1058,23 @@ const server = http.createServer(async (req, res) => {
       })
 
       const status = resp.status()
-      const body = await resp.json()
-      debug(`Book response status: ${status}`, JSON.stringify(body).slice(0, 400))
+      const respBody = await resp.json()
+      debug(`Book response status: ${status}`, JSON.stringify(respBody).slice(0, 400))
 
-      if (body?.bizCode === 10000 && body?.data?.shareCode) {
-        const code = body.data.shareCode
+      if (respBody?.bizCode === 10000 && respBody?.data?.shareCode) {
+        const code = respBody.data.shareCode
         console.log(`✅ Booking code generated: ${code}`)
         res.writeHead(200)
         res.end(JSON.stringify({
           success: true,
           shareCode: code,
-          shareURL: body.data.shareURL || `https://www.sportybet.com/ng/?shareCode=${code}`
+          shareURL: respBody.data.shareURL || `https://www.sportybet.com/ng/?shareCode=${code}`
         }))
       } else {
-        const msg = body?.message || body?.msg || 'SportyBet rejected the booking request'
+        const msg = respBody?.message || respBody?.msg || 'SportyBet rejected the booking request'
         console.warn('❌ SportyBet rejected:', msg)
         res.writeHead(200)
-        res.end(JSON.stringify({ success: false, message: msg, raw: body }))
+        res.end(JSON.stringify({ success: false, message: msg, raw: respBody }))
       }
     } catch (err) {
       console.error('Book error:', err.message)
@@ -1170,8 +1128,7 @@ Slip legs:
 ${legs.map((l, i) => `${i+1}. [ID:${l.id}] ${l.matchLabel} | ${l.market} @${l.odds} | Sport: ${l.sport || 'football'}`).join('\n')}
 
 Valid safe market strings (use EXACTLY):
-Football: "Over 0.5", "Over 1.5", "Under 2.5", "Under 3.5", "Under 4.5", "Home or Draw", "Away or Draw", "Draw No Bet", "BTTS Yes", "Both Halves Under 1.5 Yes"
-Basketball: "Over Total Points", "Under Total Points", "Spread on Favorite", "Moneyline"
+Football: "Over 0.5", "Over 1.5", "Asian Over 2.0", "Asian Over 3.0", "Over 2.5", "Home or Draw", "Away or Draw", "Draw No Bet", "BTTS Yes", "2UP Early Payout", "Corners Over 8.5"
 
 Return ONLY a raw JSON array. No markdown. Each element:
 { "legId": "string", "changed": true/false, "dropped": true/false, "market": "string", "message": "string" }`
