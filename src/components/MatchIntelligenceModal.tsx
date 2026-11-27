@@ -423,20 +423,35 @@ export function MatchIntelligenceModal({
                   >
                     All Markets
                   </button>
-                  {availableFamilies.map((fam) => (
-                    <button
-                      key={fam}
-                      type="button"
-                      onClick={() => setMarketFilter(fam)}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 border capitalize ${
-                        marketFilter === fam
-                          ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
-                          : 'bg-white text-[#33463c] border-[#e3e9e5]'
-                      }`}
-                    >
-                      {fam.replace('_', ' ')}
-                    </button>
-                  ))}
+                  {availableFamilies.map((fam) => {
+                    const labels: Record<string, string> = {
+                      early_payout: '1UP / 2UP',
+                      specials: 'Match Specials',
+                      combos: 'Combo Match',
+                      team_goals: 'Team Categories',
+                      match_result: '1X2 & DNB',
+                      double_chance: 'Double Chance',
+                      goals: 'Goals & Multigoals',
+                      halves: 'Halves',
+                      btts: 'Both Score (GG)',
+                      corners: 'Corners',
+                      handicap: 'Handicap',
+                    }
+                    return (
+                      <button
+                        key={fam}
+                        type="button"
+                        onClick={() => setMarketFilter(fam)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 border ${
+                          marketFilter === fam
+                            ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
+                            : 'bg-white text-[#33463c] border-[#e3e9e5]'
+                        }`}
+                      >
+                        {labels[fam] || fam.replace(/_/g, ' ')}
+                      </button>
+                    )
+                  })}
                 </div>
               )}
 

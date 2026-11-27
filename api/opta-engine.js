@@ -643,20 +643,51 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
 
   const homeOver0_5 = Math.max(0, 1 - pH0)
   const homeOver1_5 = Math.max(0, 1 - (pH0 + pH1))
+  const homeOver2_5 = Math.max(0, 1 - (pH0 + pH1 + pH2))
   const awayOver0_5 = Math.max(0, 1 - pA0)
   const awayOver1_5 = Math.max(0, 1 - (pA0 + pA1))
+  const awayOver2_5 = Math.max(0, 1 - (pA0 + pA1 + pA2))
+
+  // Specials: GG 2+ (both >= 2), clean sheets, never down, early goals (~64% match time), lead margins
+  const btts2Plus = Math.max(0, 1 - (pH0 + pH1)) * Math.max(0, 1 - (pA0 + pA1))
+  const homeCleanSheet = pA0
+  const awayCleanSheet = pH0
+  const anyCleanSheet = Math.min(0.96, pH0 + pA0 - pG0)
+  const earlyIntensity = (lh + la) * 0.65
+  const earlyOver0_5 = 1 - Math.exp(-earlyIntensity)
+  const earlyOver1_5 = 1 - Math.exp(-earlyIntensity) * (1 + earlyIntensity)
+  const anyLead1Goal = Math.min(0.96, 1 - pG0 * 0.90)
+  const anyLead2Goals = Math.min(0.92, homeWinBy2Plus + awayWinBy2Plus + 0.05)
+
+  // OR Combos: exact set union P(A) + P(B) - P(A ∩ B)
+  const homeOrO25 = Math.min(0.96, homeWin + over2_5 - homeAndO25)
+  const awayOrO25 = Math.min(0.96, awayWin + over2_5 - awayAndO25)
+  const homeOrGG = Math.min(0.96, homeWin + bttsYes - homeAndGG)
+  const awayOrGG = Math.min(0.96, awayWin + bttsYes - awayAndGG)
+  const drawOrO25 = Math.min(0.95, draw + over2_5 * (1 - draw * 0.72))
+  const drawOrGG = Math.min(0.95, draw + bttsYes - drawAndGG)
+
+  // First goal probabilities
+  const lambdaTotal = lh + la || 1
+  const firstGoalHome = over0_5 * (lh / lambdaTotal)
+  const firstGoalAway = over0_5 * (la / lambdaTotal)
 
   // 1st Half (~44% scoring intensity) & 2nd Half (~56% scoring intensity) distributions
   const lh1 = lh * 0.44, la1 = la * 0.44
   const lh2 = lh * 0.56, la2 = la * 0.56
-  let fhHome = 0, fhDraw = 0, fhAway = 0, fh0 = 0, fh1 = 0, fh2 = 0, fh3 = 0
-  let shHome = 0, shDraw = 0, shAway = 0, sh0 = 0, sh1 = 0, sh2 = 0, sh3 = 0
+  let fhHome = 0, fhDraw = 0, fhAway = 0, fh0 = 0, fh1 = 0, fh2 = 0, fh3 = 0, fhGG = 0, fhHomeO15 = 0
+  let shHome = 0, shDraw = 0, shAway = 0, sh0 = 0, sh1 = 0, sh2 = 0, sh3 = 0, shGG = 0
+  let fhHomeAndO15 = 0, fhAwayAndO15 = 0, shHomeAndO15 = 0, shAwayAndO15 = 0
   for (let h = 0; h <= 4; h++) {
     for (let a = 0; a <= 4; a++) {
       const p1 = poissonPmf(lh1, h) * poissonPmf(la1, a)
       if (h > a) fhHome += p1
       else if (h === a) fhDraw += p1
       else fhAway += p1
+      if (h > 0 && a > 0) fhGG += p1
+      if (h > a && h + a >= 2) fhHomeAndO15 += p1
+      if (a > h && h + a >= 2) fhAwayAndO15 += p1
+      if (h >= 2) fhHomeO15 += p1
       if (h + a === 0) fh0 += p1
       else if (h + a === 1) fh1 += p1
       else if (h + a === 2) fh2 += p1
@@ -666,6 +697,9 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
       if (h > a) shHome += p2
       else if (h === a) shDraw += p2
       else shAway += p2
+      if (h > 0 && a > 0) shGG += p2
+      if (h > a && h + a >= 2) shHomeAndO15 += p2
+      if (a > h && h + a >= 2) shAwayAndO15 += p2
       if (h + a === 0) sh0 += p2
       else if (h + a === 1) sh1 += p2
       else if (h + a === 2) sh2 += p2
@@ -677,10 +711,25 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   const shOver0_5 = Math.max(0, 1 - sh0)
   const shOver1_5 = Math.max(0, 1 - (sh0 + sh1))
 
-  // Win Either Half: 1 - (1 - P(win 1H)) * (1 - P(win 2H))
+  const fhHomeOver0_5 = 1 - poissonPmf(lh1, 0)
+  const fhAwayOver0_5 = 1 - poissonPmf(la1, 0)
+  const shHomeOver0_5 = 1 - poissonPmf(lh2, 0)
+  const shAwayOver0_5 = 1 - poissonPmf(la2, 0)
+
+  // Win Either Half / Score Both Halves / Never Down
   const winEitherHalfHome = 1 - (1 - fhHome) * (1 - shHome)
   const winEitherHalfAway = 1 - (1 - fhAway) * (1 - shAway)
   const goalInBothHalves = fhOver0_5 * shOver0_5
+  const homeScoreBothHalves = fhHomeOver0_5 * shHomeOver0_5
+  const awayScoreBothHalves = fhAwayOver0_5 * shAwayOver0_5
+  const bothHalvesOver1_5 = fhOver1_5 * shOver1_5
+  const neverDownHome = Math.min(0.95, homeWin + draw * 0.42)
+  const neverDownAway = Math.min(0.92, awayWin + draw * 0.42)
+
+  // 1H Result or Match Result (Market 1179)
+  const fhOrFtHome = 1 - (1 - fhHome) * (1 - homeWin)
+  const fhOrFtDraw = 1 - (1 - fhDraw) * (1 - draw)
+  const fhOrFtAway = 1 - (1 - fhAway) * (1 - awayWin)
 
   // 1UP Early Payout (lead by 1+ goal at any time in match) & 2UP Early Payout
   const oneUpHome = Math.min(0.96, homeWin + draw * 0.56 + awayWin * 0.22)
@@ -700,10 +749,15 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     awayWinBy2Plus,
     homeWinToNil,
     awayWinToNil,
+    homeCleanSheet,
+    awayCleanSheet,
+    anyCleanSheet,
     oneUpHome,
     oneUpAway,
     twoUpHome,
     twoUpAway,
+    neverDownHome,
+    neverDownAway,
     dc1X: Math.min(0.97, homeWin + draw),
     dcX2: Math.min(0.97, awayWin + draw),
     dc12: Math.min(0.96, homeWin + awayWin),
@@ -713,13 +767,22 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     over1_5,
     over2_5,
     over3_5,
+    earlyOver0_5,
+    earlyOver1_5,
     asianOver2_0: Math.min(0.96, asianOver2_0),
     asianOver3_0: Math.min(0.92, asianOver3_0),
     homeOver0_5,
     homeOver1_5,
+    homeOver2_5,
     awayOver0_5,
     awayOver1_5,
+    awayOver2_5,
     bttsYes,
+    btts2Plus,
+    anyLead1Goal,
+    anyLead2Goals,
+    firstGoalHome,
+    firstGoalAway,
     dnbHome: (homeWin + awayWin) > 0 ? homeWin / (homeWin + awayWin) : 0.5,
     dnbAway: (homeWin + awayWin) > 0 ? awayWin / (homeWin + awayWin) : 0.5,
     // Combo probabilities
@@ -738,28 +801,53 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     dcX2AndGG,
     dc12AndGG,
     bttsAndO25,
+    homeOrO25,
+    awayOrO25,
+    homeOrGG,
+    awayOrGG,
+    drawOrO25,
+    drawOrGG,
+    fhOrFtHome,
+    fhOrFtDraw,
+    fhOrFtAway,
+    dc1XAnd1HGG: Math.min(0.95, (homeWin + draw) * fhGG * 1.05),
+    dcX2And1HGG: Math.min(0.95, (awayWin + draw) * fhGG * 1.05),
+    dc1XAnd2HGG: Math.min(0.95, (homeWin + draw) * shGG * 1.05),
+    dcX2And2HGG: Math.min(0.95, (awayWin + draw) * shGG * 1.05),
     // Halves & Multi-goals
     winEitherHalfHome,
     winEitherHalfAway,
     goalInBothHalves,
+    homeScoreBothHalves,
+    awayScoreBothHalves,
+    bothHalvesOver1_5,
     fhHome,
     fhDraw,
     fhAway,
+    fhGG,
+    fhHomeAndO15,
+    fhAwayAndO15,
+    fhHomeO15,
     fhDC1X: Math.min(0.97, fhHome + fhDraw),
     fhDCX2: Math.min(0.97, fhAway + fhDraw),
     fhDC12: Math.min(0.96, fhHome + fhAway),
     fhOver0_5,
     fhOver1_5,
-    fhHomeOver0_5: 1 - poissonPmf(lh1, 0),
-    fhAwayOver0_5: 1 - poissonPmf(la1, 0),
+    fhHomeOver0_5,
+    fhAwayOver0_5,
     shHome,
     shDraw,
     shAway,
+    shGG,
+    shHomeAndO15,
+    shAwayAndO15,
     shDC1X: Math.min(0.97, shHome + shDraw),
     shDCX2: Math.min(0.97, shAway + shDraw),
     shDC12: Math.min(0.96, shHome + shAway),
     shOver0_5,
     shOver1_5,
+    shHomeOver0_5,
+    shAwayOver0_5,
     multigoals: {
       '1-2': pG1 + pG2,
       '1-3': pG1 + pG2 + pG3,
@@ -952,6 +1040,26 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
   calibratedProbs.homeCornersOver4_5 = poissonOverCorners(hCorners, 4.5)
   calibratedProbs.awayCornersOver2_5 = poissonOverCorners(aCorners, 2.5)
   calibratedProbs.awayCornersOver3_5 = poissonOverCorners(aCorners, 3.5)
+  calibratedProbs.fhHomeCornersOver0_5 = poissonOverCorners(hCorners * 0.46, 0.5)
+  calibratedProbs.fhHomeCornersOver1_5 = poissonOverCorners(hCorners * 0.46, 1.5)
+  calibratedProbs.fhAwayCornersOver0_5 = poissonOverCorners(aCorners * 0.46, 0.5)
+  calibratedProbs.fhAwayCornersOver1_5 = poissonOverCorners(aCorners * 0.46, 1.5)
+
+  // Real Opta Shots on Target & Total Shots Projection
+  const normTeamStat = (val, played, fallbackVal) => {
+    if (!val || isNaN(val)) return fallbackVal
+    return val > 22 && played > 0 ? val / played : val
+  }
+  const hSot = Math.max(2.2, Math.min(8.5, normTeamStat(homeLeague?.shotsOnTargetPerGame, homeLeague?.played, 3.1 + lambdaHome * 1.1)))
+  const aSot = Math.max(1.8, Math.min(7.8, normTeamStat(awayLeague?.shotsOnTargetPerGame, awayLeague?.played, 2.6 + lambdaAway * 1.1)))
+  const hShots = Math.max(7.0, Math.min(21.0, normTeamStat(homeLeague?.shotsPerGame, homeLeague?.played, hSot * 2.85)))
+  const aShots = Math.max(6.0, Math.min(19.0, normTeamStat(awayLeague?.shotsPerGame, awayLeague?.played, aSot * 2.85)))
+  calibratedProbs.lambdaHomeSot = hSot
+  calibratedProbs.lambdaAwaySot = aSot
+  calibratedProbs.lambdaTotalSot = hSot + aSot
+  calibratedProbs.lambdaHomeShots = hShots
+  calibratedProbs.lambdaAwayShots = aShots
+  calibratedProbs.lambdaTotalShots = hShots + aShots
 
   // ── Trap & Variance Guardrails ────────────────────────────────────────────
   const homeOverperf = (homeLeague?.xPointsDiff || 0) >= 4.5
@@ -1225,6 +1333,99 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     else if (oLower.includes('home (1:0)')) optaProb = p.dc1X
     else if (oLower.includes('away (1:0)')) optaProb = p.awayWinBy2Plus
   }
+  // 12. Match Specials (60210 Never Down, 60180 Early Goals, 60000 GG 2+, 60300/60301 Any Team Lead 1/2, 56/57 Score Both Halves, 58 Both Halves O1.5, 8 1st Goal, 31/32 Clean Sheet)
+  else if (mId === '60210') {
+    if (oLower === 'home' || oLower === '1') optaProb = p.neverDownHome
+    else if (oLower === 'away' || oLower === '2') optaProb = p.neverDownAway
+    else if (oLower === 'draw' || oLower === 'x') optaProb = p.draw
+  } else if (mId === '60180') {
+    if (spec.includes('0.5') || oLower.includes('0.5')) optaProb = p.earlyOver0_5
+    else if (spec.includes('1.5') || oLower.includes('1.5')) optaProb = p.earlyOver1_5
+  } else if (mId === '60000' && oLower === 'yes') {
+    optaProb = p.btts2Plus
+  } else if (mId === '60300' && oLower === 'yes') {
+    optaProb = p.anyLead1Goal
+  } else if (mId === '60301' && oLower === 'yes') {
+    optaProb = p.anyLead2Goals
+  } else if (mId === '56' && oLower === 'yes') {
+    optaProb = p.homeScoreBothHalves
+  } else if (mId === '57' && oLower === 'yes') {
+    optaProb = p.awayScoreBothHalves
+  } else if (mId === '58' && oLower === 'yes') {
+    optaProb = p.bothHalvesOver1_5
+  } else if (mId === '8') {
+    if (oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase())) optaProb = p.firstGoalHome
+    else if (oLower === 'away' || oLower === '2' || oLower.includes(awayTeam.toLowerCase())) optaProb = p.firstGoalAway
+  } else if ((mId === '31' || mLower.includes('home team clean sheet') || mId === '76' || mId === '96') && oLower === 'yes') {
+    optaProb = mId === '76' ? (1 - p.fhAwayOver0_5) : mId === '96' ? (1 - p.shAwayOver0_5) : p.homeCleanSheet
+  } else if ((mId === '32' || mLower.includes('away team clean sheet') || mId === '77' || mId === '97') && oLower === 'yes') {
+    optaProb = mId === '77' ? (1 - p.fhHomeOver0_5) : mId === '97' ? (1 - p.shHomeOver0_5) : p.awayCleanSheet
+  }
+  // 13. Extended Combo Match Markets (854, 858, 860, 862, 1179, 540, 541, 542, 543, 544, 545, 78, 79, 900042, 900043)
+  else if (mId === '854' && oLower === 'yes') {
+    optaProb = p.homeOrO25
+  } else if (mId === '858' && oLower === 'yes') {
+    optaProb = p.awayOrO25
+  } else if (mId === '860' && oLower === 'yes') {
+    optaProb = p.homeOrGG
+  } else if (mId === '862' && oLower === 'yes') {
+    optaProb = p.awayOrGG
+  } else if (mId === '1179') {
+    if (oLower === 'home' || oLower === '1') optaProb = p.fhOrFtHome
+    else if (oLower === 'draw' || oLower === 'x') optaProb = p.fhOrFtDraw
+    else if (oLower === 'away' || oLower === '2') optaProb = p.fhOrFtAway
+  } else if (mId === '540' && oLower.includes('yes')) {
+    if (oLower.includes('home/draw')) optaProb = p.dc1XAnd1HGG
+    else if (oLower.includes('draw/away')) optaProb = p.dcX2And1HGG
+  } else if (mId === '541' && oLower.includes('yes')) {
+    if (oLower.includes('home/draw')) optaProb = p.dc1XAnd2HGG
+    else if (oLower.includes('draw/away')) optaProb = p.dcX2And2HGG
+  } else if (mId === '79') {
+    if (oLower.includes('home') && oLower.includes('over 1.5')) optaProb = p.fhHomeAndO15
+    else if (oLower.includes('away') && oLower.includes('over 1.5')) optaProb = p.fhAwayAndO15
+  } else if (mId === '544') {
+    if (oLower.includes('home') && oLower.includes('over 1.5')) optaProb = p.shHomeAndO15
+    else if (oLower.includes('away') && oLower.includes('over 1.5')) optaProb = p.shAwayAndO15
+  } else if (mId === '900042' || mId === '900043') {
+    const is1H = mId === '900042'
+    if (oLower.includes('home/draw') && oLower.includes('over 1.5')) optaProb = is1H ? (p.fhDC1X * p.fhOver1_5) : (p.shDC1X * p.shOver1_5)
+    else if (oLower.includes('draw/away') && oLower.includes('over 1.5')) optaProb = is1H ? (p.fhDCX2 * p.fhOver1_5) : (p.shDCX2 * p.shOver1_5)
+  }
+  // 14. Expanded Team Categories (60303-60307 Team Lead Anytime, 91/92 2H Team Goals, 900302/900303 1H Team Corners, 900546/900547/900552/900553/900393/900394 Team & Match Shots / SOT)
+  else if (mId === '60303' && oLower === 'yes') {
+    optaProb = p.oneUpHome
+  } else if (mId === '60304' && oLower === 'yes') {
+    optaProb = p.twoUpHome
+  } else if (mId === '60306' && oLower === 'yes') {
+    optaProb = p.oneUpAway
+  } else if (mId === '60307' && oLower === 'yes') {
+    optaProb = p.twoUpAway
+  } else if (mId === '91') {
+    if (spec.includes('0.5') || oLower.includes('0.5')) optaProb = p.shHomeOver0_5
+  } else if (mId === '92') {
+    if (spec.includes('0.5') || oLower.includes('0.5')) optaProb = p.shAwayOver0_5
+  } else if (mId === '900302') {
+    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 0.5
+    optaProb = line <= 0.5 ? p.fhHomeCornersOver0_5 : p.fhHomeCornersOver1_5
+  } else if (mId === '900303') {
+    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 0.5
+    optaProb = line <= 0.5 ? p.fhAwayCornersOver0_5 : p.fhAwayCornersOver1_5
+  } else if (mId === '900546' || mId === '900547' || mId === '900393' || mId === '900552' || mId === '900553' || mId === '900394') {
+    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : null
+    if (line !== null) {
+      const lam =
+        mId === '900546' ? p.lambdaHomeSot
+        : mId === '900547' ? p.lambdaAwaySot
+        : mId === '900393' ? p.lambdaTotalSot
+        : mId === '900552' ? p.lambdaHomeShots
+        : mId === '900553' ? p.lambdaAwayShots
+        : p.lambdaTotalShots
+      if (lam) optaProb = poissonOverCorners(lam, line)
+    }
+  }
 
   if (optaProb === null || isNaN(optaProb)) {
     return {
@@ -1314,7 +1515,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
  * with live Opta xG, Form, H2H, Insights, Corners, and Trap Detection.
  * Pre-warms unique league Opta feeds first, then pulls detailed match Insights/H2H/Form in concurrent batches.
  */
-export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDetailedFixtures = 70) {
+export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDetailedFixtures = 20) {
   const optaMap = new Map()
   if (!Array.isArray(eventsList) || eventsList.length === 0) return optaMap
 
@@ -1333,17 +1534,18 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
     matchedPairs.push({ ev, fmMatch })
   }
 
-  // Pre-warm all unique Opta league tables & stats (xG, xGA, corners, shots on target) concurrently
-  await Promise.all(
-    [...uniqueLeagueIds].slice(0, 40).map((lid) => getOptaLeagueData(lid).catch(() => null))
-  )
+  // Pre-warm unique Opta league tables & stats (xG, xGA, corners, shots on target) concurrently with strict timeout
+  await Promise.race([
+    Promise.all([...uniqueLeagueIds].slice(0, 30).map((lid) => getOptaLeagueData(lid).catch(() => null))),
+    new Promise((resolve) => setTimeout(resolve, 2800)),
+  ])
 
-  // Enrich top fixtures with full Opta Match Details (Insights, Form, H2H, Injuries) in bounded batches
-  const batchSize = 12
-  const detailedTargets = matchedPairs.slice(0, maxDetailedFixtures)
+  // Enrich top fixtures with full Opta Match Details (Insights, Form, H2H, Injuries) in fast concurrent batch
+  const batchSize = 16
+  const detailedTargets = matchedPairs.filter((p) => p.fmMatch).slice(0, maxDetailedFixtures)
 
   for (let i = 0; i < detailedTargets.length; i += batchSize) {
-    if (Date.now() - startMs > 8500) break
+    if (Date.now() - startMs > 3600) break
     const chunk = detailedTargets.slice(i, i + batchSize)
     await Promise.all(
       chunk.map(async ({ ev }) => {
@@ -1357,10 +1559,11 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
     )
   }
 
-  // Fill any remaining matched fixtures instantaneously from cached Opta League tables (xG, Corners, Home/Away splits)
+  // Fill all remaining matched fixtures instantaneously from cached Opta League tables (xG, Corners, Shots, Home/Away splits)
   await Promise.all(
     matchedPairs.map(async ({ ev, fmMatch }) => {
-      if (!fmMatch || optaMap.has(ev.eventId)) return
+      if (optaMap.has(ev.eventId)) return
+      if (!fmMatch && !ev.leagueName) return
       try {
         const profile = await buildFixtureOptaProfile(ev, fmMatches, true)
         if (profile) optaMap.set(ev.eventId, profile)
@@ -1376,9 +1579,18 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
 
 // ── 8. Shared SportyBet Market Discovery, Filtering & Opta Scoring ─────────────
 export const EXPANDED_SPORTYBET_MARKET_IDS = [
-  1, 10, 11, 12, 13, 14, 16, 18, 19, 20, 29, 30, 33, 34, 35, 36, 37, 47,
-  50, 51, 60, 63, 68, 69, 70, 83, 85, 90, 166, 177, 546, 547, 548, 549, 550,
-  552, 553, 900300, 900301, 900984, 60100, 60110, 60200,
+  // Main & Early Payout
+  1, 10, 11, 12, 13, 14, 16, 18, 29, 30, 47, 60100, 60110, 60200,
+  // Match Specials
+  8, 31, 32, 33, 34, 56, 57, 58, 60000, 60180, 60210, 60300, 60301, 900984,
+  // Combo Match
+  35, 36, 37, 79, 540, 541, 544, 546, 547, 854, 858, 860, 862, 1179, 900042, 900043,
+  // Team Categories & Team Goals / Corners / Shots
+  19, 20, 50, 51, 69, 70, 76, 77, 91, 92, 96, 97, 549, 550,
+  60303, 60304, 60306, 60307, 900300, 900301, 900302, 900303,
+  900393, 900394, 900546, 900547, 900552, 900553,
+  // Goals, Halves & Match Corners
+  60, 63, 68, 83, 85, 90, 166, 177, 548, 552, 553,
 ]
 
 export function getSportyMarketFamily(marketId, desc = '') {
@@ -1386,14 +1598,32 @@ export function getSportyMarketFamily(marketId, desc = '') {
   const d = (desc || '').toLowerCase()
 
   if (idNum === 60200 || idNum === 60100 || idNum === 60110) return 'early_payout'
-  if (idNum === 1 || idNum === 11 || idNum === 12 || idNum === 13 || idNum === 33 || idNum === 34 || idNum === 47) return 'match_result'
+  if (idNum === 1 || idNum === 11 || idNum === 12 || idNum === 13 || idNum === 47) return 'match_result'
   if (idNum === 10) return 'double_chance'
-  if (idNum === 35 || idNum === 36 || idNum === 37 || idNum === 546 || idNum === 547) return 'combos'
-  if (idNum === 50 || idNum === 51 || idNum === 60 || idNum === 63 || idNum === 68 || idNum === 69 || idNum === 70 || idNum === 83 || idNum === 85 || idNum === 90 || idNum === 552 || idNum === 553 || idNum === 900984) return 'halves'
-  if (idNum === 19 || idNum === 20 || idNum === 549 || idNum === 550 || (d.includes('team') && d.includes('over/under'))) return 'team_goals'
+  if (
+    idNum === 35 || idNum === 36 || idNum === 37 || idNum === 79 ||
+    idNum === 540 || idNum === 541 || idNum === 544 || idNum === 546 || idNum === 547 ||
+    idNum === 854 || idNum === 858 || idNum === 860 || idNum === 862 ||
+    idNum === 1179 || idNum === 900042 || idNum === 900043
+  ) return 'combos'
+  if (
+    idNum === 8 || idNum === 56 || idNum === 57 || idNum === 58 ||
+    idNum === 60000 || idNum === 60180 || idNum === 60210 ||
+    idNum === 60300 || idNum === 60301 || idNum === 900984 ||
+    idNum === 900393 || idNum === 900394
+  ) return 'specials'
+  if (
+    idNum === 19 || idNum === 20 || idNum === 31 || idNum === 32 || idNum === 33 || idNum === 34 ||
+    idNum === 50 || idNum === 51 || idNum === 69 || idNum === 70 || idNum === 76 || idNum === 77 ||
+    idNum === 91 || idNum === 92 || idNum === 96 || idNum === 97 || idNum === 549 || idNum === 550 ||
+    idNum === 60303 || idNum === 60304 || idNum === 60306 || idNum === 60307 ||
+    idNum === 900546 || idNum === 900547 || idNum === 900552 || idNum === 900553 ||
+    (d.includes('team') && d.includes('over/under'))
+  ) return 'team_goals'
+  if (idNum === 60 || idNum === 63 || idNum === 68 || idNum === 83 || idNum === 85 || idNum === 90 || idNum === 552 || idNum === 553) return 'halves'
   if (idNum === 18 || idNum === 548) return 'goals'
   if (idNum === 29 || idNum === 30) return 'btts'
-  if (idNum === 166 || idNum === 177 || idNum === 900300 || idNum === 900301) return 'corners'
+  if (idNum === 166 || idNum === 177 || idNum === 900300 || idNum === 900301 || idNum === 900302 || idNum === 900303) return 'corners'
   if (idNum === 16 || idNum === 14) return 'handicap'
   return 'goals'
 }
@@ -1409,10 +1639,15 @@ export function isExcludedTriviaMarket(mDesc = '') {
     mLower.includes('card') ||
     mLower.includes('sending off') ||
     mLower.includes('minute') ||
-    mLower.includes('interval') ||
-    mLower.includes('clean sheet')
+    mLower.includes('interval')
   )
 }
+
+const YES_ONLY_SPECIAL_IDS = new Set([
+  '29', '31', '32', '33', '34', '50', '51', '56', '57', '58',
+  '76', '77', '96', '97', '60000', '60300', '60301', '60303',
+  '60304', '60306', '60307', '854', '858', '860', '862', '900984',
+])
 
 /**
  * Normalizes and scores a single SportyBet market outcome strictly using Opta stats.
@@ -1441,11 +1676,11 @@ export function scoreSportyOutcomeWithOpta(
 
   // Strictly exclude straight Under lines & negative "No" props on specials
   if (oLower.includes('under') || oLower === 'u') return null
-  if ((mIdStr === '50' || mIdStr === '51' || mIdStr === '33' || mIdStr === '34' || mIdStr === '900984' || mIdStr === '29') && oLower === 'no') {
+  if (YES_ONLY_SPECIAL_IDS.has(mIdStr) && oLower === 'no') {
     return null
   }
-  // In 1X2 / 1UP / 2UP, skip Draw as default pick unless specifically high edge; keep Home/Away clean
-  if ((mIdStr === '60100' || mIdStr === '60200') && (oLower === 'draw' || oLower === 'x')) {
+  // In 1X2 / 1UP / 2UP / Never Down / 1st Goal, skip Draw / No Goal as default pick unless explicit
+  if ((mIdStr === '60100' || mIdStr === '60200' || mIdStr === '60210' || mIdStr === '8') && (oLower === 'draw' || oLower === 'x' || oLower === 'none' || oLower === 'no goal')) {
     return null
   }
 
@@ -1488,6 +1723,42 @@ export function scoreSportyOutcomeWithOpta(
     modelType = 'double_chance'
     badgeLabel = 'Double Chance 1UP'
     formattedPickLabel = `DC 1UP (${oDesc})`
+  } else if (mIdStr === '60210') {
+    modelType = 'value_play'
+    badgeLabel = 'Never Down Special'
+    const team = oDesc === 'Home' || oIdStr === '1' ? home : away
+    formattedPickLabel = `${team} Never Down`
+  } else if (mIdStr === '60180') {
+    modelType = 'goals_lock'
+    badgeLabel = 'Early Goals'
+    formattedPickLabel = `Early Goals ${oDesc}`
+  } else if (mIdStr === '60000') {
+    modelType = 'btts'
+    badgeLabel = 'GG 2+ Special'
+    formattedPickLabel = 'Both Teams Score 2+ Goals'
+  } else if (mIdStr === '60300' || mIdStr === '60301') {
+    modelType = 'banker'
+    badgeLabel = mIdStr === '60300' ? 'Lead 1 Goal Special' : 'Lead 2 Goals Special'
+    formattedPickLabel = mIdStr === '60300' ? 'Any Team Leads by 1+ Goal' : 'Any Team Leads by 2+ Goals'
+  } else if (mIdStr === '60303' || mIdStr === '60304' || mIdStr === '60306' || mIdStr === '60307') {
+    modelType = 'value_play'
+    badgeLabel = 'Team Lead Special'
+    const team = mIdStr === '60303' || mIdStr === '60304' ? home : away
+    const margin = mIdStr === '60303' || mIdStr === '60306' ? '1+ Goal' : '2+ Goals'
+    formattedPickLabel = `${team} Leads by ${margin} Anytime`
+  } else if (mIdStr === '56' || mIdStr === '57') {
+    modelType = 'goals_lock'
+    badgeLabel = 'Team Both Halves'
+    formattedPickLabel = `${mIdStr === '56' ? home : away} to Score in Both Halves`
+  } else if (mIdStr === '58') {
+    modelType = 'goals_lock'
+    badgeLabel = 'Both Halves O1.5'
+    formattedPickLabel = 'Both Halves Over 1.5 Goals'
+  } else if (mIdStr === '8') {
+    modelType = 'value_play'
+    badgeLabel = 'First Goal'
+    const team = oDesc === 'Home' || oIdStr === '1' ? home : away
+    formattedPickLabel = `${team} to Score 1st Goal`
   } else if (mIdStr === '1') {
     modelType = riskTier === 1 ? 'banker' : 'value_play'
     badgeLabel = '1X2 Straight Win'
@@ -1518,25 +1789,41 @@ export function scoreSportyOutcomeWithOpta(
       badgeLabel = 'Match Goals'
       formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
     }
-  } else if (mIdStr === '19' || mIdStr === '20') {
+  } else if (mIdStr === '19' || mIdStr === '20' || mIdStr === '91' || mIdStr === '92') {
     modelType = 'goals_lock'
-    badgeLabel = 'Team Goals'
-    const teamName = mDesc.replace(/Over\/Under/i, '').trim() || (mIdStr === '19' ? home : away)
+    badgeLabel = mIdStr === '91' || mIdStr === '92' ? '2H Team Goals' : 'Team Goals'
+    const teamName = mDesc.replace(/1st half - |2nd half - |Over\/Under/gi, '').trim() || (mIdStr === '19' || mIdStr === '91' ? home : away)
     const tot = specifier.replace('total=', '') || '0.5'
-    formattedPickLabel = `${teamName} Over ${tot} Goals`
+    formattedPickLabel = `${mIdStr === '91' || mIdStr === '92' ? '2H ' : ''}${teamName} Over ${tot} Goals`
   } else if (mIdStr === '548' || mIdStr === '549' || mIdStr === '550' || mIdStr === '552' || mIdStr === '553') {
     modelType = 'goals_lock'
     badgeLabel = mIdStr === '548' ? 'Multigoals' : mIdStr === '549' || mIdStr === '550' ? 'Team Multigoals' : 'Half Multigoals'
     const prefix = mIdStr === '549' ? `${home} ` : mIdStr === '550' ? `${away} ` : mIdStr === '552' ? '1st Half ' : mIdStr === '553' ? '2nd Half ' : ''
     formattedPickLabel = `${prefix}Multigoals ${oDesc}`
-  } else if (mIdStr === '37' || mIdStr === '35' || mIdStr === '36' || mIdStr === '547' || mIdStr === '546') {
+  } else if (
+    mIdStr === '37' || mIdStr === '35' || mIdStr === '36' || mIdStr === '547' || mIdStr === '546' ||
+    mIdStr === '854' || mIdStr === '858' || mIdStr === '860' || mIdStr === '862' || mIdStr === '1179' ||
+    mIdStr === '540' || mIdStr === '541' || mIdStr === '544' || mIdStr === '79' || mIdStr === '900042' || mIdStr === '900043'
+  ) {
     modelType = 'value_play'
-    badgeLabel = mIdStr === '547' || mIdStr === '546' ? 'DC Combo' : mIdStr === '36' ? 'GG & Over 2.5' : 'Result Combo'
-    formattedPickLabel = `${mDesc}: ${oDesc}`
+    badgeLabel = mIdStr === '854' || mIdStr === '858' || mIdStr === '860' || mIdStr === '862'
+      ? 'OR Combo'
+      : mIdStr === '1179'
+      ? '1H or FT Combo'
+      : mIdStr === '547' || mIdStr === '546' || mIdStr === '540' || mIdStr === '541' || mIdStr === '900042' || mIdStr === '900043'
+      ? 'DC Combo'
+      : 'Combo Match'
+    formattedPickLabel = oLower === 'yes' ? mDesc : `${mDesc}: ${oDesc}`
   } else if (mIdStr === '50' || mIdStr === '51') {
     modelType = 'value_play'
     badgeLabel = 'Win Either Half'
     formattedPickLabel = `${mIdStr === '50' ? home : away} to Win Either Half`
+  } else if (mIdStr === '31' || mIdStr === '32' || mIdStr === '76' || mIdStr === '77' || mIdStr === '96' || mIdStr === '97') {
+    modelType = 'banker'
+    badgeLabel = 'Team Clean Sheet'
+    const isHome = mIdStr === '31' || mIdStr === '76' || mIdStr === '96'
+    const half = mIdStr === '76' || mIdStr === '77' ? '1H ' : mIdStr === '96' || mIdStr === '97' ? '2H ' : ''
+    formattedPickLabel = `${half}${isHome ? home : away} Clean Sheet (Yes)`
   } else if (mIdStr === '33' || mIdStr === '34') {
     modelType = 'value_play'
     badgeLabel = 'Win to Nil'
@@ -1559,11 +1846,23 @@ export function scoreSportyOutcomeWithOpta(
     modelType = 'btts'
     badgeLabel = 'Both Teams Score (GG)'
     formattedPickLabel = 'Both Teams to Score (GG)'
-  } else if (mIdStr === '166' || mIdStr === '177' || mIdStr === '900300' || mIdStr === '900301') {
+  } else if (mIdStr === '166' || mIdStr === '177' || mIdStr === '900300' || mIdStr === '900301' || mIdStr === '900302' || mIdStr === '900303') {
     modelType = 'corner_lock'
-    badgeLabel = mIdStr === '177' ? '1st Half Corners' : (mIdStr === '900300' || mIdStr === '900301') ? 'Team Corners' : 'Match Corners'
+    badgeLabel = mIdStr === '177' || mIdStr === '900302' || mIdStr === '900303' ? '1H Corners' : (mIdStr === '900300' || mIdStr === '900301') ? 'Team Corners' : 'Match Corners'
     const tot = specifier.replace('total=', '') || oDesc
-    formattedPickLabel = mIdStr === '177' ? `1H Corners ${oDesc}` : mIdStr === '900300' ? `${home} Corners ${oDesc}` : mIdStr === '900301' ? `${away} Corners ${oDesc}` : `Corners Over ${tot}`
+    formattedPickLabel =
+      mIdStr === '177' ? `1H Corners ${oDesc}`
+      : mIdStr === '900300' ? `${home} Corners ${oDesc}`
+      : mIdStr === '900301' ? `${away} Corners ${oDesc}`
+      : mIdStr === '900302' ? `1H ${home} Corners ${oDesc}`
+      : mIdStr === '900303' ? `1H ${away} Corners ${oDesc}`
+      : `Corners Over ${tot}`
+  } else if (mIdStr === '900393' || mIdStr === '900394' || mIdStr === '900546' || mIdStr === '900547' || mIdStr === '900552' || mIdStr === '900553') {
+    modelType = 'value_play'
+    badgeLabel = mIdStr === '900393' || mIdStr === '900394' ? 'Match Shots Special' : 'Team Shots Stat'
+    const team = mIdStr === '900546' || mIdStr === '900552' ? home : mIdStr === '900547' || mIdStr === '900553' ? away : 'Match'
+    const kind = mIdStr === '900393' || mIdStr === '900546' || mIdStr === '900547' ? 'Shots on Target' : 'Total Shots'
+    formattedPickLabel = `${team} ${kind} ${oDesc}`
   } else if (mIdStr === '16' || mIdStr === '14' || mIdStr === '11' || mIdStr === '12' || mIdStr === '13') {
     modelType = 'handicap_play'
     badgeLabel = mIdStr === '11' ? 'Draw No Bet' : mIdStr === '16' ? 'Asian Handicap' : 'Handicap'

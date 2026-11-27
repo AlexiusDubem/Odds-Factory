@@ -104,6 +104,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [discoveredMarkets, setDiscoveredMarkets] = useState<DiscoveredMarket[]>([])
   const [optaStatsMeta, setOptaStatsMeta] = useState<{ verified: number; skipped: number }>({ verified: 0, skipped: 0 })
   const [feedError, setFeedError] = useState<string | null>(null)
+  const [autoExpandNote, setAutoExpandNote] = useState<string | null>(null)
   const [isLoadingLive, setIsLoadingLive] = useState<boolean>(true)
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false)
   const [lastFeedTime, setLastFeedTime] = useState<string | null>(null)
@@ -200,33 +201,66 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     async (selectedDuration: MatchDuration = duration) => {
       setIsLoadingLive(true)
       setFeedError(null)
-      try {
-        let res = await fetch(`/api/local/today-sure-picks?duration=${selectedDuration}`).catch(() => null)
-        if (!res || !res.ok) {
-          res = await fetch(`/api/today-sure-picks?duration=${selectedDuration}`).catch(() => null)
+      setAutoExpandNote(null)
+
+      const fetchEndpoint = async (dur: string) => {
+        const isProd = import.meta.env.PROD
+        const urls = isProd
+          ? [`/api/today-sure-picks?duration=${dur}`]
+          : [
+              `/api/local/today-sure-picks?duration=${dur}`,
+              `/api/today-sure-picks?duration=${dur}`,
+            ]
+        for (const u of urls) {
+          try {
+            const r = await fetch(u)
+            if (r.ok) {
+              const j = await r.json()
+              if (j.success && Array.isArray(j.picks)) return j
+            }
+          } catch {
+            // try next
+          }
         }
-        if (!res || !res.ok) {
-          res = await fetch(`http://localhost:3001/today-sure-picks?duration=${selectedDuration}`).catch(() => null)
+        return null
+      }
+
+      try {
+        let data = await fetchEndpoint(selectedDuration)
+        // Automatic single silent retry on cold serverless start before surfacing error
+        if (!data) {
+          await new Promise((r) => setTimeout(r, 900))
+          data = await fetchEndpoint(selectedDuration)
         }
 
-        if (res && res.ok) {
-          const data = await res.json()
-          if (data.success && Array.isArray(data.picks)) {
-            setAllLivePicks(data.picks)
-            setDiscoveredCompetitions(Array.isArray(data.competitions) ? data.competitions : [])
-            setDiscoveredMarkets(Array.isArray(data.discoveredMarkets) ? data.discoveredMarkets : [])
-            setOptaStatsMeta({
-              verified: Number(data.optaVerifiedFixtures || 0),
-              skipped: Number(data.skippedNoDataFixtures || 0),
-            })
-            if (data.fetchedAt) setLastFeedTime(data.fetchedAt)
-            setIsLiveConnected(true)
-            if (data.picks.length === 0) {
-              setFeedError('No matches in this timeframe have live Opta data right now. Try expanding your timeframe (e.g. Today & Tomorrow or Weekend).')
-            }
-            setIsLoadingLive(false)
-            return
+        // If a specific horizon still returned 0 picks, automatically widen to 48h/72h
+        if (data && data.picks.length === 0 && selectedDuration !== '3days' && selectedDuration !== '1week') {
+          const fallbackHorizon = selectedDuration === 'today' ? 'today_tomorrow' : '3days'
+          const wider = await fetchEndpoint(fallbackHorizon)
+          if (wider && wider.picks.length > 0) {
+            data = { ...wider, autoExpandedFrom: selectedDuration }
           }
+        }
+
+        if (data && Array.isArray(data.picks)) {
+          setAllLivePicks(data.picks)
+          setDiscoveredCompetitions(Array.isArray(data.competitions) ? data.competitions : [])
+          setDiscoveredMarkets(Array.isArray(data.discoveredMarkets) ? data.discoveredMarkets : [])
+          setOptaStatsMeta({
+            verified: Number(data.optaVerifiedFixtures || 0),
+            skipped: Number(data.skippedNoDataFixtures || 0),
+          })
+          if (data.fetchedAt) setLastFeedTime(data.fetchedAt)
+          setIsLiveConnected(true)
+
+          if (data.autoExpandedFrom && data.picks.length > 0) {
+            setAutoExpandNote(`Today's remaining slate had no unstarted Opta games — automatically loaded upcoming 48h matches (${data.optaVerifiedFixtures || 0} verified).`)
+          }
+          if (data.picks.length === 0) {
+            setFeedError('No upcoming matches currently have live Opta data across the 72h schedule. Please check back soon.')
+          }
+          setIsLoadingLive(false)
+          return
         }
       } catch {
         // Handled cleanly below without fabricated fallback data
@@ -236,7 +270,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       setDiscoveredCompetitions([])
       setDiscoveredMarkets([])
       setOptaStatsMeta({ verified: 0, skipped: 0 })
-      setFeedError('Could not connect to live Opta & SportyBet feed. Check your connection and try again.')
+      setFeedError('Unable to reach live Opta & SportyBet feed right now.')
       setIsLiveConnected(false)
       setIsLoadingLive(false)
     },
@@ -851,6 +885,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </span>
         </div>
 
+        {autoExpandNote && !feedError && (
+          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+            <i className="fa-solid fa-wand-magic-sparkles text-emerald-600 shrink-0" />
+            <span>{autoExpandNote}</span>
+          </div>
+        )}
+
         {feedError && (
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
             <span>
@@ -1286,19 +1327,19 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   key={pick.id}
                   className="p-5 rounded-2xl bg-white border border-[#e3e9e5] hover:border-[#b4d4bd] shadow-xs transition-all space-y-3"
                 >
-                  {/* Top Match Info Row */}
-                  <div className="flex items-center justify-between gap-2 border-b border-[#e3e9e5] pb-2.5">
-                    <div className="flex items-center gap-2 min-w-0">
+                  {/* Top Match Info Row (wraps cleanly on mobile — zero overlap) */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#e3e9e5] pb-3">
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
                       <span className="w-5 h-5 rounded-full bg-[#f8faf8] text-[#183b2d] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 border border-[#e3e9e5]">
                         {index + 1}
                       </span>
                       {opta && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold shrink-0">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold shrink-0">
                           <i className="fa-solid fa-check-double text-[9px]" />
                           Opta Verified
                         </span>
                       )}
-                      <span className="text-xs font-bold text-[#16201c] truncate">
+                      <span className="text-xs font-bold text-[#16201c] truncate max-w-[180px] sm:max-w-none">
                         {pick.league}
                       </span>
                       <span className="text-[10px] font-mono text-zinc-400 shrink-0">
@@ -1306,14 +1347,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           setInspectInitialTab('intelligence')
                           setInspectingPick(pick)
                         }}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
                       >
                         <i className="fa-solid fa-chart-simple mr-1 text-emerald-600" />
                         Inspect
@@ -1324,7 +1365,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                           setInspectInitialTab('booming')
                           setInspectingPick(pick)
                         }}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#183b2d] bg-[#eef5f1] hover:bg-[#dfeee5] border border-[#c7ded0] transition-colors cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#183b2d] bg-[#eef5f1] hover:bg-[#dfeee5] border border-[#c7ded0] transition-colors cursor-pointer"
                       >
                         <i className="fa-solid fa-arrows-rotate mr-1" />
                         Change Market
@@ -1332,7 +1373,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       <button
                         type="button"
                         onClick={() => handleRemovePick(pick.id)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
                         title="Remove game from ticket"
                       >
                         <i className="fa-solid fa-trash-can" />
@@ -1342,7 +1383,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
                   {/* Teams & Chosen Market */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5">
+                    <div className="space-y-1 min-w-0">
                       <h4 className="text-base font-extrabold text-[#16201c] tracking-tight">
                         {pick.homeTeam} <span className="font-normal text-xs text-zinc-400">vs</span> {pick.awayTeam}
                       </h4>
@@ -1359,11 +1400,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       </div>
                     </div>
 
-                    <div className="flex items-center sm:flex-col items-end shrink-0">
+                    <div className="flex items-center sm:flex-col sm:items-end justify-between sm:justify-start gap-2 sm:gap-1 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f0f3f0] shrink-0">
                       <span className="text-xl sm:text-2xl font-mono font-black text-[#16201c]">
                         @{pick.odds.toFixed(2)}
                       </span>
-                      <span className="text-[10px] font-mono font-bold text-[#183b2d]">
+                      <span className="px-2 py-0.5 rounded-md bg-[#f2f7ef] border border-[#d7e6cf] text-[10px] font-mono font-bold text-[#183b2d]">
                         {Math.round((pick.optaStats?.optaProb || pick.probability || 0.75) * 100)}% Opta Win Chance
                       </span>
                     </div>

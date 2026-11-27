@@ -64,8 +64,8 @@ export default async function handler(req, res) {
       const mDesc = m.desc || ''
       const specifier = m.specifier || ''
       if (isExcludedTriviaMarket(mDesc)) continue
-      // Skip individual player prop micro-markets (800xxx/830xxx/77x) unless team-level
-      if (Number(mId) >= 700000 || m.group === 'Players') continue
+      // Skip individual player prop micro-markets (800xxx player props) while keeping 900xxx Team/Combo/Corner/Shots markets
+      if (m.group === 'Players' || (Number(mId) >= 800000 && Number(mId) < 900000)) continue
 
       for (const o of (m.outcomes || [])) {
         const odds = parseFloat(o.odds)
@@ -147,7 +147,9 @@ export default async function handler(req, res) {
         : `No live Opta data found for ${hTeam} vs ${aTeam}. Live SportyBet markets are listed without statistical verification.`,
       optaStats: opta || null,
       count: parsedMarkets.length,
+      picks: opta ? parsedMarkets : [],
       markets: parsedMarkets,
+      rawOptions: opta ? [] : parsedMarkets.slice(0, 60),
     })
   } catch (err) {
     console.error('Error in /api/event-markets:', err)

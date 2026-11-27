@@ -737,18 +737,19 @@ const server = http.createServer(async (req, res) => {
 
       // ── Live Opta xG, Form, Insights, H2H & Corners Enrichment (Strict No-Fallback) ──
       const daysAhead = Math.min(5, Math.max(1, Math.ceil(maxHours / 24)))
-      const optaMap = await enrichEventsWithOpta(validEventJobs, daysAhead, 70)
+      const optaMap = await enrichEventsWithOpta(validEventJobs, daysAhead, 28)
 
       const MARKET_FAMILY_LABELS = {
         early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals up' },
-        match_result: { label: '1X2, DNB & Match Specials', desc: 'Straight Wins, Draw No Bet, Win to Nil, HT/FT' },
+        specials: { label: 'Match Specials', desc: 'Never Down, GG 2+, Early Goals, Score Both Halves, Lead 1/2 Goals, 1st Goal' },
+        combos: { label: 'Combo Match', desc: 'Home/Away or Over 2.5, Home/Away or GG, DC + Over 1.5, 1X2 + O1.5, GG + O2.5, 1H or FT' },
+        team_goals: { label: 'Team Categories', desc: 'Team Goals O/U, Team Lead Anytime, Team Clean Sheet, Win Either Half, Team Shots & SOT' },
+        match_result: { label: '1X2, DNB & HT/FT', desc: 'Straight Wins, Draw No Bet, Half Time / Full Time' },
         double_chance: { label: 'Double Chance', desc: 'Home/Draw (1X), Away/Draw (X2), Home/Away (12)' },
-        goals: { label: 'Goals & Multigoals', desc: 'Over 0.5/1.5/2.5, Asian Over 2 & 3, Multigoals 2-4' },
-        team_goals: { label: 'Team Goals', desc: 'Home or Away Over 0.5/1.5 Goals, Team Multigoals' },
-        combos: { label: 'Smart Combos', desc: 'Double Chance + Over 1.5, 1X2 + Over 1.5, GG + Over 2.5' },
-        halves: { label: 'Halves & Win Either Half', desc: 'Win Either Half, 1st/2nd Half Over 0.5 & DC' },
+        goals: { label: 'Goals & Multigoals', desc: 'Over 0.5/1.5/2.5, Asian Over 2 & 3, Multigoals 1-3 / 2-4' },
+        halves: { label: 'Halves', desc: '1st Half & 2nd Half Over 0.5, DC, 1X2, Half Multigoals' },
         btts: { label: 'Both Teams Score (GG)', desc: 'Both teams to score in the match' },
-        corners: { label: 'Corners', desc: 'Match Corners Over 7.5/8.5/9.5, 1st Half & Team Corners' },
+        corners: { label: 'Corners', desc: 'Match Corners, 1st Half Corners & Home/Away Team Corners' },
         handicap: { label: 'Asian & Match Handicap', desc: 'Goal cushion & split Asian handicap lines' },
       }
 

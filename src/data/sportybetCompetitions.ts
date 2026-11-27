@@ -967,6 +967,7 @@ export type MarketFamily =
   | 'goals'
   | 'team_goals'
   | 'combos'
+  | 'specials'
   | 'halves'
   | 'btts'
   | 'handicap'
