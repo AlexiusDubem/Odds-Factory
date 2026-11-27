@@ -1,6 +1,12 @@
 import { useEffect, useState, useRef } from 'react'
 import { collection, query, orderBy, onSnapshot, doc, updateDoc, deleteDoc, limit } from 'firebase/firestore'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
+import {
+  getPhoneAlertStatus,
+  requestPhoneNotificationPermission,
+  showSystemPhoneNotification,
+  type PhoneAlertStatus,
+} from '../services/notificationService'
 
 export interface AppNotification {
   id: string
@@ -14,6 +20,9 @@ export interface AppNotification {
 export function NotificationCenter() {
   const [notifications, setNotifications] = useState<AppNotification[]>([])
   const [isOpen, setIsOpen] = useState(false)
+  const [phoneStatus, setPhoneStatus] = useState<PhoneAlertStatus>(() => getPhoneAlertStatus())
+  const [enablingPush, setEnablingPush] = useState(false)
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -149,6 +158,74 @@ export function NotificationCenter() {
             >
               <i className="fa-solid fa-xmark"></i>
             </button>
+          </div>
+
+          {/* Phone Push Status Bar */}
+          <div className="px-3.5 py-2.5 bg-[#fbfcf9] border-b border-zinc-100 flex items-center justify-between gap-2 text-[11px]">
+            <div className="min-w-0">
+              <div className="font-bold text-zinc-800 flex items-center gap-1.5">
+                <i className={`fa-solid fa-mobile-screen-button ${
+                  phoneStatus === 'fcm_ready' || phoneStatus === 'tray_only' ? 'text-emerald-600' : 'text-amber-600'
+                }`} />
+                <span>
+                  {phoneStatus === 'fcm_ready'
+                    ? 'Phone Tray Push ON'
+                    : phoneStatus === 'tray_only'
+                    ? 'Live Phone Alerts ON'
+                    : phoneStatus === 'ios_needs_homescreen'
+                    ? 'Add to Home Screen (iOS)'
+                    : phoneStatus === 'denied'
+                    ? 'Blocked in Browser'
+                    : 'Phone Alerts OFF'}
+                </span>
+              </div>
+              {pushFeedback && (
+                <p className="text-[10px] text-zinc-500 mt-0.5 leading-snug">{pushFeedback}</p>
+              )}
+            </div>
+
+            {phoneStatus === 'default' || phoneStatus === 'ios_needs_homescreen' ? (
+              <button
+                type="button"
+                disabled={enablingPush}
+                onClick={async () => {
+                  setEnablingPush(true)
+                  const r = await requestPhoneNotificationPermission()
+                  setPhoneStatus(getPhoneAlertStatus())
+                  setEnablingPush(false)
+                  if (r.success) {
+                    setPushFeedback(r.warning || 'Enabled! Check your phone notification panel.')
+                    showSystemPhoneNotification(
+                      'Phone Alerts Active',
+                      'You will now receive Odds Factory broadcasts in your phone notification panel.',
+                      '/builder',
+                      `enable-test-${Date.now()}`
+                    ).catch(() => {})
+                  } else {
+                    setPushFeedback(r.error || 'Could not enable alerts.')
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#183b2d] text-[#dfff46] font-extrabold text-[10px] shrink-0 cursor-pointer hover:bg-[#22523f]"
+              >
+                {enablingPush ? 'Enabling…' : 'Enable'}
+              </button>
+            ) : (phoneStatus === 'fcm_ready' || phoneStatus === 'tray_only') ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await showSystemPhoneNotification(
+                    'Odds Factory Test Alert',
+                    'Success! Admin broadcasts will appear right here in your phone notification panel.',
+                    '/builder',
+                    `test-alert-${Date.now()}`
+                  )
+                  setPushFeedback(res.shown ? 'Test alert sent to your notification bar!' : (res.error || 'Failed to show alert.'))
+                }}
+                className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[10px] shrink-0 cursor-pointer hover:bg-emerald-100"
+              >
+                Test Alert
+              </button>
+            ) : null}
           </div>
 
           <div className="max-h-[380px] overflow-y-auto divide-y divide-zinc-100">

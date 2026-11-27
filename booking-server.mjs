@@ -1471,27 +1471,21 @@ Be brutally honest. Use emojis. Format beautifully with headers and bullet point
     // ── POST /send-push — broadcast mobile push notification to user devices ───
   if (req.method === 'POST' && req.url === '/send-push') {
     try {
-      const { title, message, url, tokens } = await readBody(req)
-      if (!title || !message) {
-        throw new Error('Title and message are required for push notification')
+      const body = await readBody(req)
+      const { default: sendPushHandler } = await import('./api/send-push.js')
+      const expressLikeRes = {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this },
+        json(payload) {
+          res.writeHead(this.statusCode, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify(payload))
+          return this
+        },
       }
-
-      console.log(`📱 [Push] Broadcasting to ${Array.isArray(tokens) ? tokens.length : 'all'} device(s): "${title}"`)
-      
-      // In web push / FCM architecture, server returns success and payload for clients
-      // or dispatches via Firebase Cloud Messaging API
-      res.writeHead(200)
-      res.end(JSON.stringify({
-        success: true,
-        broadcastedCount: Array.isArray(tokens) ? tokens.length : 1,
-        title,
-        message,
-        url: url || '/builder',
-        sentAt: new Date().toISOString()
-      }))
+      await sendPushHandler({ method: 'POST', headers: req.headers, body }, expressLikeRes)
     } catch (err) {
       console.error('Push broadcast error:', err.message)
-      res.writeHead(500)
+      res.writeHead(500, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ success: false, error: err.message }))
     }
     return

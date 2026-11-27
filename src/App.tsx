@@ -13,7 +13,13 @@ import { AccaBuilderPanel } from './components/AccaBuilderPanel'
 import { auth, db, isFirebaseConfigured } from './config/firebase'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import type { User } from 'firebase/auth'
-import { requestPhoneNotificationPermission } from './services/notificationService'
+import {
+  getPhoneAlertStatus,
+  requestPhoneNotificationPermission,
+  showSystemPhoneNotification,
+  subscribeForegroundFCM,
+  type PhoneAlertStatus,
+} from './services/notificationService'
 import { doc, setDoc, serverTimestamp, collection, query, where, orderBy, limit, onSnapshot } from 'firebase/firestore'
 import { UpdatePrompt } from './components/UpdatePrompt'
 
@@ -31,6 +37,15 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [slips, setSlips] = useState<Slip[]>([])
   const [activeBroadcast, setActiveBroadcast] = useState<ActiveBroadcast | null>(null)
+  const [phoneAlertStatus, setPhoneAlertStatus] = useState<PhoneAlertStatus>(() => getPhoneAlertStatus())
+  const [showPushPrompt, setShowPushPrompt] = useState<boolean>(() => {
+    try {
+      return !sessionStorage.getItem('dismissed_push_prompt')
+    } catch {
+      return true
+    }
+  })
+  const [enablingPhoneAlerts, setEnablingPhoneAlerts] = useState(false)
 
   const isAdmin = Boolean(user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL)
 
@@ -45,6 +60,8 @@ function App() {
       setLoading(false)
       return
     }
+
+    let unsubFcmForeground: (() => void) | null = null
 
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser)
@@ -71,16 +88,24 @@ function App() {
           console.warn('Telemetry error:', e)
         }
 
-        // Phone push token sync (if already permitted)
+        // Phone push token & worker sync (if already permitted)
         if ('Notification' in window && Notification.permission === 'granted') {
-          requestPhoneNotificationPermission().catch(() => {})
+          requestPhoneNotificationPermission().then(() => {
+            setPhoneAlertStatus(getPhoneAlertStatus())
+          }).catch(() => {})
+          subscribeForegroundFCM().then((fn) => {
+            unsubFcmForeground = fn
+          }).catch(() => {})
         }
       }
     })
-    return () => unsubscribe()
+    return () => {
+      unsubscribe()
+      if (unsubFcmForeground) unsubFcmForeground()
+    }
   }, [])
 
-  // 2. Real-time Broadcast Listener
+  // 2. Real-time Broadcast Listener (+ triggers native phone notification tray alert!)
   useEffect(() => {
     if (!isFirebaseConfigured) {
       try {
@@ -100,21 +125,31 @@ function App() {
         orderBy('createdAt', 'desc'),
         limit(1)
       )
+      let isInitialSnapshot = true
       const unsub = onSnapshot(bQuery, (snap) => {
         if (!snap.empty) {
           const d = snap.docs[0]
           const data = d.data()
+          const title = data.title || 'Announcement'
+          const message = data.message || ''
+          const url = data.url || '/builder'
+
           const dismissedId = sessionStorage.getItem('dismissed_broadcast_id')
           if (dismissedId !== d.id) {
-            setActiveBroadcast({
-              id: d.id,
-              title: data.title || 'Announcement',
-              message: data.message || '',
-            })
+            setActiveBroadcast({ id: d.id, title, message })
+          }
+
+          // Push to the OS / Phone Notification Panel whenever a fresh broadcast lands
+          // or is < 10 minutes old on initial sync
+          const createdMs = data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now()
+          const isFresh = Date.now() - createdMs < 10 * 60 * 1000
+          if ((!isInitialSnapshot || isFresh) && 'Notification' in window && Notification.permission === 'granted') {
+            showSystemPhoneNotification(title, message, url, d.id).catch(() => {})
           }
         } else {
           setActiveBroadcast(null)
         }
+        isInitialSnapshot = false
       }, (err) => {
         console.warn('Broadcast listener note:', err)
       })
@@ -123,6 +158,24 @@ function App() {
       // Fallback
     }
   }, [])
+
+  const handleEnablePhoneAlerts = async () => {
+    setEnablingPhoneAlerts(true)
+    const result = await requestPhoneNotificationPermission()
+    setPhoneAlertStatus(getPhoneAlertStatus())
+    setEnablingPhoneAlerts(false)
+    if (result.success) {
+      await showSystemPhoneNotification(
+        'Phone Alerts Enabled',
+        'Admin broadcasts and Opta pick alerts will now appear directly in your phone notification panel.',
+        '/builder',
+        `welcome-push-${Date.now()}`
+      )
+      setShowPushPrompt(false)
+    } else if (result.error) {
+      alert(result.error)
+    }
+  }
 
   const handleDismissBroadcast = (id: string) => {
     try {
@@ -191,6 +244,43 @@ function App() {
             >
               <i className="fa-solid fa-xmark"></i>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Phone Notification Opt-In Prompt (renders only until granted/dismissed) ── */}
+      {showPushPrompt && (phoneAlertStatus === 'default' || phoneAlertStatus === 'ios_needs_homescreen') && (
+        <div className="bg-[#f2f7ef] border-b border-[#dce8d5] px-4 py-2 text-xs text-[#16201c]">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <i className="fa-solid fa-mobile-screen-button text-[#183b2d] shrink-0" />
+              <span className="font-medium">
+                {phoneAlertStatus === 'ios_needs_homescreen'
+                  ? 'On iPhone/iPad: tap Share → Add to Home Screen so admin broadcasts appear in your phone notification panel.'
+                  : 'Get admin broadcasts and Opta pick alerts directly in your phone notification panel.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {phoneAlertStatus === 'default' && (
+                <button
+                  onClick={handleEnablePhoneAlerts}
+                  disabled={enablingPhoneAlerts}
+                  className="px-3 py-1 rounded-lg bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-[11px] cursor-pointer disabled:opacity-50"
+                >
+                  {enablingPhoneAlerts ? 'Enabling…' : 'Enable Phone Alerts'}
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  try { sessionStorage.setItem('dismissed_push_prompt', '1') } catch {}
+                  setShowPushPrompt(false)
+                }}
+                className="text-[#71807a] hover:text-[#16201c] px-1.5 py-1 cursor-pointer"
+                title="Dismiss"
+              >
+                <i className="fa-solid fa-xmark" />
+              </button>
+            </div>
           </div>
         </div>
       )}

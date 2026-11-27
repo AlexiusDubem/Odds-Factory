@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { collection, getDocs, doc, deleteDoc, addDoc, serverTimestamp, query, orderBy, limit, updateDoc } from 'firebase/firestore'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
-import { broadcastPhoneNotification } from '../services/notificationService'
+import { broadcastPhoneNotification, showSystemPhoneNotification, requestPhoneNotificationPermission } from '../services/notificationService'
 
 interface UserStats {
   id: string
@@ -54,6 +54,8 @@ export const ControlPanel = () => {
   const [notifUrl, setNotifUrl] = useState('/builder')
   const [isSending, setIsSending] = useState(false)
   const [broadcastBanner, setBroadcastBanner] = useState<string | null>(null)
+  const [pushDeviceCount, setPushDeviceCount] = useState(0)
+  const [dispatchNotice, setDispatchNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
   // Analytics Filter State
   const [timeFilter, setTimeFilter] = useState<number>(24 * 60 * 60 * 1000) // Default 24h
@@ -159,11 +161,16 @@ export const ControlPanel = () => {
           // Handled gracefully
         }
 
-        // 4. Fetch genuine processed matches count
+        // 4. Fetch genuine processed matches count + registered phone push devices
         try {
           const matchesRef = collection(db, 'processed_matches')
           const matchesSnap = await getDocs(matchesRef)
           matchCount = matchesSnap.size
+        } catch {}
+
+        try {
+          const pushSnap = await getDocs(collection(db, 'push_subscribers'))
+          setPushDeviceCount(pushSnap.size)
         } catch {}
       }
 
@@ -283,18 +290,25 @@ export const ControlPanel = () => {
     if (!notifTitle.trim() || !notifMessage.trim()) return
 
     setIsSending(true)
+    setDispatchNotice(null)
+    const cleanTitle = notifTitle.trim()
+    const cleanMessage = notifMessage.trim()
+
     try {
       const newBroadcast = {
-        title: notifTitle.trim(),
-        message: notifMessage.trim(),
+        title: cleanTitle,
+        message: cleanMessage,
         target: notifTarget,
+        url: notifUrl,
         active: true,
         createdAt: serverTimestamp(),
         author: auth.currentUser?.email || 'admin@oddsfactory.io',
       }
 
+      let createdBroadcastId = `bcast-${Date.now()}`
       if (isFirebaseConfigured) {
         const docRef = await addDoc(collection(db, 'broadcasts'), newBroadcast)
+        createdBroadcastId = docRef.id
         setBroadcasts((prev) => [
           {
             id: docRef.id,
@@ -310,21 +324,54 @@ export const ControlPanel = () => {
         localStorage.setItem(
           'odds_factory_active_broadcast',
           JSON.stringify({
-            title: notifTitle.trim(),
-            message: notifMessage.trim(),
+            title: cleanTitle,
+            message: cleanMessage,
             timestamp: Date.now(),
           })
         )
       } catch {}
 
-      const pushResult = await broadcastPhoneNotification(notifTitle.trim(), notifMessage.trim(), notifUrl)
-      setBroadcastBanner(`${notifTitle}: ${notifMessage}`)
-      alert(`Mobile Push Alert & Broadcast successfully dispatched! (${pushResult.recipientCount} device${pushResult.recipientCount === 1 ? '' : 's'} alerted)`)
+      // Trigger local OS / phone notification tray if admin has granted permission
+      if ('Notification' in window && Notification.permission === 'granted') {
+        showSystemPhoneNotification(cleanTitle, cleanMessage, notifUrl, createdBroadcastId).catch(() => {})
+      }
+
+      // Trigger server FCM push to closed/backgrounded phones + write user inboxes
+      const pushResult = await broadcastPhoneNotification(
+        cleanTitle,
+        cleanMessage,
+        notifUrl,
+        createdBroadcastId,
+        notifTarget
+      )
+
+      setBroadcastBanner(`${cleanTitle}: ${cleanMessage}`)
+
+      if (pushResult.success) {
+        setDispatchNotice({
+          ok: true,
+          text: `Sent live broadcast! ${pushResult.inAppRecipientCount ?? 0} in-app inbox alerts updated, and ${pushResult.recipientCount} of ${pushResult.registeredDeviceCount ?? 0} subscribed phone push devices delivered.`,
+        })
+      } else if (pushResult.configMissing) {
+        setDispatchNotice({
+          ok: false,
+          text: `Broadcast is live in-app and in open phone tabs, but background push to closed phones requires setting FIREBASE_SERVICE_ACCOUNT & VITE_FIREBASE_VAPID_KEY in Vercel (${pushResult.error}).`,
+        })
+      } else {
+        setDispatchNotice({
+          ok: false,
+          text: `Broadcast posted in-app, but background phone push reported: ${pushResult.error || 'Unable to reach push server'}.`,
+        })
+      }
+
       setNotifTitle('')
       setNotifMessage('')
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error sending broadcast:', err)
-      alert('Failed to send broadcast. Check Firestore permissions or connection.')
+      setDispatchNotice({
+        ok: false,
+        text: err?.message || 'Failed to send broadcast. Check Firestore permissions or connection.',
+      })
     } finally {
       setIsSending(false)
     }
@@ -720,17 +767,34 @@ export const ControlPanel = () => {
 
       {/* ── Global Broadcast Center ──────────────────────────────────────── */}
       <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 sm:p-8 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-6">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <div className="w-6 h-6 rounded-lg bg-zinc-900 text-white flex items-center justify-center text-xs">
-              <i className="fa-solid fa-bullhorn"></i>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-6 h-6 rounded-lg bg-zinc-900 text-white flex items-center justify-center text-xs">
+                <i className="fa-solid fa-bullhorn"></i>
+              </div>
+              <h3 className="text-xl font-black text-zinc-950 tracking-tight">Global Broadcast Center</h3>
             </div>
-            <h3 className="text-xl font-black text-zinc-950 tracking-tight">Global Broadcast Center</h3>
+            <p className="text-xs text-zinc-500 font-medium">
+              Push real-time announcements straight to users&apos; phone notification panels and in-app alert banners.
+            </p>
           </div>
-          <p className="text-xs text-zinc-500 font-medium">
-            Send real-time alerts and announcements that display across all active punter screens instantly.
-          </p>
+          <span className="text-[11px] font-bold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto shrink-0">
+            <i className="fa-solid fa-mobile-screen-button mr-1.5" />
+            {pushDeviceCount} Subscribed Push {pushDeviceCount === 1 ? 'Device' : 'Devices'}
+          </span>
         </div>
+
+        {dispatchNotice && (
+          <div className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-start gap-2.5 ${
+            dispatchNotice.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}>
+            <i className={`fa-solid mt-0.5 shrink-0 ${dispatchNotice.ok ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-amber-600'}`} />
+            <span>{dispatchNotice.text}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSendNotification} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -786,7 +850,36 @@ export const ControlPanel = () => {
             ></textarea>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={async () => {
+                const perm = await requestPhoneNotificationPermission()
+                if (!perm.success && perm.error) {
+                  setDispatchNotice({ ok: false, text: perm.error })
+                  return
+                }
+                const shown = await showSystemPhoneNotification(
+                  notifTitle.trim() || 'Odds Factory Phone Alert Test',
+                  notifMessage.trim() || 'This is how broadcasts appear in your phone notification panel.',
+                  notifUrl,
+                  `admin-test-${Date.now()}`
+                )
+                setDispatchNotice({
+                  ok: shown.shown,
+                  text: shown.shown
+                    ? (perm.warning
+                      ? `Phone tray alert fired! Note: ${perm.warning}`
+                      : 'Phone tray test alert delivered to this device—pull down your notification panel to view it.')
+                    : (shown.error || 'Could not display test phone notification.'),
+                })
+              }}
+              className="px-4 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold rounded-xl transition-all flex items-center gap-2 cursor-pointer"
+            >
+              <i className="fa-solid fa-bell text-xs text-emerald-600"></i>
+              <span>Test on My Phone</span>
+            </button>
+
             <button
               type="submit"
               disabled={isSending}
@@ -800,7 +893,7 @@ export const ControlPanel = () => {
               ) : (
                 <>
                   <i className="fa-solid fa-paper-plane text-xs"></i>
-                  <span>Send Broadcast Announcement</span>
+                  <span>Send Broadcast + Phone Push</span>
                 </>
               )}
             </button>
