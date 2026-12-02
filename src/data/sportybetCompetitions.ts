@@ -976,6 +976,10 @@ export type MarketFamily =
   | 'intervals_halves'
   | 'cleansheet'
   | 'asian_goals'
+  | 'basketball_winner'
+  | 'basketball_totals'
+  | 'basketball_spread'
+  | 'basketball_team_totals'
   | 'other'
 
 export interface DiscoveredCompetition {
@@ -983,6 +987,7 @@ export interface DiscoveredCompetition {
   name: string
   categoryName: string
   eventCount: number
+  sport?: 'football' | 'basketball' | string
   tier: 'major' | 'secondary' | 'other'
 }
 

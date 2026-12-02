@@ -1,13 +1,12 @@
 /**
  * Vercel Serverless Function: GET /api/today-sure-picks
  *
- * Dynamic Competition & Dynamic Market Discovery Engine powered strictly by Live Opta Data.
- * - Fetches expanded SportyBet football markets (1UP, 2UP, 1X2, Double Chance, Combos,
- *   Match Specials, Team Specials/Goals/Corners/Shots, Multigoals, Halves, Asian Handicap).
- * - Enriches matches in parallel with Opta xG, xGA, Form, Corners, Shots, H2H, and Injuries.
- * - STRICT NO-FALLBACK RULE: Matches without live Opta data are skipped cleanly.
- * - Automatically widens empty short windows (`today` -> `today_tomorrow` -> `3days`)
- *   and caches warm responses so users get verified picks automatically without clicking Retry.
+ * Multi-Page Football (200+ matches) + Basketball Discovery & Probability Engine.
+ * - Scrapes pages 1..3 (up to 300 SportyBet upcoming football fixtures) across chunked market batches
+ *   PLUS SportyBet Basketball (sr:sport:2) enriched with ESPN Basketball standings.
+ * - Calibrates probabilities with a vig-free Bayesian blend against live FotMob/Opta/ESPN team stats.
+ * - Enforces Underdog Straight-Win Protection so weaker teams aren't blindly picked to win.
+ * - Automatically widens empty short windows (`today` -> `today_tomorrow` -> `3days`).
  */
 import {
   enrichEventsWithOpta,
@@ -15,6 +14,7 @@ import {
   getFotMobMatchesWindow,
   scoreSportyOutcomeWithOpta,
 } from './opta-engine.js'
+import { fetchBasketballSurePicks } from './basketball-engine.js'
 
 const MARKET_FAMILY_LABELS = {
   early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals up' },
@@ -28,6 +28,11 @@ const MARKET_FAMILY_LABELS = {
   btts: { label: 'Both Teams Score (GG)', desc: 'Both teams to score in the match' },
   corners: { label: 'Corners', desc: 'Match Corners, 1st Half Corners & Home/Away Team Corners' },
   handicap: { label: 'Asian & Match Handicap', desc: 'Goal cushion & split Asian handicap lines' },
+  // Basketball market families
+  basketball_winner: { label: 'Basketball Winner (incl. OT)', desc: 'Moneyline winner including overtime (no draw)' },
+  basketball_totals: { label: 'Basketball Total Points', desc: 'Over/Under full-game and half point totals' },
+  basketball_spread: { label: 'Basketball Point Spread', desc: 'Cushioned basketball handicaps & spreads' },
+  basketball_team_totals: { label: 'Basketball Team Points', desc: 'Individual team Over/Under point lines' },
 }
 
 const responseCache = new Map()
@@ -58,7 +63,7 @@ function isAmateurOrRubbishLeague(text) {
     lower.includes('challenge cup') || lower.includes('efl trophy') ||
     lower.includes('premier league 2') || lower.includes('development league') ||
     lower.includes('u21') || lower.includes('u23') || lower.includes('u19') ||
-    lower.includes('u20') || lower.includes('youth') || lower.includes('reserves') ||
+    lower.includes('u20') || lower.includes('u18') || lower.includes('youth') || lower.includes('reserves') ||
     lower.includes('b team') || lower.includes('alef') || lower.includes('liga bet') ||
     lower.includes('liga gimel') || lower.includes('tercera') || lower.includes('preferente') ||
     lower.includes('autonomica') || lower.includes('division de honor') ||
@@ -77,8 +82,10 @@ function isAmateurOrRubbishLeague(text) {
 function getTournamentPriority(name = '', cat = '') {
   const lower = `${name} ${cat}`.toLowerCase()
   if (lower.includes('champions league') || lower.includes('ucl')) return 1000
+  if (lower.includes('nba')) return 960
   if (lower.includes('europa league')) return 920
   if (lower.includes('conference league')) return 880
+  if (lower.includes('euroleague')) return 860
   if (lower.includes('premier league') && !lower.includes('northern') && !lower.includes('southern')) return 850
   if (lower.includes('la liga') || lower.includes('laliga')) return 820
   if (lower.includes('serie a')) return 800
@@ -86,7 +93,7 @@ function getTournamentPriority(name = '', cat = '') {
   if (lower.includes('ligue 1')) return 780
   if (lower.includes('championship')) return 720
   if (lower.includes('copa del rey') || lower.includes('fa cup') || lower.includes('dfb pokal') || lower.includes('coppa italia')) return 680
-  if (lower.includes('eredivisie') || lower.includes('primeira liga')) return 650
+  if (lower.includes('eredivisie') || lower.includes('primeira liga') || lower.includes('super lig')) return 650
   if (lower.includes('copa libertadores') || lower.includes('copa sudamericana')) return 620
   if (lower.includes('saudi pro') || lower.includes('mls') || lower.includes('brasileiro')) return 550
   return 100
@@ -157,6 +164,7 @@ function getDurationBounds(durationParam) {
 
 function collectValidJobs(tournaments, durationParam, maxHours) {
   const validEventJobs = []
+  const seenEvents = new Set()
   const now = Date.now()
   const nowWAT = getWATDateParts(now)
   const tmrWAT = getWATDateParts(now + 86400000)
@@ -171,18 +179,13 @@ function collectValidJobs(tournaments, durationParam, maxHours) {
     const isMajor = MAJOR_KEYWORDS.some((k) => lowerT.includes(k))
     const leagueScope = isMajor ? 'major' : SECONDARY_KEYWORDS.some((k) => lowerT.includes(k)) ? 'small' : 'other'
 
-    if (leagueScope === 'other') {
-      const lowerCat = categoryName.toLowerCase()
-      if (!lowerCat.includes('international') && !lowerCat.includes('world') && !lowerCat.includes('europe') && !lowerT.includes('cup')) {
-        continue
-      }
-    }
-
+    // Keep ALL non-amateur pro leagues — let live FotMob/Opta/ESPN verification decide which fixtures qualify!
     for (const e of (t.events || [])) {
+      if (!e.eventId || seenEvents.has(e.eventId)) continue
       const home = e.homeTeamName || ''
       const away = e.awayTeamName || ''
       const matchLabel = `${home} vs ${away}`
-      if (isAmateurOrRubbishLeague(home) || isAmateurOrRubbishLeague(away) || isAmateurOrRubbishLeague(matchLabel)) continue
+      if (!home || !away || isAmateurOrRubbishLeague(home) || isAmateurOrRubbishLeague(away) || isAmateurOrRubbishLeague(matchLabel)) continue
 
       if (e.estimateStartTime) {
         if (e.estimateStartTime <= now + 5 * 60 * 1000) continue
@@ -207,6 +210,7 @@ function collectValidJobs(tournaments, durationParam, maxHours) {
         continue
       }
 
+      seenEvents.add(e.eventId)
       validEventJobs.push({
         eventId: e.eventId,
         tournId,
@@ -224,15 +228,35 @@ function collectValidJobs(tournaments, durationParam, maxHours) {
   return validEventJobs
 }
 
+function extract1x2Context(markets = []) {
+  const m1 = markets.find((m) => String(m.id) === '1') || markets.find((m) => String(m.id) === '60100')
+  if (!m1 || !Array.isArray(m1.outcomes)) return {}
+  let homeOdds = null
+  let drawOdds = null
+  let awayOdds = null
+  for (const o of m1.outcomes) {
+    const d = (o.desc || '').toLowerCase()
+    const id = String(o.id)
+    const val = parseFloat(o.odds)
+    if (!val || isNaN(val)) continue
+    if (id === '1' || d === 'home' || d === '1') homeOdds = val
+    else if (id === '2' || d === 'draw' || d === 'x') drawOdds = val
+    else if (id === '3' || d === 'away' || d === '2') awayOdds = val
+  }
+  return { homeOdds, drawOdds, awayOdds }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { duration = 'today', force = '' } = req.query || {}
+  const { duration = 'today', force = '', sport = 'all' } = req.query || {}
   const requestedDuration = String(duration).toLowerCase()
+  const requestedSport = String(sport).toLowerCase() // 'all' | 'football' | 'basketball'
+  const cacheKey = `${requestedDuration}:${requestedSport}`
 
-  const cached = responseCache.get(requestedDuration)
+  const cached = responseCache.get(cacheKey)
   if (!force && cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300')
     return res.status(200).json({ ...cached.payload, cached: true })
@@ -241,39 +265,37 @@ export default async function handler(req, res) {
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
 
   try {
-    // Split market IDs into 3 smaller parallel chunks so SportyBet responds in ~1-3s instead of stalling on one huge payload
-    const MARKET_CHUNKS = [
-      EXPANDED_SPORTYBET_MARKET_IDS.slice(0, 26).join('%2C'),
-      EXPANDED_SPORTYBET_MARKET_IDS.slice(26, 52).join('%2C'),
-      EXPANDED_SPORTYBET_MARKET_IDS.slice(52).join('%2C'),
-    ].filter(Boolean)
+    // Keep market chunks compact (2 chunks on Page 1 + core/expanded chunk on Page 2 + 1 Basketball call = 4 calls total)
+    // This respects SportyBet WAF rate limits while still scanning ~200 Football + 60 Basketball events!
+    const CHUNK_A = EXPANDED_SPORTYBET_MARKET_IDS.slice(0, 32).join('%2C')
+    const CHUNK_B = EXPANDED_SPORTYBET_MARKET_IDS.slice(32).join('%2C')
+    const PAGE2_MARKETS = [1, 10, 11, 14, 16, 18, 19, 20, 29, 35, 36, 37, 50, 51, 60, 63, 68, 83, 85, 90, 166, 546, 547, 548, 549, 550, 60100, 60110, 60200, 854, 858, 860, 862].join('%2C')
 
-    const fetchChunk = async (marketParam, queryTimeline, extraParams = '') => {
+    const fetchChunk = async (marketParam, queryTimeline, pageNum = 1, extraParams = '') => {
       try {
         const resp = await fetch(
-          `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=65&pageNum=1&timeline=${queryTimeline}${extraParams}&_t=${Date.now()}`,
+          `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=100&pageNum=${pageNum}&timeline=${queryTimeline}${extraParams}&_t=${Date.now()}`,
           {
             headers: {
               'Accept': 'application/json, text/plain, */*',
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
               'Referer': 'https://www.sportybet.com/ng/',
             },
-            signal: AbortSignal.timeout(9500),
+            signal: AbortSignal.timeout(10000),
           }
         )
-        const body = await resp.json()
+        const text = await resp.text()
+        if (!text.startsWith('{')) return []
+        const body = JSON.parse(text)
         return body.data?.tournaments || []
       } catch {
         return []
       }
     }
 
-    const fetchTournaments = async (queryTimeline, extraParams = '') => {
-      const chunkResults = await Promise.all(
-        MARKET_CHUNKS.map((mParam) => fetchChunk(mParam, queryTimeline, extraParams))
-      )
+    const mergeTournamentLists = (lists) => {
       const mergedTournaments = new Map()
-      for (const list of chunkResults) {
+      for (const list of lists) {
         for (const t of list) {
           const tKey = t.tournamentId || t.name
           if (!mergedTournaments.has(tKey)) {
@@ -307,58 +329,49 @@ export default async function handler(req, res) {
       return [...mergedTournaments.values()]
     }
 
-    // Fetch SportyBet upcoming markets (48h + todayGames=true ensures immediate matches are never truncated) & FotMob schedule in parallel
-    let tournaments = []
-    if (requestedDuration === 'today') {
-      const [mainT, immediateT] = await Promise.all([
-        fetchTournaments('48'),
-        fetchTournaments('2.7', '&todayGames=true'),
-        getFotMobMatchesWindow(3).catch(() => []),
+    const fetchFootballTournamentsMultiPage = async (queryTimeline, extraParams = '') => {
+      // Sequential 2-step gentle wave avoids SportyBet WAF blocks cleanly
+      const [p1A, p2] = await Promise.all([
+        fetchChunk(CHUNK_A, queryTimeline, 1, extraParams),
+        fetchChunk(PAGE2_MARKETS, queryTimeline, 2, extraParams),
       ])
-      tournaments = mainT
-      const existingIds = new Set(tournaments.map((t) => t.tournamentId || t.name))
-      for (const it of immediateT) {
-        if (!existingIds.has(it.tournamentId || it.name)) {
-          tournaments.unshift(it)
-        } else {
-          const target = tournaments.find((t) => (t.tournamentId || t.name) === (it.tournamentId || it.name))
-          if (target && Array.isArray(it.events)) {
-            const existingEvs = new Map(target.events.map((e) => [e.eventId, e]))
-            for (const ie of it.events) {
-              const ex = existingEvs.get(ie.eventId)
-              if (!ex) {
-                target.events.push(ie)
-              } else if (Array.isArray(ie.markets)) {
-                const seenMkts = new Set((ex.markets || []).map((m) => `${m.id}-${m.specifier || ''}`))
-                for (const m of ie.markets) {
-                  const mk = `${m.id}-${m.specifier || ''}`
-                  if (!seenMkts.has(mk)) {
-                    ex.markets.push(m)
-                    seenMkts.add(mk)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    } else {
+      const [p1B, p3] = await Promise.all([
+        CHUNK_B ? fetchChunk(CHUNK_B, queryTimeline, 1, extraParams) : Promise.resolve([]),
+        fetchChunk(PAGE2_MARKETS, queryTimeline, 3, extraParams),
+      ])
+      return mergeTournamentLists([p1A, p1B, p2, p3])
+    }
+
+    let tournaments = []
+    let basketResult = { picks: [], competitions: [], eventsCount: 0 }
+
+    const includeFootball = requestedSport === 'all' || requestedSport === 'football'
+    const includeBasketball = requestedSport === 'all' || requestedSport === 'basketball'
+    const effectiveBasketTimeline = requestedDuration === 'today' ? '48' : timeline
+
+    if (includeFootball) {
+      const effectiveQueryTimeline = requestedDuration === 'today' ? '48' : timeline
       const [mainT] = await Promise.all([
-        fetchTournaments(timeline),
+        fetchFootballTournamentsMultiPage(effectiveQueryTimeline),
         getFotMobMatchesWindow(Math.min(5, Math.max(2, Math.ceil(maxHours / 24)))).catch(() => []),
       ])
       tournaments = mainT
     }
 
+    // Fetch Basketball sequentially after Football's multi-page waves (brief cooldown avoids SportyBet WAF throttle)
+    if (includeBasketball) {
+      if (includeFootball) await new Promise((r) => setTimeout(r, 450))
+      basketResult = await fetchBasketballSurePicks(effectiveBasketTimeline, maxHours).catch(() => ({ picks: [], competitions: [], eventsCount: 0 }))
+    }
+
     tournaments.sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
 
-    // Automatically widen short windows if no fixtures are left today so users never hit dead screens
     let effectiveDuration = requestedDuration
     let effectiveMaxHours = maxHours
     let autoExpandedFrom = null
-    let validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
+    let validEventJobs = includeFootball ? collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours) : []
 
-    if (validEventJobs.length === 0 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
+    if (includeFootball && validEventJobs.length === 0 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
       autoExpandedFrom = requestedDuration
       effectiveDuration = 'today_tomorrow'
       effectiveMaxHours = 48
@@ -367,34 +380,37 @@ export default async function handler(req, res) {
       if (validEventJobs.length === 0) {
         effectiveDuration = '3days'
         effectiveMaxHours = 72
-        tournaments = await fetchTournaments('72')
+        tournaments = await fetchFootballTournamentsMultiPage('72')
         tournaments.sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
         validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
       }
     }
 
     const scoreJobs = async (jobs) => {
+      if (!includeFootball || jobs.length === 0) {
+        return { extractedPicks: [], verifiedCompCounts: new Map(), dynamicMarketMap: new Map(), verifiedCount: 0, skippedNoDataFixtures: 0 }
+      }
       const daysAhead = Math.min(5, Math.max(2, Math.ceil(effectiveMaxHours / 24)))
-      const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 20)
+      const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 24)
 
       const extractedPicks = []
       const verifiedCompCounts = new Map()
       const dynamicMarketMap = new Map()
-      let optaVerifiedCount = 0
+      let verifiedCount = 0
       let skippedNoDataFixtures = 0
 
       for (const job of jobs) {
         const { eventId, tournId, tournamentName, categoryName, leagueScope, homeTeam: home, awayTeam: away, matchLabel, eventObj: e } = job
         const opta = optaMap.get(eventId) || null
 
-        // STRICT NO-FALLBACK RULE: Skip match completely if no genuine Opta/live team stats exist
         if (!opta) {
           skippedNoDataFixtures++
           continue
         }
 
-        optaVerifiedCount++
+        verifiedCount++
         const ko = formatKickoff(e.estimateStartTime)
+        const matchContext = extract1x2Context(e.markets || [])
         let matchHadQualifiedPick = false
 
         for (const m of (e.markets || [])) {
@@ -415,7 +431,7 @@ export default async function handler(req, res) {
               home,
               away,
               tournamentName,
-              { minOdds: 1.12, maxOdds: 3.20, requirePositiveOpta: true }
+              { minOdds: 1.12, maxOdds: 3.10, requirePositiveOpta: true, matchContext }
             )
             if (!scored) continue
 
@@ -423,7 +439,7 @@ export default async function handler(req, res) {
 
             const fam = scored.marketFamily
             if (!dynamicMarketMap.has(fam)) {
-              const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'Live Opta-verified markets' }
+              const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'Live data-verified markets' }
               dynamicMarketMap.set(fam, {
                 id: fam,
                 label: meta.label,
@@ -472,20 +488,19 @@ export default async function handler(req, res) {
               categoryName,
               eventCount: 0,
               tier,
+              sport: 'football',
             })
           }
           verifiedCompCounts.get(tournId).eventCount++
         }
       }
 
-      return { extractedPicks, verifiedCompCounts, dynamicMarketMap, optaVerifiedCount, skippedNoDataFixtures }
+      return { extractedPicks, verifiedCompCounts, dynamicMarketMap, verifiedCount, skippedNoDataFixtures }
     }
 
     let result = await scoreJobs(validEventJobs)
 
-    // If `today` had fixtures on SportyBet, but all of them lacked Opta coverage,
-    // automatically expand to the 48h `today_tomorrow` pool immediately!
-    if (result.extractedPicks.length === 0 && effectiveDuration === 'today') {
+    if (includeFootball && result.extractedPicks.length === 0 && effectiveDuration === 'today') {
       autoExpandedFrom = 'today'
       effectiveDuration = 'today_tomorrow'
       effectiveMaxHours = 48
@@ -495,9 +510,31 @@ export default async function handler(req, res) {
       }
     }
 
-    const discoveredCompetitions = [...result.verifiedCompCounts.values()].sort(
-      (a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName)
-    )
+    // Merge Basketball picks, competitions, and market discovery cleanly
+    const allPicks = [...result.extractedPicks, ...basketResult.picks]
+    for (const bp of basketResult.picks) {
+      const fam = bp.marketFamily || 'basketball_winner'
+      if (!result.dynamicMarketMap.has(fam)) {
+        const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'Basketball live markets' }
+        result.dynamicMarketMap.set(fam, {
+          id: fam,
+          label: meta.label,
+          desc: meta.desc,
+          pickCount: 0,
+          eventIds: new Set(),
+          sampleBadges: new Set(),
+        })
+      }
+      const dm = result.dynamicMarketMap.get(fam)
+      dm.pickCount++
+      dm.eventIds.add(bp.eventId)
+      if (dm.sampleBadges.size < 4) dm.sampleBadges.add(bp.badgeLabel)
+    }
+
+    const discoveredCompetitions = [
+      ...result.verifiedCompCounts.values(),
+      ...basketResult.competitions,
+    ].sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
 
     const discoveredMarkets = [...result.dynamicMarketMap.values()]
       .map((m) => ({
@@ -514,20 +551,23 @@ export default async function handler(req, res) {
       success: true,
       duration: effectiveDuration,
       requestedDuration,
+      sport: requestedSport,
       autoExpandedFrom,
       maxHours: effectiveMaxHours,
-      count: result.extractedPicks.length,
-      optaVerifiedFixtures: result.optaVerifiedCount,
+      totalScannedFixtures: validEventJobs.length + basketResult.eventsCount,
+      count: allPicks.length,
+      optaVerifiedFixtures: result.verifiedCount + basketResult.eventsCount,
+      basketballFixtures: basketResult.eventsCount,
       skippedNoDataFixtures: result.skippedNoDataFixtures,
       competitionsCount: discoveredCompetitions.length,
       competitions: discoveredCompetitions,
       discoveredMarkets,
       fetchedAt: new Date().toISOString(),
-      picks: result.extractedPicks,
+      picks: allPicks,
     }
 
-    if (result.extractedPicks.length > 0) {
-      responseCache.set(requestedDuration, { ts: Date.now(), payload })
+    if (allPicks.length > 0) {
+      responseCache.set(cacheKey, { ts: Date.now(), payload })
     }
 
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300')

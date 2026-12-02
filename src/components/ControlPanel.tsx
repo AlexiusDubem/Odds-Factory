@@ -219,7 +219,7 @@ export const ControlPanel = () => {
                 live: true,
                 fixtures: payload.optaVerifiedFixtures || 0,
                 skipped: payload.skippedNoDataFixtures || 0,
-                detail: `${payload.optaVerifiedFixtures || 0} Opta matches live · ${payload.skippedNoDataFixtures || 0} skipped (no data)`,
+                detail: `${payload.optaVerifiedFixtures || 0} matches active · ${payload.skippedNoDataFixtures || 0} excluded`,
               })
               probeOk = true
               break
@@ -677,7 +677,7 @@ export const ControlPanel = () => {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-black text-zinc-950 tracking-tight">Top Flagged Risky Picks</h3>
-                <p className="text-[11px] text-zinc-400 font-medium">High-risk selections caught by Opta audit</p>
+                <p className="text-[11px] text-zinc-400 font-medium">High-risk selections caught by ticket audit</p>
               </div>
 
               <select
@@ -730,7 +730,7 @@ export const ControlPanel = () => {
               <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-zinc-700">
                   <i className={`fa-solid fa-server ${optaHealth.live ? 'text-emerald-500' : 'text-amber-500'}`}></i>
-                  SportyBet + Opta Live Feed
+                  SportyBet &amp; Stats Live Feed
                 </span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   optaHealth.live
@@ -744,10 +744,10 @@ export const ControlPanel = () => {
               <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
                 <span className="flex items-center gap-2 text-zinc-700">
                   <i className="fa-solid fa-shield-check text-blue-500"></i>
-                  Opta Data Policy
+                  Verification &amp; Multi-Sport Policy
                 </span>
                 <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                  Strict No-Fallback Active
+                  Fact-Backed Active
                 </span>
               </div>
 

@@ -15,7 +15,7 @@ export function HealthScoreCard({ health }: Props) {
         <div>
           <div className="eyebrow flex items-center gap-1.5">
             <i className="fa-solid fa-heart-pulse text-emerald-600"></i>
-            <span>Opta Slip Health Check</span>
+            <span>Slip Health Check</span>
           </div>
           <h3 className="text-xl font-extrabold text-[#16201c] tracking-tight mt-0.5">
             Ticket Strength: <span className={isHealthy ? 'text-emerald-700' : isModerate ? 'text-amber-600' : 'text-rose-600'}>{health.overallScore}/100</span>
@@ -54,7 +54,7 @@ export function HealthScoreCard({ health }: Props) {
         </div>
 
         <div className="p-3 rounded-xl bg-[#fbfcf9] border border-[#e4e9e3]">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Opta Backing</span>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[#84918a] block">Data Backing</span>
           <b className="text-base font-mono font-extrabold text-emerald-700 mt-1 block">
             {health.confidenceScore}%
           </b>

@@ -108,7 +108,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
       case 'night_midnight':
         return { label: 'MIDNIGHT', color: 'bg-indigo-50 text-indigo-800 border-indigo-200' }
       default:
-        return { label: 'OPTA CHECKED', color: 'bg-[#e9f7e4] text-[#287252] border-[#cce7c5]' }
+        return { label: 'AUDITED SLIP', color: 'bg-[#e9f7e4] text-[#287252] border-[#cce7c5]' }
     }
   }
 
@@ -150,7 +150,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
           Your saved slips.
         </h2>
         <p className="text-xs sm:text-sm text-[#71807a] max-w-xl leading-relaxed">
-          Review every accumulator you built or audited, inspect Opta win chances, and reopen any ticket to tweak markets.
+          Review every accumulator you built or audited, inspect calibrated win chances, and reopen any ticket to tweak markets.
         </p>
       </section>
 
@@ -348,12 +348,12 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                                   </span>
                                   {leg.hasOptaData === true && (
                                     <span className="text-[10px] font-bold text-[#183b2d] bg-[#e9f7e4] border border-[#b9e5b7] px-1.5 py-0.5 rounded">
-                                      Opta Verified
+                                      Data Audited
                                     </span>
                                   )}
                                   {leg.hasOptaData === false && (
                                     <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                                      No Opta Data
+                                      Odds Check Only
                                     </span>
                                   )}
                                   <span className="text-zinc-400 font-mono text-[10px]">

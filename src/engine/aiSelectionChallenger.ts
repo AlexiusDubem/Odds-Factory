@@ -214,7 +214,7 @@ export function getBoomingAlternatives(
 
   if (ultraSafe.length > 0) {
     tiers.push({
-      tierName: 'Safest Bankers (75%+ Opta Chance)',
+      tierName: 'Safest Bankers (75%+ Win Chance)',
       tierTag: 'ULTRA SAFE',
       icon: 'fa-solid fa-shield-halved',
       color: 'text-emerald-700',
@@ -227,7 +227,7 @@ export function getBoomingAlternatives(
 
   if (safeValue.length > 0) {
     tiers.push({
-      tierName: 'Strong Value Plays (62–74% Opta Chance)',
+      tierName: 'Strong Value Plays (62–74% Win Chance)',
       tierTag: 'SOLID VALUE',
       icon: 'fa-solid fa-circle-check',
       color: 'text-teal-700',
@@ -291,7 +291,7 @@ export function challengeSelection(
       legId: currentPick.id,
       eventId: currentPick.eventId,
       action: saferAlt ? 'REPLACE' : 'REMOVE',
-      actionLabel: saferAlt ? 'SAFER OPTA PICK FOUND' : 'RISKY PICK ALERT',
+      actionLabel: saferAlt ? 'SAFER PICK FOUND' : 'RISKY PICK ALERT',
       actionColor: saferAlt ? 'text-amber-800' : 'text-rose-700',
       actionBg: saferAlt ? 'bg-amber-50' : 'bg-rose-50',
       actionBorder: saferAlt ? 'border-amber-200' : 'border-rose-200',
@@ -301,13 +301,13 @@ export function challengeSelection(
       expectedValue: ev,
       trueProbability: trueProb,
       evPercentage: `${edge >= 0 ? '+' : ''}${(edge * 100).toFixed(1)}%`,
-      title: currentPick.optaStats?.trapWarning || 'Low Opta Win Chance Detected',
+      title: currentPick.optaStats?.trapWarning || 'Low Win Chance Detected',
       explanation: saferAlt
-        ? `Opta flags risk on ${currentPick.market}. Switching to ${saferAlt.market} @${saferAlt.odds.toFixed(2)} lifts win chance to ${Math.round((saferAlt.optaStats?.optaProb || saferAlt.probability) * 100)}%.`
-        : `${currentPick.market} @${currentPick.odds.toFixed(2)} only carries ${Math.round(trueProb * 100)}% Opta win chance.`,
+        ? `High risk flagged on ${currentPick.market}. Switching to ${saferAlt.market} @${saferAlt.odds.toFixed(2)} lifts win chance to ${Math.round((saferAlt.optaStats?.optaProb || saferAlt.probability) * 100)}%.`
+        : `${currentPick.market} @${currentPick.odds.toFixed(2)} only carries ${Math.round(trueProb * 100)}% calibrated win chance.`,
       evidencePoints: [
-        `Current pick Opta win chance: ${Math.round(trueProb * 100)}%`,
-        ...(saferAlt ? [`Alternative ${saferAlt.market}: ${Math.round((saferAlt.optaStats?.optaProb || saferAlt.probability) * 100)}% Opta chance`] : []),
+        `Current pick win chance: ${Math.round(trueProb * 100)}%`,
+        ...(saferAlt ? [`Alternative ${saferAlt.market}: ${Math.round((saferAlt.optaStats?.optaProb || saferAlt.probability) * 100)}% win chance`] : []),
       ],
     }
   }
@@ -327,7 +327,7 @@ export function challengeSelection(
       legId: currentPick.id,
       eventId: currentPick.eventId,
       action: 'REPLACE',
-      actionLabel: 'BETTER OPTA ALTERNATIVE',
+      actionLabel: 'BETTER ALTERNATIVE',
       actionColor: 'text-emerald-800',
       actionBg: 'bg-emerald-50',
       actionBorder: 'border-emerald-200',
@@ -337,8 +337,8 @@ export function challengeSelection(
       expectedValue: calculateExpectedValue(strongAlt.odds, altProb),
       trueProbability: altProb,
       evPercentage: `${altEdge >= 0 ? '+' : ''}${(altEdge * 100).toFixed(1)}%`,
-      title: `Safer Opta Pick Available: ${strongAlt.market}`,
-      explanation: `${strongAlt.market} @${strongAlt.odds.toFixed(2)} lifts your win chance from ${Math.round(trueProb * 100)}% to ${Math.round(altProb * 100)}% based on live Opta xG & form.`,
+      title: `Safer Pick Available: ${strongAlt.market}`,
+      explanation: `${strongAlt.market} @${strongAlt.odds.toFixed(2)} lifts your win chance from ${Math.round(trueProb * 100)}% to ${Math.round(altProb * 100)}% based on live team form & scoring pace.`,
       evidencePoints: [
         `Current pick: ${Math.round(trueProb * 100)}% win chance`,
         `Alternative: ${Math.round(altProb * 100)}% win chance @${strongAlt.odds.toFixed(2)}`,
@@ -350,7 +350,7 @@ export function challengeSelection(
     legId: currentPick.id,
     eventId: currentPick.eventId,
     action: 'KEEP',
-    actionLabel: 'OPTA VERIFIED PICK',
+    actionLabel: 'DATA VERIFIED PICK',
     actionColor: 'text-emerald-700',
     actionBg: 'bg-emerald-50',
     actionBorder: 'border-emerald-200',
@@ -359,10 +359,10 @@ export function challengeSelection(
     expectedValue: ev,
     trueProbability: trueProb,
     evPercentage: `${edge >= 0 ? '+' : ''}${(edge * 100).toFixed(1)}%`,
-    title: 'Strong Opta Statistical Backing',
-    explanation: `${currentPick.market} @${currentPick.odds.toFixed(2)} has a ${Math.round(trueProb * 100)}% Opta win probability with clean form & xG support.`,
+    title: 'Strong Statistical Backing',
+    explanation: `${currentPick.market} @${currentPick.odds.toFixed(2)} carries a ${Math.round(trueProb * 100)}% calibrated win probability backed by form & pricing.`,
     evidencePoints: [
-      `Opta win probability: ${Math.round(trueProb * 100)}%`,
+      `Win probability: ${Math.round(trueProb * 100)}%`,
       `Profit edge vs bookmaker: ${edge >= 0 ? '+' : ''}${(edge * 100).toFixed(1)}%`,
     ],
   }

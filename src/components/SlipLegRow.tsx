@@ -13,8 +13,8 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
   const home = parts[0] || leg.matchLabel
   const away = parts[1] || ''
 
-  const hasOpta = leg.hasOptaData !== false && !leg.rationale?.includes('No live Opta')
-  const isNoOpta = leg.hasOptaData === false || leg.rationale?.includes('No live Opta')
+  const hasOpta = leg.hasOptaData !== false && !leg.rationale?.includes('No live match stats') && !leg.rationale?.includes('not available')
+  const isNoOpta = leg.hasOptaData === false
 
   return (
     <div className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white hover:bg-[#fafbfa] transition-colors border-b border-[#e5e9e3] last:border-b-0 font-sans">
@@ -29,12 +29,12 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
           {isNoOpta ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
               <i className="fa-solid fa-triangle-exclamation text-[9px]" />
-              No Opta Data
+              Odds Check Only
             </span>
           ) : hasOpta ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
               <i className="fa-solid fa-check-double text-[9px]" />
-              Opta Audited
+              Audited
             </span>
           ) : null}
           {leg.trapWarning && (
@@ -59,7 +59,7 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
           <span className="font-extrabold text-[#16201c]">{leg.market}</span>
           <span>·</span>
           <span className={isNoOpta ? 'text-amber-700 font-bold' : 'text-emerald-700 font-bold'}>
-            {isNoOpta ? 'Unverified (No Opta Feed)' : `${Math.round(leg.probability)}% Opta Win Chance`}
+            {isNoOpta ? 'Limited Team Stats' : `${Math.round(leg.probability)}% Win Chance`}
           </span>
 
           {leg.wasSwapped && leg.previousMarket && (
@@ -91,7 +91,7 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
             <button
               onClick={onInspect}
               className="chip py-1 px-2.5 text-[11px] font-semibold cursor-pointer"
-              title="View full Opta stats and why this pick matters"
+              title="View full match stats and why this pick matters"
             >
               <i className="fa-solid fa-chart-simple text-emerald-600 mr-1 text-[10px]" />
               Inspect

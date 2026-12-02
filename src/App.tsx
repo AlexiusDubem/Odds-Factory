@@ -167,7 +167,7 @@ function App() {
     if (result.success) {
       await showSystemPhoneNotification(
         'Phone Alerts Enabled',
-        'Admin broadcasts and Opta pick alerts will now appear directly in your phone notification panel.',
+        'Admin broadcasts and daily smart pick alerts will now appear directly in your phone notification panel.',
         '/builder',
         `welcome-push-${Date.now()}`
       )
@@ -257,7 +257,7 @@ function App() {
               <span className="font-medium">
                 {phoneAlertStatus === 'ios_needs_homescreen'
                   ? 'On iPhone/iPad: tap Share → Add to Home Screen so admin broadcasts appear in your phone notification panel.'
-                  : 'Get admin broadcasts and Opta pick alerts directly in your phone notification panel.'}
+                  : 'Get admin broadcasts and daily smart pick alerts directly in your phone notification panel.'}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">

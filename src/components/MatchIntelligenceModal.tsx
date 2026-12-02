@@ -120,7 +120,7 @@ export function MatchIntelligenceModal({
   }, [fullEventPicks, matchPick.eventId])
 
   const currentRationale = useMemo(() => {
-    if (effectivePick.modelRationale && effectivePick.modelRationale.includes('Opta')) {
+    if (effectivePick.modelRationale && effectivePick.modelRationale.trim().length > 20) {
       return effectivePick.modelRationale
     }
     if (liveIntel?.hasRealData && liveIntel.aiEvidenceRationale) {
@@ -129,6 +129,9 @@ export function MatchIntelligenceModal({
     return generateEvidenceRationale(effectivePick, fullEventPicks)
   }, [liveIntel, effectivePick, fullEventPicks])
 
+  const isBasketball =
+    (matchPick.sport || '').toLowerCase() === 'basketball' ||
+    String(matchPick.marketFamily || '').startsWith('basketball_')
   const opta = fetchedOpta || effectivePick.optaStats
   const effectiveXG = opta?.projectedTotalXg ?? liveIntel?.expectedGoals ?? physics.expectedGoals
   const effectiveCorners = opta?.projectedCorners ?? liveIntel?.cornersPerGame ?? physics.expectedCorners
@@ -157,17 +160,17 @@ export function MatchIntelligenceModal({
               {isLoadingIntel || isLoadingMarkets ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
                   <i className="fa-solid fa-circle-notch fa-spin text-[9px]"></i>
-                  Checking live Opta feed…
+                  Checking live stats feed…
                 </span>
               ) : hasOptaData ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
                   <i className="fa-solid fa-check-double text-[9px]"></i>
-                  Live Opta Verified
+                  Data Verified
                 </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center gap-1">
                   <i className="fa-solid fa-triangle-exclamation text-[9px]"></i>
-                  No Opta Data
+                  Limited Match Data
                 </span>
               )}
             </div>
@@ -209,7 +212,7 @@ export function MatchIntelligenceModal({
               }`}
             >
               <i className="fa-solid fa-chart-simple text-xs"></i>
-              <span>Why Opta Picked This</span>
+              <span>Why This Pick</span>
             </button>
             <button
               onClick={() => setActiveTab('booming')}
@@ -229,15 +232,15 @@ export function MatchIntelligenceModal({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 bg-white">
           {activeTab === 'intelligence' ? (
             <div className="space-y-5">
-              {/* Honest No-Data Banner when Opta has no data */}
+              {/* Honest No-Data Banner when stats are unavailable */}
               {!isLoadingIntel && !hasOptaData && (
                 <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-1">
                   <div className="font-extrabold flex items-center gap-1.5">
                     <i className="fa-solid fa-circle-info"></i>
-                    <span>No Live Opta Data Available for This Match</span>
+                    <span>Limited Statistical Feed for This Match</span>
                   </div>
                   <p className="text-rose-800 leading-relaxed">
-                    {noOptaMessage || liveIntel?.message || `Opta does not track ${home} vs ${away} (${matchPick.league}) in its live feed. We do not invent fake team form or goal projections when real stats are missing.`}
+                    {noOptaMessage || liveIntel?.message || `Live team table stats are unavailable for ${home}${away ? ` vs ${away}` : ''} (${matchPick.league}). Only honest odds-implied pricing is shown when form feeds are missing.`}
                   </p>
                 </div>
               )}
@@ -249,7 +252,7 @@ export function MatchIntelligenceModal({
                     Current Ticket Pick
                   </span>
                   <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#183b2d]">
-                    <span>{hasOptaData ? `${winChance}% Opta Win Chance` : 'Stats Unverified'}</span>
+                    <span>{hasOptaData ? `${winChance}% Win Chance` : 'Stats Unverified'}</span>
                     <span>·</span>
                     <span className="text-sm font-black">@{matchPick.odds.toFixed(2)}</span>
                     {hasOptaData && (
@@ -278,51 +281,79 @@ export function MatchIntelligenceModal({
                     className="px-4 py-2 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-colors"
                   >
                     <i className="fa-solid fa-fire"></i>
-                    <span>See {totalBoomingCount} Alternative Opta Markets →</span>
+                    <span>See {totalBoomingCount} Alternative Markets →</span>
                   </button>
                 </div>
               </div>
 
-              {/* Opta Metrics Grid (Only shown when real Opta data exists) */}
+              {/* Match Metrics Grid */}
               {hasOptaData && (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                      <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Expected Goals</div>
-                      <div className="font-mono font-black text-2xl text-[#16201c]">
-                        {effectiveXG ?? '—'}
+                  {isBasketball ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Projected Total</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {effectiveXG ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">Combined pts</div>
                       </div>
-                      <div className="text-[10px] text-[#53625b]">
-                        {effectiveXG !== null ? (effectiveXG >= 2.5 ? 'High-scoring outlook' : 'Controlled scoring') : '—'}
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">{home} PPG</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {opta?.homeXgPerGame ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">Scoring avg</div>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">{away} PPG</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {opta?.awayXgPerGame ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">Scoring avg</div>
                       </div>
                     </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Expected Goals</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {effectiveXG ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">
+                          {effectiveXG !== null ? (effectiveXG >= 2.5 ? 'High-scoring outlook' : 'Controlled scoring') : '—'}
+                        </div>
+                      </div>
 
-                    <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                      <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Projected Corners</div>
-                      <div className="font-mono font-black text-2xl text-[#16201c]">
-                        {effectiveCorners ?? '—'}
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Projected Corners</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {effectiveCorners ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">
+                          {opta?.homeCornersPerGame != null && opta?.awayCornersPerGame != null
+                            ? `${opta.homeCornersPerGame} vs ${opta.awayCornersPerGame} /g`
+                            : 'Team avg'}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-[#53625b]">
-                        {opta ? `${opta.homeCornersPerGame ?? '—'} vs ${opta.awayCornersPerGame ?? '—'} /g` : 'Opta team avg'}
-                      </div>
-                    </div>
 
-                    <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                      <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Both Score (GG)</div>
-                      <div className="font-mono font-black text-2xl text-[#16201c]">
-                        {effectiveBtts ?? '—'}
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Both Score (GG)</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {effectiveBtts ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">GG probability</div>
                       </div>
-                      <div className="text-[10px] text-[#53625b]">GG probability</div>
-                    </div>
 
-                    <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                      <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Clean Sheet Chance</div>
-                      <div className="font-mono font-black text-2xl text-[#16201c]">
-                        {effectiveCleanSheet ?? '—'}
+                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
+                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Clean Sheet Chance</div>
+                        <div className="font-mono font-black text-2xl text-[#16201c]">
+                          {effectiveCleanSheet ?? '—'}
+                        </div>
+                        <div className="text-[10px] text-[#53625b]">Shutout rate</div>
                       </div>
-                      <div className="text-[10px] text-[#53625b]">Shutout rate</div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Team Comparison Cards */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -331,14 +362,18 @@ export function MatchIntelligenceModal({
                         <span className="text-xs font-extrabold text-[#16201c]">
                           {home} {opta?.homeRank ? `(#${opta.homeRank})` : ''}
                         </span>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-[#e3e9e5] text-[#183b2d]">
-                          Form: {opta?.homeFormStr || liveIntel?.homeForm?.join('-') || '—'}
-                        </span>
+                        {(opta?.homeFormStr || liveIntel?.homeForm?.length) && (
+                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-[#e3e9e5] text-[#183b2d]">
+                            Form: {opta?.homeFormStr || liveIntel?.homeForm?.join('-')}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-[#53625b] leading-relaxed m-0">
-                        {liveIntel?.homeFormSummary || (opta
-                          ? `Creates ${opta.homeXgPerGame ?? '—'} expected goals per game and concedes ${opta.homeXgaPerGame ?? '—'} xGA per game.`
-                          : '')}
+                        {liveIntel?.homeFormSummary || (opta && opta.homeXgPerGame != null && opta.homeXgaPerGame != null
+                          ? (isBasketball
+                              ? `Averages ${opta.homeXgPerGame} points scored and allows ${opta.homeXgaPerGame} points per game.`
+                              : `Averages ${opta.homeXgPerGame} expected goals for and ${opta.homeXgaPerGame} conceded per game.`)
+                          : 'Team profile derived from live match pricing.')}
                       </p>
                     </div>
 
@@ -347,19 +382,23 @@ export function MatchIntelligenceModal({
                         <span className="text-xs font-extrabold text-[#16201c]">
                           {away} {opta?.awayRank ? `(#${opta.awayRank})` : ''}
                         </span>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-[#e3e9e5] text-[#53625b]">
-                          Form: {opta?.awayFormStr || liveIntel?.awayForm?.join('-') || '—'}
-                        </span>
+                        {(opta?.awayFormStr || liveIntel?.awayForm?.length) && (
+                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-[#e3e9e5] text-[#53625b]">
+                            Form: {opta?.awayFormStr || liveIntel?.awayForm?.join('-')}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-[#53625b] leading-relaxed m-0">
-                        {liveIntel?.awayFormSummary || (opta
-                          ? `Creates ${opta.awayXgPerGame ?? '—'} expected goals per game and concedes ${opta.awayXgaPerGame ?? '—'} xGA per game.`
-                          : '')}
+                        {liveIntel?.awayFormSummary || (opta && opta.awayXgPerGame != null && opta.awayXgaPerGame != null
+                          ? (isBasketball
+                              ? `Averages ${opta.awayXgPerGame} points scored and allows ${opta.awayXgaPerGame} points per game.`
+                              : `Averages ${opta.awayXgPerGame} expected goals for and ${opta.awayXgaPerGame} conceded per game.`)
+                          : 'Team profile derived from live match pricing.')}
                       </p>
                     </div>
                   </div>
 
-                  {/* Opta Insights, H2H & Injury Watch */}
+                  {/* Match Facts, H2H & Injury Watch */}
                   {(opta?.optaInsights?.length || opta?.h2hSummary || opta?.missingPlayersSample?.length) ? (
                     <div className="p-4 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] space-y-2.5 text-xs">
                       {opta?.h2hSummary && (
@@ -370,7 +409,7 @@ export function MatchIntelligenceModal({
                       )}
                       {opta?.optaInsights && opta.optaInsights.length > 0 && (
                         <div className="space-y-1">
-                          <div className="font-bold text-[#16201c]">Verified Opta Match Facts:</div>
+                          <div className="font-bold text-[#16201c]">Verified Match Facts:</div>
                           <ul className="list-disc pl-4 space-y-0.5 text-[#53625b] m-0">
                             {opta.optaInsights.map((ins, i) => (
                               <li key={i}>{ins}</li>
@@ -395,10 +434,10 @@ export function MatchIntelligenceModal({
               <div className="p-4 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-extrabold text-[#16201c] uppercase tracking-wider m-0">
-                    All Opta-Rated Markets for This Match
+                    All Analyzed Markets for This Match
                   </h3>
                   <p className="text-[11px] text-[#53625b] mt-0.5 m-0">
-                    Every line is scored with live Opta xG, Form &amp; Corners. Pick any option below to update your ticket.
+                    Every line is scored with statistical form, scoring pace &amp; true win probability. Pick any option below to update your ticket.
                   </p>
                 </div>
                 {isLoadingMarkets && (
@@ -436,6 +475,10 @@ export function MatchIntelligenceModal({
                       btts: 'Both Score (GG)',
                       corners: 'Corners',
                       handicap: 'Handicap',
+                      basketball_winner: 'Moneyline / Winner',
+                      basketball_totals: 'Total Points O/U',
+                      basketball_spread: 'Point Spread',
+                      basketball_team_totals: 'Team Points',
                     }
                     return (
                       <button
@@ -559,7 +602,7 @@ export function MatchIntelligenceModal({
         {/* ── Modal Footer ────────────────────────────────────────────── */}
         <div className="px-5 sm:px-6 py-3.5 border-t border-[#e3e9e5] flex items-center justify-between bg-[#f8faf8]">
           <span className="text-[11px] font-mono text-[#71807a]">
-            Odds Factory Opta Engine · Match #{matchPick.eventId}
+            Odds Factory Match Engine · Match #{matchPick.eventId}
           </span>
           <button
             onClick={onClose}

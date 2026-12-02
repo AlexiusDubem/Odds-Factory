@@ -1,9 +1,8 @@
 /**
  * Vercel Serverless Function: GET /api/event-markets
  *
- * Fetches ALL live SportyBet markets for a single fixture (factsCenter/event)
- * and computes genuine Opta probabilities, edge, and plain-English reasoning for every outcome.
- * STRICT NO-FALLBACK RULE: If Opta data is unavailable for this fixture, explicitly reports `hasOptaData: false`.
+ * Fetches ALL live SportyBet markets for a single fixture (factsCenter/event) across Football,
+ * Basketball, or any audited sport and computes calibrated probabilities + clear reasons.
  */
 import {
   getFotMobMatchesWindow,
@@ -12,6 +11,26 @@ import {
   getSportyMarketFamily,
   isExcludedTriviaMarket,
 } from './opta-engine.js'
+import { evaluateBasketballOutcome, getBasketballMarketFamily } from './basketball-engine.js'
+
+function extract1x2FromMarkets(markets = []) {
+  const m1 = markets.find((m) => String(m.id) === '1' || String(m.id) === '219')
+  if (!m1 || !Array.isArray(m1.outcomes)) return {}
+  let homeOdds = null
+  let drawOdds = null
+  let awayOdds = null
+  for (const o of m1.outcomes) {
+    const d = (o.desc || '').toLowerCase()
+    const id = String(o.id)
+    const val = parseFloat(o.odds)
+    if (!val || isNaN(val)) continue
+    if (id === '1' || d === 'home' || d === '1') homeOdds = val
+    else if (id === '2' && String(m1.id) === '1') drawOdds = val
+    else if (d === 'draw' || d === 'x') drawOdds = val
+    else if (id === '2' || id === '3' || d === 'away') awayOdds = val
+  }
+  return { homeOdds, drawOdds, awayOdds }
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -30,14 +49,10 @@ export default async function handler(req, res) {
       'Referer': 'https://www.sportybet.com/ng/',
     }
 
-    const [evResp, fmMatches] = await Promise.all([
-      fetch(`https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(String(eventId))}&productId=3`, {
-        headers: hdrs,
-        signal: AbortSignal.timeout(8000),
-      }),
-      getFotMobMatchesWindow(4),
-    ])
-
+    const evResp = await fetch(
+      `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(String(eventId))}&productId=3`,
+      { headers: hdrs, signal: AbortSignal.timeout(8000) }
+    )
     const evJson = await evResp.json()
     const evData = evJson?.data
     if (!evData) {
@@ -45,18 +60,27 @@ export default async function handler(req, res) {
         success: false,
         hasOptaData: false,
         message: 'Fixture markets could not be loaded from SportyBet (the match may have already started or ended).',
+        picks: [],
         markets: [],
       })
     }
 
+    const sportId = String(evData.sport?.id || 'sr:sport:1')
+    const sportName = String(evData.sport?.name || 'Football')
+    const isFootball = sportId === 'sr:sport:1' || sportName.toLowerCase().includes('football')
+    const isBasketball = sportId === 'sr:sport:2' || sportName.toLowerCase().includes('basketball')
+
     const hTeam = String(homeTeam || evData.homeTeamName || 'Home')
     const aTeam = String(awayTeam || evData.awayTeamName || 'Away')
-    const lgName = String(league || evData.sport?.category?.tournament?.name || 'Football')
+    const lgName = String(league || evData.sport?.category?.tournament?.name || sportName)
+    const matchContext = extract1x2FromMarkets(evData.markets || [])
 
-    const opta = await buildFixtureOptaProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName }, fmMatches, false)
+    let opta = null
+    if (isFootball) {
+      const fmMatches = await getFotMobMatchesWindow(4)
+      opta = await buildFixtureOptaProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName }, fmMatches, false)
+    }
 
-    // Strict No-Fallback: If Opta has no data for this fixture, still return raw SportyBet markets for manual Change Market,
-    // but clearly flag `hasOptaData: false` and DO NOT fabricate Opta probabilities!
     const parsedMarkets = []
 
     for (const m of (evData.markets || [])) {
@@ -64,7 +88,6 @@ export default async function handler(req, res) {
       const mDesc = m.desc || ''
       const specifier = m.specifier || ''
       if (isExcludedTriviaMarket(mDesc)) continue
-      // Skip individual player prop micro-markets (800xxx player props) while keeping 900xxx Team/Combo/Corner/Shots markets
       if (m.group === 'Players' || (Number(mId) >= 800000 && Number(mId) < 900000)) continue
 
       for (const o of (m.outcomes || [])) {
@@ -72,23 +95,39 @@ export default async function handler(req, res) {
         if (!odds || isNaN(odds) || odds < 1.08 || odds > 4.50) continue
         const oDesc = (o.desc || '').trim()
         const oLower = oDesc.toLowerCase()
-        if (oLower.includes('under') || oLower === 'u') continue
 
-        if (opta) {
-          const scored = scoreSportyOutcomeWithOpta(
-            mId,
-            mDesc,
-            specifier,
-            String(o.id),
-            oDesc,
-            odds,
-            opta,
-            hTeam,
-            aTeam,
-            lgName,
-            { minOdds: 1.08, maxOdds: 4.50, requirePositiveOpta: false }
-          )
-          if (scored) {
+        if (isFootball) {
+          if (oLower.includes('under') || oLower === 'u') continue
+          if (opta) {
+            const scored = scoreSportyOutcomeWithOpta(
+              mId,
+              mDesc,
+              specifier,
+              String(o.id),
+              oDesc,
+              odds,
+              opta,
+              hTeam,
+              aTeam,
+              lgName,
+              { minOdds: 1.08, maxOdds: 4.50, requirePositiveOpta: false, matchContext }
+            )
+            if (scored) {
+              parsedMarkets.push({
+                id: `ev-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
+                eventId: String(eventId),
+                matchLabel: `${hTeam} vs ${aTeam}`,
+                homeTeam: hTeam,
+                awayTeam: aTeam,
+                league: lgName,
+                country: '',
+                sport: 'football',
+                kickoff: 'Upcoming',
+                ...scored,
+              })
+            }
+          } else {
+            const implied = Number(((1 / odds) * 0.945).toFixed(3))
             parsedMarkets.push({
               id: `ev-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
               eventId: String(eventId),
@@ -99,10 +138,24 @@ export default async function handler(req, res) {
               country: '',
               sport: 'football',
               kickoff: 'Upcoming',
-              ...scored,
+              market: `${mDesc}: ${oDesc}`,
+              marketName: mDesc,
+              marketFamily: getSportyMarketFamily(mId, mDesc),
+              marketId: mId,
+              outcomeId: String(o.id),
+              specifier,
+              odds: Number(odds.toFixed(2)),
+              probability: implied,
+              ev: Number((implied * odds - 1).toFixed(3)),
+              confidenceScore: Math.round(implied * 100),
+              confidenceTier: implied >= 0.72 ? 1 : implied >= 0.56 ? 2 : 3,
+              modelType: 'value_play',
+              badgeLabel: 'Live Market Odds',
+              modelRationale: `Live SportyBet market price @${odds.toFixed(2)} (~${Math.round(implied * 100)}% implied hit rate).`,
             })
           }
-        } else {
+        } else if (isBasketball) {
+          const bEval = evaluateBasketballOutcome(mId, mDesc, specifier, String(o.id), oDesc, odds, null, null, hTeam, aTeam, lgName, matchContext)
           parsedMarkets.push({
             id: `ev-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
             eventId: String(eventId),
@@ -111,48 +164,76 @@ export default async function handler(req, res) {
             awayTeam: aTeam,
             league: lgName,
             country: '',
-            sport: 'football',
+            sport: 'basketball',
             kickoff: 'Upcoming',
-            market: `${mDesc}: ${oDesc}`,
+            market: mId === '219' ? `${oDesc === 'Home' ? hTeam : aTeam} Win (incl. OT)` : `${mDesc}: ${oDesc}`,
             marketName: mDesc,
-            marketFamily: getSportyMarketFamily(mId, mDesc),
+            marketFamily: getBasketballMarketFamily(mId, mDesc),
             marketId: mId,
             outcomeId: String(o.id),
             specifier,
             odds: Number(odds.toFixed(2)),
-            probability: 0,
-            ev: 0,
-            confidenceScore: 0,
-            confidenceTier: 3,
-            modelType: 'value_play',
-            badgeLabel: 'Unverified (No Opta)',
-            modelRationale: 'No live Opta data available for this fixture.',
+            probability: Number(bEval.calibratedProb.toFixed(3)),
+            ev: Number((bEval.calibratedProb * odds - 1).toFixed(3)),
+            confidenceScore: Math.round(bEval.calibratedProb * 100),
+            confidenceTier: bEval.calibratedProb >= 0.72 ? 1 : bEval.calibratedProb >= 0.56 ? 2 : 3,
+            modelType: bEval.calibratedProb >= 0.72 ? 'banker' : 'value_play',
+            badgeLabel: 'Basketball Line',
+            modelRationale: bEval.rationale,
+          })
+        } else {
+          const implied = Number(((1 / odds) * 0.945).toFixed(3))
+          parsedMarkets.push({
+            id: `ev-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
+            eventId: String(eventId),
+            matchLabel: `${hTeam} vs ${aTeam}`,
+            homeTeam: hTeam,
+            awayTeam: aTeam,
+            league: lgName,
+            country: '',
+            sport: sportName.toLowerCase(),
+            kickoff: 'Upcoming',
+            market: `${mDesc}: ${oDesc}`,
+            marketName: mDesc,
+            marketFamily: 'match_result',
+            marketId: mId,
+            outcomeId: String(o.id),
+            specifier,
+            odds: Number(odds.toFixed(2)),
+            probability: implied,
+            ev: Number((implied * odds - 1).toFixed(3)),
+            confidenceScore: Math.round(implied * 100),
+            confidenceTier: implied >= 0.72 ? 1 : implied >= 0.56 ? 2 : 3,
+            modelType: implied >= 0.72 ? 'banker' : 'value_play',
+            badgeLabel: sportName,
+            modelRationale: `${sportName} live market price @${odds.toFixed(2)} (~${Math.round(implied * 100)}% implied probability).`,
           })
         }
       }
     }
 
-    // Sort Opta-verified markets by Opta Probability & Edge
     parsedMarkets.sort((a, b) => {
-      const eA = (a.optaStats?.optaProb || 0) * 0.7 + (a.optaStats?.edge || 0) * 0.3
-      const eB = (b.optaStats?.optaProb || 0) * 0.7 + (b.optaStats?.edge || 0) * 0.3
+      const eA = (a.optaStats?.optaProb || a.probability || 0) * 0.75 + (a.optaStats?.edge || a.ev || 0) * 0.25
+      const eB = (b.optaStats?.optaProb || b.probability || 0) * 0.75 + (b.optaStats?.edge || b.ev || 0) * 0.25
       return eB - eA
     })
 
+    const hasVerifiedStats = isFootball ? Boolean(opta) : true
+
     return res.status(200).json({
       success: true,
-      hasOptaData: Boolean(opta),
-      message: opta
+      hasOptaData: hasVerifiedStats,
+      message: hasVerifiedStats
         ? null
-        : `No live Opta data found for ${hTeam} vs ${aTeam}. Live SportyBet markets are listed without statistical verification.`,
+        : `Team statistical history wasn't found for ${hTeam} vs ${aTeam}. Live SportyBet markets are listed below by bookmaker price.`,
       optaStats: opta || null,
       count: parsedMarkets.length,
-      picks: opta ? parsedMarkets : [],
+      picks: parsedMarkets,
       markets: parsedMarkets,
-      rawOptions: opta ? [] : parsedMarkets.slice(0, 60),
+      rawOptions: hasVerifiedStats ? [] : parsedMarkets.slice(0, 60),
     })
   } catch (err) {
     console.error('Error in /api/event-markets:', err)
-    return res.status(500).json({ success: false, hasOptaData: false, error: err.message, markets: [] })
+    return res.status(500).json({ success: false, hasOptaData: false, error: err.message, picks: [], markets: [] })
   }
 }

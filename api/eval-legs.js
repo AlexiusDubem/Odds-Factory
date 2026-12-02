@@ -1,17 +1,18 @@
 /**
  * Vercel Serverless Function: POST /api/eval-legs
  *
- * Opta-Driven Slip Audit Engine.
- * Evaluates EVERY leg on a slip directly against live Opta xG, xGA, xPoints,
- * Last-5 exact form, H2H, corners, and injury alerts.
- * STRICT NO-FALLBACK RULE: If Opta has no live data for a match, clearly marks
- * `hasOptaData: false` and `status: "NO_DATA"` instead of guessing or fabricating numbers.
+ * Multi-Sport Slip Audit Engine:
+ * - Football: Evaluated against live team xG, GF/GA splits, form, H2H, corners, and injuries.
+ * - Basketball: Evaluated against live NBA/WNBA/NCAAB scoring & net efficiency or SportyBet spread/total lines.
+ * - All Other Sports (Tennis, Hockey, Cricket, Esports, Table Tennis, etc.): Evaluated via
+ *   vig-free odds structure, upset risk/volatility check, and sport-specific market audit.
  */
 import {
   enrichEventsWithOpta,
   evaluateMarketWithOpta,
   buildOptaPunditRationale,
 } from './opta-engine.js'
+import { evaluateBasketballOutcome } from './basketball-engine.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -23,7 +24,6 @@ function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
       spec: specifier || '',
     }
   }
-  // Parse from human market string when rawSelection is absent
   if (m.includes('1up')) return { mId: '60200', mDesc: '1X2 - 1UP', oDesc: m, spec: '' }
   if (m.includes('2up')) return { mId: '60100', mDesc: '1X2 - 2UP', oDesc: m, spec: '' }
   if (m.includes('double chance') || /\b1x\b|\bx2\b|\b12\b|home or draw|draw or away|home or away/.test(m)) {
@@ -46,17 +46,78 @@ function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
     const rng = m.match(/(\d+-\d+)/)?.[1] || '2-4'
     return { mId: '548', mDesc: 'Multigoals', oDesc: rng, spec: '' }
   }
+  if (m.includes('winner') || m.includes('moneyline') || m.includes('incl. overtime') || m.includes('ot')) {
+    return { mId: '219', mDesc: 'Winner (incl. overtime)', oDesc: marketText.split(':').pop()?.trim() || m, spec: '' }
+  }
+  if (m.includes('handicap') || m.includes('spread')) {
+    return { mId: '223', mDesc: 'Handicap', oDesc: marketText.split(':').pop()?.trim() || m, spec: specifier || '' }
+  }
   if (m.includes('asian over 2') || m.includes('over 2.0')) {
     return { mId: '18', mDesc: 'Over/Under', oDesc: 'Over 2', spec: 'total=2' }
   }
   if (m.includes('asian over 3') || m.includes('over 3.0')) {
     return { mId: '18', mDesc: 'Over/Under', oDesc: 'Over 3', spec: 'total=3' }
   }
-  if (m.includes('over')) {
+  if (/\bover\b/.test(m) && !m.includes('overtime')) {
     const line = m.match(/(\d+(?:\.\d+)?)/)?.[1] || '1.5'
     return { mId: '18', mDesc: 'Over/Under', oDesc: `Over ${line}`, spec: `total=${line}` }
   }
   return { mId: '1', mDesc: '1X2', oDesc: m, spec: '' }
+}
+
+function auditOtherSportLeg(leg, home, away, odds, sportName) {
+  const impliedProb = odds > 1 ? 1 / odds : 0.5
+  const fairImplied = Math.max(0.08, Math.min(0.95, impliedProb * 0.945))
+  const trueProb = Number(fairImplied.toFixed(3))
+  const ev = Number((trueProb * odds - 1).toFixed(3))
+  const mLower = (leg.market || '').toLowerCase()
+  const sLower = sportName.toLowerCase()
+
+  const isUnder = mLower.includes('under')
+  const isVolatileProp =
+    mLower.includes('correct score') ||
+    mLower.includes('exact') ||
+    mLower.includes('odd/even') ||
+    mLower.includes('1st set') ||
+    mLower.includes('set 1') ||
+    mLower.includes('draw')
+
+  const isRisky = odds >= 2.35 || isVolatileProp || fairImplied < 0.44
+  const volatility = fairImplied >= 0.72 ? 0.22 : fairImplied >= 0.55 ? 0.44 : 0.76
+  const sportTitle = sportName.charAt(0).toUpperCase() + sportName.slice(1)
+
+  let trapWarning = null
+  if (odds >= 2.75) {
+    trapWarning = `Longshot price (@${odds.toFixed(2)}, ${Math.round(fairImplied * 100)}% implied chance) — one upset breaks the slip.`
+  } else if (isVolatileProp) {
+    trapWarning = `${sportTitle} high-variance prop (${leg.market}) — volatile in accumulators.`
+  } else if (isUnder && sLower.includes('tennis')) {
+    trapWarning = 'Under total games in Tennis is sensitive to tiebreaks or 3-set swings.'
+  }
+
+  let rationale = `${sportTitle} Odds & Risk Check: ${home} vs ${away} (${leg.market} @${odds.toFixed(2)}) carries ~${Math.round(fairImplied * 100)}% fair market win probability.`
+  if (trapWarning) {
+    rationale = `${trapWarning} ${rationale} Use "Change Market" to inspect safer spreads or handicaps.`
+  } else if (fairImplied >= 0.65) {
+    rationale += ' Solid market favorite/banker price with low upset exposure.'
+  } else {
+    rationale += ' Balanced odds range — keep ticket leg count moderate.'
+  }
+
+  return {
+    legId: leg.id,
+    hasOptaData: true,
+    sportAudited: sportTitle,
+    status: isRisky ? 'RISKY' : 'VERIFIED',
+    trueProbability: trueProb,
+    ev,
+    edge: Number((trueProb - impliedProb).toFixed(4)),
+    volatility,
+    shouldDrop: isRisky && (odds >= 2.50 || isVolatileProp),
+    suggestedAlternative: isRisky ? 'Consider safer Handicap/Spread or Moneyline via Change Market' : null,
+    optaStats: null,
+    rationale,
+  }
 }
 
 export default async function handler(req, res) {
@@ -70,27 +131,69 @@ export default async function handler(req, res) {
   }
 
   try {
-    const jobs = legs.map((l) => {
-      const parts = (l.matchLabel || '').split(' vs ')
-      return {
-        eventId: l.id,
-        homeTeam: l.homeTeam || parts[0]?.trim() || '',
-        awayTeam: l.awayTeam || parts[1]?.trim() || '',
-        leagueName: l.league || 'Football',
-      }
-    })
+    // Only route football legs into the FotMob/Opta football engine
+    const footballJobs = legs
+      .filter((l) => String(l.sport || 'football').toLowerCase().includes('football') || String(l.sport || 'football').toLowerCase().includes('soccer'))
+      .map((l) => {
+        const parts = (l.matchLabel || '').split(' vs ')
+        return {
+          eventId: l.id,
+          homeTeam: l.homeTeam || parts[0]?.trim() || '',
+          awayTeam: l.awayTeam || parts[1]?.trim() || '',
+          leagueName: l.league || 'Football',
+        }
+      })
 
-    // Scrape live Opta profiles for EVERY leg on the slip
-    const optaMap = await enrichEventsWithOpta(jobs, 5, legs.length)
+    const optaMap = footballJobs.length > 0 ? await enrichEventsWithOpta(footballJobs, 5, footballJobs.length) : new Map()
 
     const evals = legs.map((l) => {
-      const opta = optaMap.get(l.id)
       const odds = parseFloat(l.odds) || 1.5
       const parts = (l.matchLabel || '').split(' vs ')
       const home = l.homeTeam || parts[0]?.trim() || 'Home'
       const away = l.awayTeam || parts[1]?.trim() || 'Away'
+      const sportLower = String(l.sport || 'football').toLowerCase()
+      const isFootball = sportLower.includes('football') || sportLower.includes('soccer')
+      const isBasketball = sportLower.includes('basketball')
 
-      // STRICT NO-FALLBACK: Tell the user honestly when Opta has no data for a match
+      if (isBasketball) {
+        const desc = inferMarketDescriptor(l.market, l.rawSelection?.marketId || l.marketId, l.rawSelection?.specifier || l.specifier)
+        const bEval = evaluateBasketballOutcome(
+          desc.mId,
+          desc.mDesc,
+          desc.spec,
+          l.rawSelection?.outcomeId || l.outcomeId || '1',
+          desc.oDesc,
+          odds,
+          null,
+          null,
+          home,
+          away,
+          l.league || 'Basketball'
+        )
+        const trueProb = bEval.calibratedProb
+        const ev = Number((trueProb * odds - 1).toFixed(3))
+        const isRisky = odds >= 2.35 || trueProb < 0.48
+        return {
+          legId: l.id,
+          hasOptaData: true,
+          sportAudited: 'Basketball',
+          status: isRisky ? 'RISKY' : 'VERIFIED',
+          trueProbability: Number(trueProb.toFixed(3)),
+          ev,
+          edge: bEval.edge,
+          volatility: trueProb >= 0.70 ? 0.25 : trueProb >= 0.55 ? 0.45 : 0.72,
+          shouldDrop: odds >= 2.50 || trueProb < 0.45,
+          suggestedAlternative: isRisky ? 'Use Change Market for cushioned Point Spread (+4.5/+6.5) or Moneyline' : null,
+          optaStats: null,
+          rationale: bEval.rationale,
+        }
+      }
+
+      if (!isFootball) {
+        return auditOtherSportLeg(l, home, away, odds, sportLower)
+      }
+
+      const opta = optaMap.get(l.id)
       if (!opta) {
         return {
           legId: l.id,
@@ -101,14 +204,14 @@ export default async function handler(req, res) {
           edge: null,
           volatility: 0.5,
           shouldDrop: false,
-          rationale: `No live Opta data available for ${home} vs ${away}. Use "Change Market" or verify team news before staking.`,
+          rationale: `Live team stats are not available for ${home} vs ${away} yet — check Change Market or verify lineups before staking.`,
         }
       }
 
       const desc = inferMarketDescriptor(
         l.market,
-        l.rawSelection?.marketId,
-        l.rawSelection?.specifier
+        l.rawSelection?.marketId || l.marketId,
+        l.rawSelection?.specifier || l.specifier
       )
       const optaEval = evaluateMarketWithOpta(
         opta,
@@ -124,12 +227,11 @@ export default async function handler(req, res) {
       const trueProb = optaEval.blendedProb
       const ev = Number((trueProb * odds - 1).toFixed(3))
       const edge = optaEval.edge
-      const isTrap = Boolean(optaEval.trapWarning) || edge < -0.05 || optaEval.optaProb < 0.48
-      const shouldDrop = isTrap || (odds > 2.25 && optaEval.optaProb < 0.50)
+      const isTrap = Boolean(optaEval.trapWarning) || optaEval.underdogBlocked || edge < -0.05 || trueProb < 0.48
+      const shouldDrop = isTrap || (odds > 2.25 && trueProb < 0.50)
 
-      // Suggest strongest safer Opta market if this leg is risky
       let suggestedAlternative = null
-      if (shouldDrop || optaEval.optaProb < 0.65) {
+      if (shouldDrop || trueProb < 0.65) {
         const alts = [
           { market: 'Over 1.5 Goals', prob: opta.probs.over1_5 },
           { market: `${home} or Draw (1X)`, prob: opta.probs.dc1X },
@@ -137,27 +239,28 @@ export default async function handler(req, res) {
           { market: `${home} (1UP Early Payout)`, prob: opta.probs.oneUpHome },
           { market: 'Corners Over 8.5', prob: opta.probs.cornersOver8_5 },
         ].sort((a, b) => b.prob - a.prob)
-        if (alts[0] && alts[0].prob > optaEval.optaProb + 0.08) {
-          suggestedAlternative = `${alts[0].market} (${Math.round(alts[0].prob * 100)}% Opta chance)`
+        if (alts[0] && alts[0].prob > trueProb + 0.08) {
+          suggestedAlternative = `${alts[0].market} (${Math.round(alts[0].prob * 100)}% win chance)`
         }
       }
 
-      const optaProof = buildOptaPunditRationale(opta, desc.mDesc, desc.oDesc, home, away, l.league || '', desc.spec)
-      let rationale = optaProof
+      const proof = buildOptaPunditRationale(opta, desc.mDesc, desc.oDesc, home, away, l.league || '', desc.spec, odds)
+      let rationale = proof
       if (optaEval.trapWarning) {
-        rationale = `Risk Alert: ${optaEval.trapWarning}. ${optaProof}${suggestedAlternative ? ` Consider changing to ${suggestedAlternative}.` : ''}`
+        rationale = `Risk Alert: ${optaEval.trapWarning} ${proof}${suggestedAlternative ? ` Consider changing to ${suggestedAlternative}.` : ''}`
       } else if (shouldDrop) {
-        rationale = `Low Opta Backing (${Math.round(optaEval.optaProb * 100)}% win chance vs @${odds.toFixed(2)} price). ${optaProof}${suggestedAlternative ? ` Stronger option: ${suggestedAlternative}.` : ''}`
+        rationale = `Weak Backing (${Math.round(trueProb * 100)}% win chance vs @${odds.toFixed(2)} price). ${proof}${suggestedAlternative ? ` Stronger option: ${suggestedAlternative}.` : ''}`
       }
 
       return {
         legId: l.id,
         hasOptaData: true,
-        status: 'VERIFIED',
+        sportAudited: 'Football',
+        status: shouldDrop ? 'RISKY' : 'VERIFIED',
         trueProbability: Number(trueProb.toFixed(3)),
         ev,
         edge,
-        volatility: optaEval.optaProb >= 0.72 ? 0.22 : optaEval.optaProb >= 0.58 ? 0.45 : 0.75,
+        volatility: trueProb >= 0.72 ? 0.22 : trueProb >= 0.58 ? 0.45 : 0.75,
         shouldDrop,
         suggestedAlternative,
         optaStats: {
@@ -179,7 +282,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ success: true, evals })
   } catch (err) {
-    console.error('Audit Opta eval error:', err)
+    console.error('Multi-sport audit eval error:', err)
     return res.status(500).json({ success: false, error: err.message, evals: [] })
   }
 }

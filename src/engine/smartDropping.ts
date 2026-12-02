@@ -78,7 +78,7 @@ function buildNoOptaNotice(
   odds: number
 ): string {
   const formattedOdds = (odds || 1.85).toFixed(2)
-  return `No live Opta data available for ${matchLabel} (${market} @${formattedOdds}). We do not guess or invent numbers — try swapping markets or removing unverified legs.`
+  return `Limited live feed coverage for ${matchLabel} (${market} @${formattedOdds}). Try swapping markets or dropping unverified legs.`
 }
 
 // ─── Gemini Direct API Evaluator ─────────────────────────────────────────────
@@ -262,8 +262,13 @@ export async function analyzeSmartDrops(slip: Slip, goal: OptimizationGoal): Pro
     .filter(l => !legsToDrop.includes(l.id))
     .map(l => {
       const metric = droppingMetrics.find(m => m.legId === l.id)
+      const isBsk = (l.sport || '').toLowerCase() === 'basketball'
       const optaSummary = metric?.optaStats
-        ? `Opta ${Math.round((metric.trueProbability || 0.5) * 100)}% chance · Expected goals ${(metric.optaStats.homeXG ?? 0).toFixed(1)}–${(metric.optaStats.awayXG ?? 0).toFixed(1)}`
+        ? isBsk
+          ? `${Math.round((metric.trueProbability || 0.5) * 100)}% chance`
+          : metric.optaStats.homeXG != null && metric.optaStats.awayXG != null
+            ? `${Math.round((metric.trueProbability || 0.5) * 100)}% chance · Expected goals ${metric.optaStats.homeXG.toFixed(1)}–${metric.optaStats.awayXG.toFixed(1)}`
+            : `${Math.round((metric.trueProbability || 0.5) * 100)}% chance`
         : l.optaSummary
       return {
         ...l,

@@ -381,18 +381,19 @@ export function analyzeFixtureIndependently(
       : calibrated!.edge
     const ev = Number((trueProb * odds - 1).toFixed(4))
 
-    // Strict Punter Market Rules: Disqualify Under outcomes, traps & obscure trivia
-    const isUnder = outcomeLower.includes('under') || outcomeLower === 'u'
-    const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('sending off') || nameLower.includes('booking') || nameLower.includes('interval') || nameLower.includes('minute') || nameLower.includes('clean sheet')
-    const isOptaTrap = Boolean(pick.optaStats?.trapWarning && edge < -0.02) || (hasOpta && edge < -0.06)
+    // Strict Punter Market Rules: Disqualify Under outcomes, traps & obscure trivia (allows Basketball Totals/Handicap)
+    const isBasketball = pick.sport === 'basketball' || (pick.marketFamily || '').startsWith('basketball')
+    const isUnder = !isBasketball && (outcomeLower.includes('under') || outcomeLower === 'u')
+    const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('sending off') || nameLower.includes('booking') || nameLower.includes('interval') || nameLower.includes('minute')
+    const isModelTrap = Boolean(pick.optaStats?.trapWarning && edge < -0.02) || (hasOpta && edge < -0.06)
 
     let disqualification: string | undefined
     if (isUnder) {
-      disqualification = 'Under outcomes are excluded from accumulator slips.'
+      disqualification = 'Under outcomes are excluded from football accumulator slips.'
     } else if (isObscure) {
       disqualification = 'Obscure or coin-toss trivia markets are excluded.'
-    } else if (isOptaTrap) {
-      disqualification = pick.optaStats?.trapWarning || 'Rejected by Opta statistical regression / negative edge check.'
+    } else if (isModelTrap) {
+      disqualification = pick.optaStats?.trapWarning || 'Rejected by statistical regression / negative edge check.'
     } else if (odds < 1.15) {
       disqualification = `Odds @${odds.toFixed(2)} are below minimum banker threshold of 1.15.`
     } else if (odds < minOdds) {
@@ -400,7 +401,7 @@ export function analyzeFixtureIndependently(
     } else if (odds > maxOdds) {
       disqualification = `Odds @${odds.toFixed(2)} above maximum threshold of @${maxOdds.toFixed(2)}.`
     } else if (trueProb < minProb) {
-      disqualification = `Opta probability ${(trueProb * 100).toFixed(1)}% below required minimum of ${(minProb * 100).toFixed(0)}%.`
+      disqualification = `Win probability ${(trueProb * 100).toFixed(1)}% below required minimum of ${(minProb * 100).toFixed(0)}%.`
     }
 
     // Evaluation Score:
@@ -422,6 +423,9 @@ export function analyzeFixtureIndependently(
     const isBTTS = pick.marketFamily === 'btts' || mLower.includes('btts') || mLower.includes('gg') || nameLower.includes('gg')
     const isCorners = (pick.marketFamily as string) === 'corners' || nameLower.includes('corner')
     const isAsianHandicap = (pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')
+    const isBasketballWinner = isBasketball && ((pick.marketFamily as string) === 'basketball_winner' || nameLower.includes('winner'))
+    const isBasketballTotals = isBasketball && ((pick.marketFamily as string) === 'basketball_totals' || nameLower.includes('total') || mLower.includes('over') || mLower.includes('under'))
+    const isBasketballSpread = isBasketball && ((pick.marketFamily as string) === 'basketball_spread' || nameLower.includes('handicap'))
 
     // Base score: Calibrated Probability (0-100) + Edge bonus
     let score = (trueProb * 80) + Math.max(0, edge) * 45 + Math.max(0, ev) * 35
@@ -434,56 +438,63 @@ export function analyzeFixtureIndependently(
     }
 
     // ── Boost for High-Confidence Core & Advanced Punter Markets ───────────────
-    if (is1UP && trueProb >= 0.62) {
-      score += 26 // 1UP Early Payout
-    }
-    if (is2UP && trueProb >= 0.52) {
-      score += 26 // 1X2 2UP Early Payout
-    }
-    if (isCombo && trueProb >= 0.55) {
-      score += 25 // Double Chance + Over 1.5, 1X2 + Over 1.5, etc.
-    }
-    if (isWinEitherHalf && trueProb >= 0.56) {
-      score += 25 // Win Either Half
-    }
-    if (isMultigoals && trueProb >= 0.62) {
-      score += 25 // Multigoals 1-3, 2-4, 2-5
-    }
-    if (isOver1_5 && trueProb >= 0.65) {
-      score += 26 // Over 1.5 Goals
-    }
-    if (isAsianOver && trueProb >= 0.55) {
-      score += 25 // Asian Over 2.0 / 3.0 (with refund protection)
-    }
-    if (isTeamGoals && trueProb >= 0.60) {
-      score += 25 // Individual Team Over 0.5 / 1.5 Goals
-    }
-    if (is1X2 && trueProb >= 0.55 && odds >= 1.25) {
-      score += 25 // Match winner (Straight Win)
-    }
-    if (isDC && trueProb >= 0.68) {
-      score += 24 // Double Chance 1X / X2
-    }
-    if (isOver0_5 && trueProb >= 0.75) {
-      score += 24 // Over 0.5 Goals
-    }
-    if (isBTTS && trueProb >= 0.52) {
-      score += 24 // Both teams to score (GG)
-    }
-    if (isOver2_5 && trueProb >= 0.52) {
-      score += 24 // Over 2.5 Goals
-    }
-    if (isCorners && trueProb >= 0.60) {
-      score += 23 // Corners Over (Over 7.5, 8.5, 9.5)
-    }
-    if (isAsianHandicap && trueProb >= 0.55) {
-      score += 23 // Asian Handicap (+1.5, -0.5, etc.)
+    if (isBasketball) {
+      if (isBasketballWinner && trueProb >= 0.58) score += 26
+      if (isBasketballSpread && trueProb >= 0.56) score += 25
+      if (isBasketballTotals && trueProb >= 0.56) score += 25
+      if ((pick.marketFamily as string) === 'basketball_team_totals' && trueProb >= 0.56) score += 23
+    } else {
+      if (is1UP && trueProb >= 0.62) {
+        score += 26 // 1UP Early Payout
+      }
+      if (is2UP && trueProb >= 0.52) {
+        score += 26 // 1X2 2UP Early Payout
+      }
+      if (isCombo && trueProb >= 0.55) {
+        score += 25 // Double Chance + Over 1.5, 1X2 + Over 1.5, etc.
+      }
+      if (isWinEitherHalf && trueProb >= 0.56) {
+        score += 25 // Win Either Half
+      }
+      if (isMultigoals && trueProb >= 0.62) {
+        score += 25 // Multigoals 1-3, 2-4, 2-5
+      }
+      if (isOver1_5 && trueProb >= 0.65) {
+        score += 26 // Over 1.5 Goals
+      }
+      if (isAsianOver && trueProb >= 0.55) {
+        score += 25 // Asian Over 2.0 / 3.0 (with refund protection)
+      }
+      if (isTeamGoals && trueProb >= 0.60) {
+        score += 25 // Individual Team Over 0.5 / 1.5 Goals
+      }
+      if (is1X2 && trueProb >= 0.55 && odds >= 1.25) {
+        score += 25 // Match winner (Straight Win)
+      }
+      if (isDC && trueProb >= 0.68) {
+        score += 24 // Double Chance 1X / X2
+      }
+      if (isOver0_5 && trueProb >= 0.75) {
+        score += 24 // Over 0.5 Goals
+      }
+      if (isBTTS && trueProb >= 0.52) {
+        score += 24 // Both teams to score (GG)
+      }
+      if (isOver2_5 && trueProb >= 0.52) {
+        score += 24 // Over 2.5 Goals
+      }
+      if (isCorners && trueProb >= 0.60) {
+        score += 23 // Corners Over (Over 7.5, 8.5, 9.5)
+      }
+      if (isAsianHandicap && trueProb >= 0.55) {
+        score += 23 // Asian Handicap (+1.5, -0.5, etc.)
+      }
     }
 
-    // Opta verification bonus & trap penalty
+    // Statistical verification bonus & trap penalty
     if (hasOpta) {
-      score += 12 // Grounded in real Opta match & league statistics
-      if (edge >= 0.03) score += 16 // Strong positive edge over bookmaker price
+      score += 12
+      if (edge >= 0.03) score += 16
       else if (edge >= 0) score += 8
       if (pick.optaStats?.trapWarning) score -= 22
     }
@@ -577,7 +588,16 @@ export function analyzeFixtureIndependently(
   ]
   if (best.pick.optaStats) {
     const o = best.pick.optaStats
-    evidence.push(`Opta Metrics: Total xG ${o.projectedTotalXg ?? '—'}, Projected Corners ${o.projectedCorners ?? '—'}, Form ${o.homeFormStr} vs ${o.awayFormStr}.`)
+    if (best.pick.sport === 'basketball') {
+      const formPart = (o.homeFormStr && o.awayFormStr) ? `, Form ${o.homeFormStr} vs ${o.awayFormStr}` : ''
+      evidence.push(`Match Facts: Projected Total ${o.projectedTotalXg ?? '—'} pts${formPart}.`)
+    } else {
+      const parts: string[] = []
+      if (o.projectedTotalXg != null) parts.push(`Expected Goals ${o.projectedTotalXg}`)
+      if (o.projectedCorners != null) parts.push(`Projected Corners ${o.projectedCorners}`)
+      if (o.homeFormStr && o.awayFormStr) parts.push(`Form ${o.homeFormStr} vs ${o.awayFormStr}`)
+      evidence.push(parts.length > 0 ? `Match Facts: ${parts.join(', ')}.` : `Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`)
+    }
     if (o.h2hSummary) evidence.push(`H2H Record: ${o.h2hSummary}.`)
   } else {
     evidence.push(`Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`)
@@ -585,7 +605,7 @@ export function analyzeFixtureIndependently(
 
   const riskFlags: string[] = []
   if (best.pick.optaStats?.trapWarning) {
-    riskFlags.push(`Opta Alert: ${best.pick.optaStats.trapWarning}`)
+    riskFlags.push(`Risk Alert: ${best.pick.optaStats.trapWarning}`)
   }
   if (best.pick.optaStats?.missingPlayersSample && best.pick.optaStats.missingPlayersSample.length > 0) {
     riskFlags.push(`Unavailable: ${best.pick.optaStats.missingPlayersSample.slice(0, 3).join(', ')}`)
@@ -597,7 +617,7 @@ export function analyzeFixtureIndependently(
     riskFlags.push('Higher decimal odds introduces single-match variance.')
   }
   if (riskFlags.length === 0) {
-    riskFlags.push('Verified clean against Opta regression traps.')
+    riskFlags.push('Verified clean against statistical variance traps.')
   }
 
 

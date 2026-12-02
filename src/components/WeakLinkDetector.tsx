@@ -27,7 +27,7 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
       </div>
 
       <p className="text-xs text-[#71807a] leading-relaxed">
-        Opta flagged these games as risky or overpriced for an accumulator. Removing them—or swapping to a safer option using <strong>Change Market</strong>—protects your slip.
+        Our analysis flagged these games as risky or overpriced for an accumulator. Removing them—or swapping to a safer option using <strong>Change Market</strong>—protects your slip.
       </p>
 
       <div className="space-y-2.5">
@@ -45,7 +45,7 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
                   <h4 className="font-extrabold text-[#16201c] text-sm">{drop.matchLabel}</h4>
                   {drop.hasOptaData === false && (
                     <span className="pill text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                      No Live Opta Data
+                      Limited Team Stats
                     </span>
                   )}
                 </div>
@@ -54,7 +54,7 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
                   <span className="text-[#84918a]">·</span>
                   <span className="font-mono text-[#71807a]">
                     {drop.hasOptaData === false
-                      ? 'Opta coverage unavailable'
+                      ? 'Odds-only risk estimate'
                       : `Profit Edge: ${drop.ev >= 0 ? `+${Math.round(drop.ev * 100)}%` : `${Math.round(drop.ev * 100)}%`}`}
                   </span>
                 </div>

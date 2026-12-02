@@ -56,7 +56,7 @@ export const DashboardPanel = ({ }: Props) => {
             })
             if (data.fetchedAt) setFeedFetchedAt(data.fetchedAt)
             if (data.picks.length === 0) {
-              setFeedError('No matches with live Opta data are available for today right now.')
+              setFeedError('No qualified upcoming matches are available right now.')
             }
             setLoading(false)
             return
@@ -64,10 +64,10 @@ export const DashboardPanel = ({ }: Props) => {
         }
       }
       setLivePicks([])
-      setFeedError('Could not connect to live SportyBet & Opta feed. Click Retry to sync.')
+      setFeedError('Could not connect to live SportyBet & stats feed. Click Retry to sync.')
     } catch {
       setLivePicks([])
-      setFeedError('Unable to reach live Opta analysis feed.')
+      setFeedError('Unable to reach live match analysis feed.')
     } finally {
       setLoading(false)
     }
@@ -95,8 +95,8 @@ export const DashboardPanel = ({ }: Props) => {
 
   // Format the feed timestamp for the live badge
   const feedLabel = feedFetchedAt
-    ? `Opta synced ${new Date(feedFetchedAt).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })} · ${optaTelemetry.fixtures} matches`
-    : 'OPTA LIVE FOOTBALL FEED'
+    ? `Synced ${new Date(feedFetchedAt).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })} · ${optaTelemetry.fixtures} matches`
+    : 'LIVE FOOTBALL & BASKETBALL FEED'
 
   return (
     <div className="space-y-7 pb-12 animate-in fade-in duration-200">
@@ -110,13 +110,13 @@ export const DashboardPanel = ({ }: Props) => {
 
         <div className="relative z-10 max-w-[620px] space-y-3.5">
           <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#b4d4bd]">
-            Opta Football Analysis + Live SportyBet Odds
+            Data-Backed Sports Analysis + Live SportyBet Odds
           </div>
           <h2 className="text-3xl sm:text-[38px] font-extrabold tracking-[-2.3px] leading-[1.13] text-white m-0">
             Smart picks.<br />Fewer busted slips.
           </h2>
           <p className="text-xs sm:text-[14px] text-[#c7d8cc] max-w-[490px] leading-relaxed m-0 pb-2">
-            Every recommendation is backed by live Opta team form, expected goals, and SportyBet markets—if a game has no real data, we skip it completely.
+            Every recommendation is backed by live standings, recent form, scoring projections, and SportyBet market consensus—covering Football &amp; Basketball in the Builder and all sports in Ticket Audit.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -125,7 +125,7 @@ export const DashboardPanel = ({ }: Props) => {
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[9px] bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-extrabold text-xs transition-all shadow-xs cursor-pointer"
             >
               <i className="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
-              <span>Build Opta Ticket</span>
+              <span>Build Smart Ticket</span>
             </Link>
             <Link
               to="/audit"
@@ -186,13 +186,13 @@ export const DashboardPanel = ({ }: Props) => {
         </div>
       </section>
 
-      {/* ── Content Grid: Today's Top Opta Picks + Slip Check ─────────── */}
+      {/* ── Content Grid: Today's Top Picks + Slip Check ─────────── */}
       <section className="grid grid-cols-1 lg:grid-cols-[1.45fr_0.9fr] gap-6">
-        {/* Left Column: Today's Top Opta Picks */}
+        {/* Left Column: Today's Top Verified Picks */}
         <div className="space-y-3.5">
           <div className="flex items-baseline justify-between">
             <h3 className="text-base font-extrabold tracking-[-0.5px] text-[#16201c] m-0">
-              Today’s top Opta-verified picks
+              Today’s top verified picks
             </h3>
             <Link
               to="/builder"
@@ -206,7 +206,7 @@ export const DashboardPanel = ({ }: Props) => {
             {loading ? (
               <div className="p-8 text-center text-xs font-mono text-[#71807a]">
                 <i className="fa-solid fa-circle-notch fa-spin mr-2 text-[#183b2d]"></i>
-                Checking SportyBet matches against live Opta data…
+                Analyzing live SportyBet Football &amp; Basketball lines…
               </div>
             ) : feedError || livePicks.length === 0 ? (
               <div className="p-8 text-center space-y-3">
@@ -214,13 +214,13 @@ export const DashboardPanel = ({ }: Props) => {
                   <i className="fa-solid fa-triangle-exclamation text-sm"></i>
                 </div>
                 <p className="text-xs text-[#52615b] max-w-sm mx-auto leading-relaxed">
-                  {feedError || 'No live Opta-verified matches available right now. We never display unverified or placeholder picks.'}
+                  {feedError || 'No qualified verified matches available right now. We never display placeholder picks.'}
                 </p>
                 <button
                   onClick={fetchDashboardData}
                   className="chip font-bold text-xs cursor-pointer"
                 >
-                  <i className="fa-solid fa-rotate-right mr-1.5"></i>Retry Opta Sync
+                  <i className="fa-solid fa-rotate-right mr-1.5"></i>Retry Sync
                 </button>
               </div>
             ) : (
@@ -238,7 +238,7 @@ export const DashboardPanel = ({ }: Props) => {
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="font-mono text-[10px] uppercase text-[#85918b]">
-                        {pick.country || 'Football'} · {pick.league || 'League'} · {pick.kickoff || 'Today'}
+                        {pick.sport === 'basketball' ? 'Basketball' : (pick.country || 'Football')} · {pick.league || 'League'} · {pick.kickoff || 'Today'}
                       </div>
                       <div className="font-extrabold text-[14px] tracking-[-0.25px] text-[#16201c] truncate">
                         {pick.homeTeam} <span className="text-[#a2aca6] font-normal text-xs">vs</span> {pick.awayTeam}
@@ -248,7 +248,7 @@ export const DashboardPanel = ({ }: Props) => {
                       </div>
                       <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-[#52615b] pt-0.5">
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Opta Win Chance: <b>{Math.round(prob * 100)}%</b>
+                          Win Chance: <b>{Math.round(prob * 100)}%</b>
                         </span>
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
                           Bookie Odds Say: <b>{Math.round(impliedProb * 100)}%</b>
@@ -279,7 +279,7 @@ export const DashboardPanel = ({ }: Props) => {
             )}
 
             <div className="p-3 bg-[#f7f8f4] text-[10px] text-[#71807a] leading-relaxed">
-              <strong className="text-[#16201c]">Strict Opta Policy:</strong> Only matches with verified live Opta team stats appear here{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} matches without data were automatically skipped today)` : ''}. Football always carries upset risk—stake responsibly.
+              <strong className="text-[#16201c]">Data Integrity Standard:</strong> Recommendations combine live league standings, team form, and vig-free SportyBet odds calibration{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} unverified matches were excluded)` : ''}. Always stake responsibly.
             </div>
           </div>
         </div>
@@ -330,14 +330,14 @@ export const DashboardPanel = ({ }: Props) => {
                 <b className="font-mono text-[11px] text-[#16201c] font-bold">{avgLegsPerSlip}</b>
               </div>
               <div className="flex justify-between items-center py-2.5">
-                <span className="text-[#52615b]">Opta-checked games</span>
+                <span className="text-[#52615b]">Data-checked games</span>
                 <b className="font-mono text-[11px] text-[#15966a] font-bold">
                   {allSavedLegs.length > 0 ? `${optaBackedLegs}/${allSavedLegs.length}` : '—'}
                 </b>
               </div>
               <div className="flex justify-between items-center py-2.5">
-                <span className="text-[#52615b]">Data fallback rule</span>
-                <b className="font-mono text-[11px] text-[#15966a] font-bold">OPTA ONLY</b>
+                <span className="text-[#52615b]">Audit sport coverage</span>
+                <b className="font-mono text-[11px] text-[#15966a] font-bold">ALL SPORTS</b>
               </div>
             </div>
 

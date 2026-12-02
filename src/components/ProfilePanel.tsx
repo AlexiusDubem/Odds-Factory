@@ -142,7 +142,7 @@ export const ProfilePanel = () => {
               Platform Command Center
             </h3>
             <p className="text-xs text-[#b4d4bd] font-medium">
-              Monitor active users, live Opta telemetry, dropped picks, and send announcements.
+              Monitor active users, live feed health, flagged traps, and send announcements.
             </p>
           </div>
 
@@ -207,8 +207,8 @@ export const ProfilePanel = () => {
             </div>
 
             <div className="flex justify-between items-center text-xs font-bold text-zinc-600">
-              <span>Sport Focus</span>
-              <span className="text-blue-600 font-black">Football Only (SportyBet)</span>
+              <span>Sport Coverage</span>
+              <span className="text-blue-600 font-black">Football &amp; Basketball (Builder) · All Sports (Audit)</span>
             </div>
           </div>
         </div>
@@ -228,9 +228,9 @@ export const ProfilePanel = () => {
               </span>
             </div>
             <div className="flex items-center justify-between p-2.5 bg-zinc-50 rounded-xl border border-zinc-200/60">
-              <span className="text-zinc-700">Live Opta Data Check</span>
+              <span className="text-zinc-700">Live Stats &amp; Odds Audit</span>
               <span className="text-emerald-700 font-bold flex items-center gap-1">
-                <i className="fa-solid fa-check text-[10px]"></i> Strict No-Guessing
+                <i className="fa-solid fa-check text-[10px]"></i> Active
               </span>
             </div>
             <div className="flex items-center justify-between p-2.5 bg-zinc-50 rounded-xl border border-zinc-200/60">
