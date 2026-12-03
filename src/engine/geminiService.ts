@@ -64,7 +64,7 @@ export async function fetchLiveMatchIntelligence(
           if (data.hasRealData === false) {
             return {
               hasRealData: false,
-              message: data.message || `No live Opta data available for ${pick.homeTeam} vs ${pick.awayTeam}.`,
+              message: data.message || `Live team table stats are currently unavailable for ${pick.homeTeam} vs ${pick.awayTeam}.`,
               homeForm: [],
               awayForm: [],
               homeFormSummary: '',
@@ -145,9 +145,13 @@ export async function batchGenerateEvidenceRationales(
             homeTeam: p.homeTeam,
             awayTeam: p.awayTeam,
             league: p.league,
+            sport: p.sport || 'football',
             market: p.market,
+            marketName: p.marketName,
             odds: p.odds,
             probability: p.probability,
+            modelRationale: p.modelRationale,
+            optaStats: p.optaStats || null,
           })),
         }),
       })

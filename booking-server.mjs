@@ -626,135 +626,21 @@ Be brutally honest. Use emojis. Format beautifully with headers and bullet point
     return
   }
 
-  // ── POST /match-intelligence — Real Match Intelligence & Real Stats (Strict No-Fallback) ──
+  // ── POST /match-intelligence — Delegate directly to /api/match-intelligence ──
   if (req.method === 'POST' && (req.url === '/match-intelligence' || req.url === '/api/match-intelligence')) {
-    try {
-      const { homeTeam = '', awayTeam = '', league = '', market = '', odds = 1.5 } = await readBody(req)
-      console.log(`🧠 [Match Intelligence] Analyzing ${homeTeam} vs ${awayTeam} (${league})…`)
-
-      const realStats = await getLiveMatchStats(homeTeam, awayTeam, league)
-      if (!realStats || !realStats.hasRealData) {
-        res.writeHead(200)
-        res.end(JSON.stringify({
-          success: true,
-          hasRealData: false,
-          message: realStats?.message || `Live team stats unavailable for ${homeTeam} vs ${awayTeam}.`,
-          intelligence: null,
-        }))
-        return
-      }
-
-      const numOdds = parseFloat(odds) || 1.5
-      const homeFav = (realStats.home.rank || 99) < (realStats.away.rank || 99) || numOdds < 1.90
-      const isStraightWin = market.toLowerCase().includes('1x2') || market.toLowerCase().includes('winner') || market.toLowerCase().includes('win')
-
-      const intelligence = {
-        homeForm: realStats.home.form,
-        awayForm: realStats.away.form,
-        homeFormSummary: `${realStats.home.team} (${realStats.home.rank ? `Rank #${realStats.home.rank}, ` : ''}${realStats.home.record}) averages ${realStats.home.avgGoalsScored} xG scored and ${realStats.home.avgGoalsConceded} xGA conceded per match.`,
-        awayFormSummary: `${realStats.away.team} (${realStats.away.rank ? `Rank #${realStats.away.rank}, ` : ''}${realStats.away.record}) averages ${realStats.away.avgGoalsScored} xG scored and ${realStats.away.avgGoalsConceded} xGA conceded per match.`,
-        h2hSummary: realStats.optaDetails?.h2hSummary || `${realStats.home.team} vs ${realStats.away.team} (${league}): Combined projected match total is ${realStats.expectedGoals} goals.`,
-        expectedGoals: realStats.expectedGoals,
-        cornersPerGame: realStats.cornersPerGame,
-        bttsRate: realStats.bttsRate,
-        cleanSheetRate: realStats.cleanSheetRate,
-        cardsPerGame: realStats.cardsPerGame,
-        tacticalDynamic: `${homeFav ? `${realStats.home.team} attacking transition advantage` : 'Balanced competitive matchup'} in ${league}.`,
-        aiEvidenceRationale: `${realStats.home.team} (${realStats.home.avgGoalsScored} xG/match, Form ${realStats.home.form.join('-')}) vs ${realStats.away.team} (${realStats.away.avgGoalsScored} xG/match, Form ${realStats.away.form.join('-')}): ${realStats.expectedGoals} expected match goals support ${market} @${numOdds.toFixed(2)}.`,
-        bestAlternativeMarket: isStraightWin && numOdds > 1.70 ? 'Double Chance (1X)' : 'Over 8.5 Total Corners',
-        alternativeRationale: `${realStats.home.team}'s home record and ${realStats.expectedGoals} match xG provide high safety margin.`,
-      }
-
-      res.writeHead(200)
-      res.end(JSON.stringify({ success: true, intelligence }))
-    } catch (err) {
-      console.error('Match-intelligence error:', err.message)
-      res.writeHead(200)
-      res.end(JSON.stringify({ success: false, error: err.message }))
-    }
+    await delegateToVercelHandler('./api/match-intelligence.js', req, res, await readBody(req).catch(() => ({})))
     return
   }
 
-  // ── POST /batch-rationales — Generate real evidence-backed proof for all ticket legs ──
+  // ── POST /chat — Interactive Odds Factory AI Chat Assistant ──
+  if (req.method === 'POST' && (req.url === '/chat' || req.url === '/api/chat')) {
+    await delegateToVercelHandler('./api/chat.js', req, res, await readBody(req).catch(() => ({})))
+    return
+  }
+
+  // ── POST /batch-rationales — Delegate directly to /api/batch-rationales ──
   if (req.method === 'POST' && (req.url === '/batch-rationales' || req.url === '/api/batch-rationales')) {
-    try {
-      const { picks = [] } = await readBody(req)
-      if (!Array.isArray(picks) || picks.length === 0) {
-        throw new Error('No picks provided')
-      }
-
-      console.log(`🧠 [Batch Rationales] Synthesizing proof for ${picks.length} legs via Statistical Narrator…`)
-
-      const rationales = {}
-      for (const p of picks) {
-        try {
-          const numOdds = parseFloat(p.odds) || 1.30
-          const prob = parseFloat(p.probability) || 0.78
-          const impliedProb = Number((1 / numOdds).toFixed(4))
-          const edge = Number((prob - impliedProb).toFixed(4))
-          const ev = Number((prob * numOdds - 1).toFixed(4))
-          const stats = await getLiveMatchStats(p.homeTeam, p.awayTeam, p.league)
-          if (!stats || !stats.hasRealData) {
-            rationales[p.id] = `Live team stats unavailable for ${p.homeTeam} vs ${p.awayTeam}.`
-            continue
-          }
-
-          const structuredPayload = {
-            request_id: p.id,
-            status: 'ELIGIBLE',
-            fixture: {
-              home: p.homeTeam,
-              away: p.awayTeam,
-              competition: p.league,
-            },
-            selection: {
-              market: p.market,
-              decimal_odds: numOdds,
-              market_implied_probability: impliedProb,
-              model_probability: prob,
-              expected_value: ev,
-              edge,
-            },
-            model: {
-              name: 'dixon_coles_v2',
-              methodology: 'Team Form, Expected Goals, Home/Away Splits & Poisson Score Matrix',
-              calibrated: true,
-            },
-            evidence: [
-              `${stats.home.team} averages ${stats.home.avgGoalsScored} xG/match; ${stats.away.team} concedes ${stats.away.avgGoalsConceded} xGA/match.`,
-              `Combined projected expected goals calculated at ${stats.expectedGoals}.`,
-            ],
-            risk_flags: [],
-            data_quality: {
-              freshness_minutes: 2,
-              completeness_score: 0.95,
-            },
-          }
-
-          let narrativeText = ''
-          try {
-            const prompt = `Explain the following statistical prediction using plain punter English and only the supplied stats: ${JSON.stringify(structuredPayload)}`
-            const geminiRaw = await callGemini(prompt, process.env.GEMINI_API_KEY, true, GEMINI_SYSTEM_INSTRUCTION)
-            const parsed = JSON.parse(geminiRaw)
-            const validated = validateNarratorOutput(parsed, 'ELIGIBLE')
-            narrativeText = `${validated.headline}: ${validated.summary}`
-          } catch {
-            narrativeText = `${stats.home.team} (${stats.home.avgGoalsScored} xG/match, Form: ${stats.home.form.join('-')}) vs ${stats.away.team} (${stats.away.avgGoalsScored} xG/match, Form: ${stats.away.form.join('-')}): ${stats.expectedGoals} expected goals support ${p.market} (${Math.round(prob * 100)}% calibrated win chance).`
-          }
-
-          rationales[p.id] = narrativeText
-        } catch {
-          rationales[p.id] = `Live team stats unavailable for ${p.homeTeam} vs ${p.awayTeam}.`
-        }
-      }
-
-      res.writeHead(200)
-      res.end(JSON.stringify({ success: true, rationales }))
-    } catch (err) {
-      console.error('Batch-rationales error:', err.message)
-      res.writeHead(200)
-      res.end(JSON.stringify({ success: false, error: err.message, rationales: {} }))
-    }
+    await delegateToVercelHandler('./api/batch-rationales.js', req, res, await readBody(req).catch(() => ({})))
     return
   }
 

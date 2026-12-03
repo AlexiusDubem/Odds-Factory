@@ -5,6 +5,7 @@
  */
 
 import { getLiveMatchStats } from './real-sports-stats.js'
+import { callGemini } from './gemini-client.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -35,7 +36,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       hasRealData: false,
-      message: realStats?.message || `No live Opta data found for ${homeTeam} vs ${awayTeam}.`,
+      message: realStats?.message || `Live team stats are currently unavailable for ${homeTeam} vs ${awayTeam}.`,
       intelligence: null,
     })
   }
@@ -83,7 +84,22 @@ Return ONLY a raw JSON object with this exact structure:
   "alternativeRationale": "concise explanation of why this alternative provides superior statistical safety or value"
 }`
 
-  // ── Strategy 1: OpenAI (Primary) ──────────────────────────────────────────
+  // ── Strategy 1: Google Gemini Pro Plan (Primary) ──────────────────────────
+  const geminiIntel = await callGemini({
+    prompt,
+    systemInstruction: 'You are Odds Factory Sports Intelligence Engine. Never mention "Opta". Always return valid JSON.',
+    json: true,
+    temperature: 0.2,
+    maxOutputTokens: 2048,
+    timeoutMs: 9000,
+  })
+  if (geminiIntel && typeof geminiIntel === 'object') {
+    geminiIntel.homeForm = realStats.home.form
+    geminiIntel.awayForm = realStats.away.form
+    return res.status(200).json({ success: true, intelligence: geminiIntel })
+  }
+
+  // ── Strategy 2: OpenAI (Optional Secondary Fallback) ──────────────────────
   const openaiKey = process.env.OPENAI_API_KEY
   if (openaiKey) {
     try {
@@ -98,13 +114,14 @@ Return ONLY a raw JSON object with this exact structure:
           messages: [
             {
               role: 'system',
-              content: 'You are Odds Factory Neural Intelligence Engine. Always respond in valid JSON.',
+              content: 'You are Odds Factory Neural Intelligence Engine. Never mention "Opta". Always respond in valid JSON.',
             },
             { role: 'user', content: prompt },
           ],
           response_format: { type: 'json_object' },
           temperature: 0.2,
         }),
+        signal: AbortSignal.timeout(8000),
       })
 
       if (resp.ok) {
@@ -122,64 +139,28 @@ Return ONLY a raw JSON object with this exact structure:
     }
   }
 
-  // ── Strategy 2: Google Gemini (Fallback) ──────────────────────────────────
-  const geminiKey = process.env.GEMINI_API_KEY
-  if (geminiKey) {
-    const models = ['gemini-flash-latest']
-    for (const model of models) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-goog-api-key': geminiKey,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 2048,
-              response_mime_type: 'application/json',
-            },
-          }),
-        })
-
-        if (!resp.ok) continue
-        const data = await resp.json()
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
-        if (text) {
-          const intelligence = JSON.parse(text)
-          intelligence.homeForm = realStats.home.form
-          intelligence.awayForm = realStats.away.form
-          return res.status(200).json({ success: true, intelligence })
-        }
-      } catch {
-        // Continue
-      }
-    }
-  }
-
   // ── Strategy 3: Grounded Verified Sports Stats (Zero-Degradation Engine) ────
   const numOdds = parseFloat(odds) || 1.5
   const homeFav = realStats.home.rank < realStats.away.rank || numOdds < 1.90
   const isStraightWin = market.toLowerCase().includes('1x2') || market.toLowerCase().includes('winner') || market.toLowerCase().includes('win')
 
+  const hRankText = realStats.home.rank ? `Rank #${realStats.home.rank}, ` : ''
+  const aRankText = realStats.away.rank ? `Rank #${realStats.away.rank}, ` : ''
   const intelligence = {
     homeForm: realStats.home.form,
     awayForm: realStats.away.form,
-    homeFormSummary: `${realStats.home.team} (Rank #${realStats.home.rank}, ${realStats.home.points} pts, ${realStats.home.record}) averages ${realStats.home.avgGoalsScored} goals scored and ${realStats.home.avgGoalsConceded} conceded per match.`,
-    awayFormSummary: `${realStats.away.team} (Rank #${realStats.away.rank}, ${realStats.away.points} pts, ${realStats.away.record}) averages ${realStats.away.avgGoalsScored} goals scored and ${realStats.away.avgGoalsConceded} conceded per match.`,
-    h2hSummary: `${realStats.home.team} holds a ${realStats.home.goalDiff >= realStats.away.goalDiff ? '+' : ''}${realStats.home.goalDiff - realStats.away.goalDiff} goal differential advantage over ${realStats.away.team} in ${league}.`,
+    homeFormSummary: `${realStats.home.team} (${hRankText}${realStats.home.points ? `${realStats.home.points} pts, ` : ''}${realStats.home.record}) averages ${realStats.home.avgGoalsScored} goals scored and ${realStats.home.avgGoalsConceded} conceded per match.`,
+    awayFormSummary: `${realStats.away.team} (${aRankText}${realStats.away.points ? `${realStats.away.points} pts, ` : ''}${realStats.away.record}) averages ${realStats.away.avgGoalsScored} goals scored and ${realStats.away.avgGoalsConceded} conceded per match.`,
+    h2hSummary: `${realStats.home.team} holds a ${realStats.home.goalDiff >= realStats.away.goalDiff ? '+' : ''}${realStats.home.goalDiff - realStats.away.goalDiff} goal differential edge vs ${realStats.away.team} in ${league}.`,
     expectedGoals: realStats.expectedGoals,
     cornersPerGame: realStats.cornersPerGame,
     bttsRate: realStats.bttsRate,
     cleanSheetRate: realStats.cleanSheetRate,
     cardsPerGame: realStats.cardsPerGame,
     tacticalDynamic: `${homeFav ? `${realStats.home.team} attacking transition advantage` : 'Balanced competitive matchup'} in ${league}.`,
-    aiEvidenceRationale: `${realStats.home.team} (Rank #${realStats.home.rank}, ${realStats.home.points} pts) vs ${realStats.away.team} (Rank #${realStats.away.rank}, ${realStats.away.points} pts): ${realStats.home.team}'s ${realStats.home.avgGoalsScored} GF/match and ${realStats.away.team}'s ${realStats.away.avgGoalsConceded} concessions reinforce ${market} @${numOdds.toFixed(2)}.`,
-    bestAlternativeMarket: isStraightWin && numOdds > 1.70 ? 'Double Chance (1X)' : 'Over 8.5 Total Corners',
-    alternativeRationale: `${realStats.home.team}'s home record and ${realStats.expectedGoals} match xG provide high safety margin.`,
+    aiEvidenceRationale: `${realStats.home.team} (${hRankText}${realStats.home.avgGoalsScored} GF/match) vs ${realStats.away.team} (${aRankText}${realStats.away.avgGoalsScored} GF/match, ${realStats.away.avgGoalsConceded} GA/match) support ${market} @${numOdds.toFixed(2)}.`,
+    bestAlternativeMarket: isStraightWin && numOdds > 1.70 ? 'Double Chance (1X)' : 'Over 1.5 Goals',
+    alternativeRationale: `${realStats.home.team}'s scoring profile and ${realStats.expectedGoals} projected match goals offer a steadier cushion.`,
   }
 
   return res.status(200).json({ success: true, intelligence })

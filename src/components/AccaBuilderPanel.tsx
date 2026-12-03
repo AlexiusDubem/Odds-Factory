@@ -14,6 +14,7 @@ import {
 import {
   analyzeFixtureIndependently,
   assembleTargetOddsTicket,
+  isMarketFamilyAllowed,
   type FixtureAnalysisResult,
   type TargetOddsAssemblyResult
 } from '../engine/fixtureAnalyzer'
@@ -330,6 +331,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       const pSport = (p.sport || 'football').toLowerCase()
       if (sportFilter !== 'all' && pSport !== sportFilter) continue
       if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
+      if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies)) continue
       if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
       fixtureMap.get(p.eventId)!.push(p)
     }
@@ -356,31 +358,45 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
     const surprisePicks: DailySurePick[] = []
     const legCount = punterDna.targetProfile === 'safe' ? 4 : punterDna.targetProfile === 'daring' ? 8 : 5
-    const seenFamilies = new Set<string>()
+    const familyCounts: Record<string, number> = {}
+    const explicitFamilies = selectedMarketFamilies.includes('ALL') ? [] : selectedMarketFamilies
 
-    // Select diverse candidates across different fixtures and market families
-    for (const group of sortedGroups) {
-      if (surprisePicks.length >= legCount) break
-      if (surprisePicks.some(sp => sp.eventId === group[0]?.eventId)) continue
+    // Round-robin mix cleanly across user-selected market families (or diverse core families when ALL)
+    let pass = 0
+    while (surprisePicks.length < legCount && pass < legCount * 2) {
+      let addedThisPass = false
+      const targetFam = explicitFamilies.length > 0 ? explicitFamilies[pass % explicitFamilies.length] : null
 
-      const candidates = [
-        group.find(p => p.marketId === '60100' && p.odds <= 1.85),
-        group.find(p => p.marketId === '1' && p.odds >= 1.25 && p.odds <= 1.75),
-        group.find(p => p.marketId === '10' && p.odds >= 1.22 && p.odds <= 1.65),
-        group.find(p => (p.badgeLabel?.includes('Asian Over') || p.market.toLowerCase().includes('asian over')) && p.odds >= 1.20 && p.odds <= 1.95),
-        group.find(p => (p.badgeLabel?.includes('Team Goals') || p.marketFamily === 'team_goals' || p.marketId === '19' || p.marketId === '20') && p.odds >= 1.20 && p.odds <= 1.85),
-        group.find(p => p.market.includes('Over 1.5') && p.odds >= 1.20),
-        group.find(p => p.market.includes('Over 2.5') && p.odds >= 1.40 && p.odds <= 2.20),
-        group.find(p => p.marketFamily === 'corners' && p.odds >= 1.25 && p.odds <= 1.70),
-        group.find(p => p.marketFamily === 'btts' && p.odds >= 1.35 && p.odds <= 1.80),
-        group[0]
-      ].filter(Boolean) as DailySurePick[]
+      for (const group of sortedGroups) {
+        if (surprisePicks.length >= legCount) break
+        if (surprisePicks.some(sp => sp.eventId === group[0]?.eventId)) continue
 
-      const bestDiverse = candidates.find(c => !seenFamilies.has(c.marketFamily || 'other')) || candidates[0]
-      if (bestDiverse && !surprisePicks.some(sp => sp.eventId === bestDiverse.eventId)) {
-        seenFamilies.add(bestDiverse.marketFamily || 'other')
-        surprisePicks.push(bestDiverse)
+        const rankedGroup = [...group]
+          .filter(p => p.odds >= 1.15 && p.odds <= 2.35 && !p.optaStats?.trapWarning)
+          .sort((a, b) => (b.probability || 0) - (a.probability || 0))
+        if (rankedGroup.length === 0) continue
+
+        let pickChoice: DailySurePick | undefined
+        if (targetFam) {
+          pickChoice = rankedGroup.find(p => isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [targetFam]))
+        } else {
+          // ALL mode: prioritize under-represented smart core families for genuine variety
+          pickChoice =
+            rankedGroup.find(p => (familyCounts[p.marketFamily || 'other'] || 0) === 0) ||
+            rankedGroup.find(p => (familyCounts[p.marketFamily || 'other'] || 0) < 2) ||
+            rankedGroup[0]
+        }
+
+        if (pickChoice) {
+          const fam = pickChoice.marketFamily || 'other'
+          familyCounts[fam] = (familyCounts[fam] || 0) + 1
+          surprisePicks.push(pickChoice)
+          addedThisPass = true
+          if (targetFam) break
+        }
       }
+      if (!addedThisPass && !targetFam) break
+      pass++
     }
 
     if (surprisePicks.length > 0) {
@@ -412,8 +428,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       for (const pick of allLivePicks) {
         const pSport = (pick.sport || 'football').toLowerCase()
         if (sportFilter !== 'all' && pSport !== sportFilter) continue
-        // Competition filter
+        // Strict competition & user market family filter enforcement
         if (!isMatchInSelectedCompetitions(pick.league, pick.tournamentId)) continue
+        if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies)) continue
 
         if (!fixtureMap.has(pick.eventId)) {
           fixtureMap.set(pick.eventId, [])
@@ -512,50 +529,128 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           }
         })
 
-      // ── Step 5: Enforce Market Diversity (Max 2 picks per market family) ─────
-      if (finalPicks.length > 2) {
-        const familyCounts: Record<string, number> = {}
-        const diverse: DailySurePick[] = []
-        const deferred: DailySurePick[] = []
-
-        for (const p of finalPicks) {
-          const fam = p.marketFamily || 'other'
-          if ((familyCounts[fam] || 0) < 2) {
-            familyCounts[fam] = (familyCounts[fam] || 0) + 1
-            diverse.push(p)
-          } else {
-            deferred.push(p)
+      // ── Step 5: Intelligent Market Mixing ──────────────────────────────────
+      // Case A: User selected 2+ specific markets (e.g. 1X2 + Corners) -> Round-robin mix cleanly across ALL selected markets
+      // Case B: User clicked ALL Markets -> Balanced mix across smart core families (no repetitive spam)
+      const explicitFamilies = selectedMarketFamilies.includes('ALL') ? [] : selectedMarketFamilies
+      if (finalPicks.length >= 2) {
+        if (explicitFamilies.length >= 2) {
+          // Ensure every chosen family is represented via Round-Robin
+          const mixed: DailySurePick[] = [...finalPicks]
+          const getTargetCounts = (arr: DailySurePick[]) => {
+            const c: Record<string, number> = {}
+            for (const x of arr) {
+              const fam = x.marketFamily || 'other'
+              c[fam] = (c[fam] || 0) + 1
+            }
+            return c
           }
-        }
+          // Try swapping over-represented slots with missing selected families from each match's own candidate book
+          const counts = getTargetCounts(mixed)
+          const minDesired = Math.max(1, Math.floor(mixed.length / explicitFamilies.length))
+          for (const wantedFam of explicitFamilies) {
+            if ((counts[wantedFam] || 0) >= minDesired) continue
+            for (let idx = mixed.length - 1; idx >= 0; idx--) {
+              if ((counts[wantedFam] || 0) >= minDesired) break
+              const cur = mixed[idx]
+              const curFam = cur.marketFamily || 'other'
+              if (curFam === wantedFam || (counts[curFam] || 0) <= minDesired) continue
 
-        // Search for under-represented families from unused fixtures
-        if (diverse.length < finalPicks.length) {
-          for (const f of evaluatedFixtures) {
-            if (diverse.length >= finalPicks.length) break
-            if (diverse.some(dp => dp.eventId === f.fixtureId)) continue
-
-            if (f.chosenMarket?.rawPick) {
-              const fam = f.chosenMarket.marketFamily || 'other'
-              if ((familyCounts[fam] || 0) < 2) {
-                familyCounts[fam] = (familyCounts[fam] || 0) + 1
-                diverse.push(f.chosenMarket.rawPick)
+              // Check if THIS match has a qualified candidate inside wantedFam
+              const evBook = fixtureMap.get(cur.eventId) || []
+              const cand = evBook
+                .filter(p =>
+                  isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [wantedFam]) &&
+                  p.odds >= risk.minOdds * 0.88 &&
+                  p.odds <= risk.maxOdds * 1.18 &&
+                  (p.probability || 0) >= risk.minProb * 0.88 &&
+                  !p.optaStats?.trapWarning
+                )
+                .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
+              if (cand) {
+                counts[curFam]--
+                counts[wantedFam] = (counts[wantedFam] || 0) + 1
+                mixed[idx] = cand
               }
             }
           }
-        }
+          finalPicks = mixed
+        } else if (explicitFamilies.length === 0) {
+          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'basketball_winner', 'basketball_totals', 'basketball_spread'])
+          const maxCore = Math.max(3, Math.ceil(finalPicks.length * 0.36))
+          const maxNiche = 2
+          const familyCounts: Record<string, number> = {}
+          const diverse: DailySurePick[] = []
+          const deferred: DailySurePick[] = []
 
-        while (diverse.length < finalPicks.length && deferred.length > 0) {
-          diverse.push(deferred.shift()!)
-        }
+          for (const p of finalPicks) {
+            const fam = p.marketFamily || 'other'
+            const cap = coreFamilies.has(fam) ? maxCore : maxNiche
+            if ((familyCounts[fam] || 0) < cap) {
+              familyCounts[fam] = (familyCounts[fam] || 0) + 1
+              diverse.push(p)
+            } else {
+              // Before deferring, try picking an under-represented core market ON THIS SAME FIXTURE!
+              const evBook = fixtureMap.get(p.eventId) || []
+              const altOnSameMatch = evBook
+                .filter(c =>
+                  (c.marketFamily || 'other') !== fam &&
+                  coreFamilies.has(c.marketFamily || 'other') &&
+                  (familyCounts[c.marketFamily || 'other'] || 0) < maxCore &&
+                  c.odds >= risk.minOdds * 0.90 &&
+                  c.odds <= risk.maxOdds * 1.12 &&
+                  (c.probability || 0) >= risk.minProb * 0.92 &&
+                  !c.optaStats?.trapWarning
+                )
+                .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
+              if (altOnSameMatch) {
+                const afam = altOnSameMatch.marketFamily || 'other'
+                familyCounts[afam] = (familyCounts[afam] || 0) + 1
+                diverse.push(altOnSameMatch)
+              } else {
+                deferred.push(p)
+              }
+            }
+          }
 
-        finalPicks = diverse
+          if (diverse.length < finalPicks.length) {
+            for (const f of evaluatedFixtures) {
+              if (diverse.length >= finalPicks.length) break
+              if (diverse.some(dp => dp.eventId === f.fixtureId)) continue
+              if (f.chosenMarket?.rawPick) {
+                const fam = f.chosenMarket.marketFamily || 'other'
+                const cap = coreFamilies.has(fam) ? maxCore : maxNiche
+                if ((familyCounts[fam] || 0) < cap) {
+                  familyCounts[fam] = (familyCounts[fam] || 0) + 1
+                  diverse.push({
+                    ...f.chosenMarket.rawPick,
+                    market: f.chosenMarket.selection,
+                    marketName: f.chosenMarket.sportyBetMarketName,
+                    odds: f.chosenMarket.decimalOdds,
+                    probability: f.chosenMarket.modelProbability,
+                    confidenceScore: Math.round(f.chosenMarket.modelProbability * 100),
+                    ev: f.chosenMarket.ev,
+                    edge: f.chosenMarket.edge,
+                    modelRationale: f.reason,
+                  })
+                }
+              }
+            }
+          }
+
+          while (diverse.length < finalPicks.length && deferred.length > 0) {
+            diverse.push(deferred.shift()!)
+          }
+
+          finalPicks = diverse
+        }
       }
 
       // Pre-compute AI evidence rationales before showing ticket
       if (finalPicks.length > 0) {
         try {
           const timeoutPromise = new Promise<Record<string, string>>((resolve) =>
-            setTimeout(() => resolve({}), 3500)
+            setTimeout(() => resolve({}), 8000)
           )
           const rationales = await Promise.race([
             batchGenerateEvidenceRationales(finalPicks),
@@ -758,17 +853,17 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   const handleCopySummary = async () => {
     const lines = [
-      `ODDS FACTORY BANKER ACCA (${todayDateString.toUpperCase()})`,
-      `Total Odds: ${combinedOdds.toFixed(2)}x • Model Survival: ${survivalProbability}%`,
+      `ODDS FACTORY ${currentRisk.label.toUpperCase()} ACCA (${todayDateString.toUpperCase()})`,
+      `Total Odds: ${combinedOdds.toFixed(2)}x • Win Chance: ${survivalProbability}%`,
       `Stake: ₦${stake.toLocaleString()} • Return: ₦${potentialReturn.toLocaleString()}`,
       bookingCode ? `SportyBet Booking Code: ${bookingCode}` : '',
       '',
       ...chosenPicks.map(
         (p, i) =>
-          `${i + 1}. ${p.matchLabel} (${p.league})\n   Selection: ${p.market} @${p.odds.toFixed(2)} (${p.kickoff})\n   Why: ${p.modelRationale || 'Form and tactical superiority'}`
+          `${i + 1}. ${p.matchLabel} (${p.league})\n   Selection: ${p.market} @${p.odds.toFixed(2)} (${p.kickoff})\n   Why: ${p.modelRationale || 'Statistical matchup advantage and pricing support'}`
       ),
       '',
-      'Generated with Odds Factory AI',
+      'Generated with Odds Factory',
     ]
       .filter(Boolean)
       .join('\n')
@@ -1014,15 +1109,32 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
           return (
             <>
-              <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
-                <div className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+              <div className="space-y-2.5 pt-2 border-t border-[#e3e9e5]">
+                <div className="flex items-center justify-between text-xs font-bold text-[#35483f] flex-wrap gap-2">
                   <span className="flex items-center gap-1.5">
                     <i className="fa-solid fa-layer-group text-[#183b2d]" />
-                    <span>Available SportyBet Markets (Live Discovery)</span>
+                    <span>Choose Markets (Live Discovery)</span>
                   </span>
-                  <span className="font-mono text-[10px] text-[#183b2d] font-bold">
-                    {selectedMarketFamilies.includes('ALL') ? `All ${visibleMarkets.length || ''} Market Types Active` : `${selectedMarketFamilies.length} Market Types Selected`}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      selectedMarketFamilies.includes('ALL')
+                        ? 'bg-[#eef5f0] text-[#183b2d]'
+                        : 'bg-[#183b2d] text-[#dfff46]'
+                    }`}>
+                      {selectedMarketFamilies.includes('ALL')
+                        ? `All ${visibleMarkets.length || ''} Markets (Auto-Mix)`
+                        : `Strict: ${selectedMarketFamilies.length} Selected`}
+                    </span>
+                    {!selectedMarketFamilies.includes('ALL') && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMarketFamily('ALL')}
+                        className="text-[10px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <button
@@ -1030,13 +1142,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     onClick={() => handleToggleMarketFamily('ALL')}
                     className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                       selectedMarketFamilies.includes('ALL')
-                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
-                        : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                        : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                     }`}
                   >
-                    <i className="fa-solid fa-layer-group text-[10px]" />
-                    <span>ALL Markets</span>
-                    <span className={`text-[9px] font-mono px-1.5 rounded ${selectedMarketFamilies.includes('ALL') ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                    <i className={`fa-solid ${selectedMarketFamilies.includes('ALL') ? 'fa-circle-check text-[#dfff46]' : 'fa-layer-group text-zinc-400'} text-[11px]`} />
+                    <span>ALL Markets (Auto-Mix)</span>
+                    <span className={`text-[9px] font-mono px-1.5 rounded ${selectedMarketFamilies.includes('ALL') ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-100 text-zinc-500'}`}>
                       {visibleSportPicks.length}
                     </span>
                   </button>
@@ -1050,13 +1162,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         title={`${mkt.desc} (${(mkt.examples || []).join(', ')})`}
                         className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                           isSelected
-                            ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
-                            : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                            ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                            : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                         }`}
                       >
+                        <i className={`fa-solid ${isSelected ? 'fa-square-check text-[#dfff46]' : 'fa-square text-zinc-300'} text-[11px]`} />
                         <span>{mkt.label}</span>
-                        <span className={`text-[9px] font-mono px-1.5 rounded ${isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
-                          {mkt.fixtureCount} matches
+                        <span className={`text-[9px] font-mono px-1.5 rounded ${isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-100 text-zinc-500'}`}>
+                          {mkt.fixtureCount}
                         </span>
                       </button>
                     )
@@ -1065,15 +1178,30 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
 
               {/* 3. Dynamic Competition Filter (100% Dynamic from live book) */}
-              <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
-                <div className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+              <div className="space-y-2.5 pt-2 border-t border-[#e3e9e5]">
+                <div className="flex items-center justify-between text-xs font-bold text-[#35483f] flex-wrap gap-2">
                   <span className="flex items-center gap-1.5">
                     <i className="fa-solid fa-trophy text-amber-500" />
-                    <span>Competitions Active in Selected Slate</span>
+                    <span>Competitions in Selected Slate</span>
                   </span>
-                  <span className="font-mono text-[10px] text-[#183b2d] font-bold">
-                    {selectedCompetitions.includes('ALL') ? 'All Active Leagues' : `${selectedCompetitions.length} Leagues Selected`}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      selectedCompetitions.includes('ALL')
+                        ? 'bg-[#eef5f0] text-[#183b2d]'
+                        : 'bg-[#183b2d] text-[#dfff46]'
+                    }`}>
+                      {selectedCompetitions.includes('ALL') ? 'All Active Leagues' : `${selectedCompetitions.length} League${selectedCompetitions.length > 1 ? 's' : ''} Active`}
+                    </span>
+                    {!selectedCompetitions.includes('ALL') && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCompetition('ALL')}
+                        className="text-[10px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap max-h-48 overflow-y-auto no-scrollbar">
                   <button
@@ -1081,11 +1209,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     onClick={() => handleToggleCompetition('ALL')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                       selectedCompetitions.includes('ALL')
-                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
-                        : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                        : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                     }`}
                   >
-                    <i className="fa-solid fa-earth-africa text-xs" />
+                    <i className={`fa-solid ${selectedCompetitions.includes('ALL') ? 'fa-circle-check text-[#dfff46]' : 'fa-earth-africa text-zinc-400'} text-xs`} />
                     <span>All Active Leagues</span>
                   </button>
                   {visibleComps.map((comp) => {
@@ -1097,18 +1225,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         onClick={() => handleToggleCompetition(comp.id)}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                           isSelected
-                            ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs'
-                            : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
+                            ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                            : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                         }`}
                       >
-                        <i className="fa-solid fa-trophy text-amber-500 text-xs" />
+                        <i className={`fa-solid ${isSelected ? 'fa-square-check text-[#dfff46]' : 'fa-trophy text-amber-500/80'} text-xs`} />
                         <span>{comp.name}</span>
-                        <span className={`text-[9px] font-mono px-1 rounded ${isSelected ? 'bg-white/20 text-[#dfff46]' : 'bg-zinc-200 text-zinc-600'}`}>
+                        <span className={`text-[9px] font-mono px-1 rounded ${isSelected ? 'bg-white/20 text-[#dfff46]' : 'bg-zinc-100 text-zinc-500'}`}>
                           {comp.eventCount}
                         </span>
-                        {isSelected && (
-                          <i className="fa-solid fa-check text-[9px] text-[#dfff46] ml-0.5" />
-                        )}
                       </button>
                     )
                   })}
@@ -1249,7 +1374,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     }`}>
                       {r.tag}
                     </span>
-                    <i className={`${r.icon} ${isSelected ? 'text-[#dfff46]' : r.color} text-sm`} />
+                    <span className="flex items-center gap-1.5">
+                      {isSelected && (
+                        <span className="text-[9px] font-mono font-extrabold text-[#dfff46] uppercase">ACTIVE ✓</span>
+                      )}
+                      <i className={`${r.icon} ${isSelected ? 'text-[#dfff46]' : r.color} text-sm`} />
+                    </span>
                   </div>
                   <div className="font-black text-sm">{r.label}</div>
                   <p className={`text-[11px] leading-relaxed ${isSelected ? 'text-[#c7d8cc]' : 'text-zinc-500'}`}>
@@ -1258,6 +1388,82 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                 </button>
               )
             })}
+          </div>
+        </div>
+
+        {/* Active Setup Summary Strip — Clear view of what is chosen or not */}
+        <div className="p-3.5 rounded-xl bg-[#f4f8f5] border border-[#cde0d4] space-y-2">
+          <div className="flex items-center justify-between flex-wrap gap-2 text-[11px]">
+            <span className="font-extrabold text-[#183b2d] flex items-center gap-1.5">
+              <i className="fa-solid fa-sliders text-emerald-700" />
+              <span>Your Active Filter Summary</span>
+            </span>
+            {(sportFilter !== 'all' || !selectedMarketFamilies.includes('ALL') || !selectedCompetitions.includes('ALL')) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSportFilter('all')
+                  setSelectedMarketFamilies(['ALL'])
+                  setSelectedCompetitions(['ALL'])
+                }}
+                className="text-[10px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+              >
+                Reset All Filters
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+            <span className="px-2.5 py-1 rounded-lg bg-[#183b2d] text-[#dfff46] font-bold">
+              Sport: {sportFilter === 'all' ? 'Football + Basketball' : sportFilter === 'football' ? 'Football Only' : 'Basketball Only'}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
+              Slate: {dateOptions.find((d) => d.id === duration)?.label || duration}
+            </span>
+            {selectedMarketFamilies.includes('ALL') ? (
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-bold border border-emerald-200">
+                Markets: ALL (Balanced Mix)
+              </span>
+            ) : (
+              selectedMarketFamilies.map((mfId) => {
+                const label = discoveredMarkets.find((m) => m.id === mfId)?.label || mfId.replace(/_/g, ' ')
+                return (
+                  <button
+                    key={mfId}
+                    type="button"
+                    onClick={() => handleToggleMarketFamily(mfId)}
+                    title="Click to remove this market filter"
+                    className="px-2.5 py-1 rounded-lg bg-[#183b2d] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#234f3d]"
+                  >
+                    <span>Market: {label}</span>
+                    <i className="fa-solid fa-xmark text-[9px] text-[#dfff46]" />
+                  </button>
+                )
+              })
+            )}
+            {selectedCompetitions.includes('ALL') ? (
+              <span className="px-2.5 py-1 rounded-lg bg-white border border-[#d6e3db] text-[#33463c] font-semibold">
+                Leagues: All
+              </span>
+            ) : (
+              selectedCompetitions.map((cid) => {
+                const cname = discoveredCompetitions.find((c) => c.id === cid || c.name === cid)?.name || cid
+                return (
+                  <button
+                    key={cid}
+                    type="button"
+                    onClick={() => handleToggleCompetition(cid)}
+                    title="Click to remove this league"
+                    className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 border border-amber-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{cname}</span>
+                    <i className="fa-solid fa-xmark text-[9px]" />
+                  </button>
+                )
+              })
+            )}
+            <span className="px-2.5 py-1 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
+              Risk: {currentRisk.label} · {useTargetOdds ? `~${targetOdds}x Target` : `${numGames} Games`}
+            </span>
           </div>
         </div>
 

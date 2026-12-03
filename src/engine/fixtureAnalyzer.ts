@@ -5,8 +5,8 @@ export function buildFootballPunditRationale(
   awayTeam: string,
   league: string
 ): string {
-  // Prefer live scraped Opta rationale if already computed from genuine Opta stats
-  if (pick.optaStats && pick.modelRationale && pick.modelRationale.includes('Opta')) {
+  // Prefer computed data-backed rationale if already supplied cleanly
+  if (pick.optaStats && pick.modelRationale && pick.modelRationale.trim().length > 20 && !/opta/i.test(pick.modelRationale)) {
     return pick.modelRationale
   }
 
@@ -16,8 +16,11 @@ export function buildFootballPunditRationale(
 
   if (pick.optaStats) {
     const o = pick.optaStats
-    const insight = o.optaInsights && o.optaInsights[0] ? ` Opta Fact: ${o.optaInsights[0]}.` : ''
-    return `Opta Data: ${homeTeam} (${o.homeXgPerGame ?? '—'} xG/g, Form ${o.homeFormStr ?? 'N/A'}) vs ${awayTeam} (${o.awayXgPerGame ?? '—'} xG/g, Form ${o.awayFormStr ?? 'N/A'}) — ${pick.market} @${oddsStr}.${insight}`
+    const formPart = o.homeFormStr && o.homeFormStr !== 'N/A' && o.awayFormStr && o.awayFormStr !== 'N/A'
+      ? `, Form ${o.homeFormStr} vs ${o.awayFormStr}`
+      : ''
+    const insight = o.optaInsights && o.optaInsights[0] ? ` Key Fact: ${o.optaInsights[0]}.` : ''
+    return `Match Facts: ${homeTeam} (${o.homeXgPerGame ?? '—'} GF/g) vs ${awayTeam} (${o.awayXgPerGame ?? '—'} GF/g${formPart}) — ${pick.market} @${oddsStr}.${insight}`
   }
 
   if (mLower.includes('asian over') || (pick.specifier && (pick.specifier === 'total=2' || pick.specifier === 'total=3'))) {
@@ -135,7 +138,7 @@ export interface TargetOddsAssemblyResult {
  * Checks if a market belongs to any of the user's allowed families or SportyBet categories.
  */
 export function isMarketFamilyAllowed(marketFamily: string, marketName: string, allowedFamilies: string[]): boolean {
-  if (allowedFamilies.includes('ALL') || allowedFamilies.length === 0) return true
+  if (allowedFamilies.includes('ALL') || allowedFamilies.includes('all') || allowedFamilies.length === 0) return true
 
   const famLower = (marketFamily || '').toLowerCase()
   const nameLower = (marketName || '').toLowerCase()
@@ -144,104 +147,28 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
     const a = allowed.toLowerCase()
     if (a === 'all') return true
 
-    // Direct family match (supports all dynamically discovered market families)
-    if (famLower === a) {
-      return true
+    // Direct strict family match (prevents e.g. selecting 'match_result' + 'corners' from leaking Goals/1UP/Double Chance!)
+    if (famLower) {
+      if (famLower === a) return true
+      // Explicitly allow standard aliases ONLY when mapped accurately to that category
+      if (a === 'main' && (famLower === 'match_result' || famLower === 'double_chance' || famLower === 'early_payout')) return true
+      if ((a === 'half' || a === 'intervals_halves') && (famLower === 'halves' || famLower === 'intervals_halves')) return true
+      if (a === 'team' && (famLower === 'team_goals' || famLower === 'cleansheet')) return true
+      if ((a === 'booking' || a === 'cards') && famLower === 'cards_bookings') return true
+      continue
     }
 
-    // SportyBet "MAIN" category: 1X2, Double Chance, DNB, 1-UP, 2-UP
-    if ((a === 'main' || a === 'match_result') && (
-      famLower === 'match_result' || famLower === 'double_chance' || famLower === 'early_payout' || famLower === 'dnb' ||
-      nameLower.includes('1x2') || nameLower.includes('winner') || nameLower.includes('2-up') || nameLower.includes('1up') ||
-      nameLower.includes('double chance') || nameLower.includes('draw no bet')
-    )) {
-      return true
-    }
-
-    // SportyBet "EARLY_PAYOUT" (1UP / 2UP)
-    if (a === 'early_payout' && (famLower === 'early_payout' || nameLower.includes('1up') || nameLower.includes('2up') || nameLower.includes('2-up'))) {
-      return true
-    }
-
-    // SportyBet "DOUBLE_CHANCE"
-    if (a === 'double_chance' && (famLower === 'double_chance' || nameLower.includes('double chance'))) {
-      return true
-    }
-
-    // SportyBet "COMBOS"
-    if (a === 'combos' && (famLower === 'combos' || nameLower.includes('&'))) {
-      return true
-    }
-
-    // SportyBet "HALVES"
-    if ((a === 'halves' || a === 'half' || a === 'intervals_halves') && (
-      famLower === 'halves' || famLower === 'intervals_halves' || nameLower.includes('half')
-    )) {
-      return true
-    }
-
-    // SportyBet "GOALS" category: Over/Under, BTTS/GG, Total Goals
-    if ((a === 'goals' || a === 'btts') && (
-      famLower === 'goals' || famLower === 'btts' ||
-      nameLower.includes('over') || nameLower.includes('under') || nameLower.includes('goal') ||
-      nameLower.includes('btts') || nameLower.includes('gg') || nameLower.includes('both teams')
-    )) {
-      return true
-    }
-
-    // SportyBet "CORNERS" category
-    if (a === 'corners' && (famLower === 'corners' || nameLower.includes('corner'))) {
-      return true
-    }
-
-    // SportyBet "HALF" category
-    if ((a === 'half' || a === 'intervals_halves') && (
-      famLower === 'intervals_halves' || nameLower.includes('half') || nameLower.includes('interval')
-    )) {
-      return true
-    }
-
-    // SportyBet "TEAM" category
-    if ((a === 'team' || a === 'team_goals' || a === 'cleansheet') && (
-      famLower === 'team_goals' || famLower === 'cleansheet' ||
-      nameLower.includes('team') || nameLower.includes('home over') || nameLower.includes('away over') || nameLower.includes('clean sheet')
-    )) {
-      return true
-    }
-
-    // SportyBet "SPECIAL" category: 2-UP, Multi-Goals, Combos, Asian Handicap
-    if (a === 'special' && (
-      nameLower.includes('2-up') || nameLower.includes('2up') || nameLower.includes('special') ||
-      nameLower.includes('combo') || nameLower.includes('multi') || famLower === 'handicap' || nameLower.includes('handicap')
-    )) {
-      return true
-    }
-
-    // SportyBet "MATCH" category: Result Combos, Margins
-    if (a === 'match' && (
-      famLower === 'match_result' || nameLower.includes('1x2') || nameLower.includes('margin') || nameLower.includes('combo')
-    )) {
-      return true
-    }
-
-    // SportyBet "BOOKING" category: Cards
-    if ((a === 'booking' || a === 'cards_bookings') && (
-      famLower === 'cards_bookings' || nameLower.includes('card') || nameLower.includes('booking')
-    )) {
-      return true
-    }
-
-    // SportyBet "MINUTES" category: 15-minute / time intervals
-    if ((a === 'minutes' || a === 'intervals_halves') && (
-      famLower === 'intervals_halves' || nameLower.includes('minute') || nameLower.includes('before') || nameLower.includes('interval')
-    )) {
-      return true
-    }
-
-    // Direct matches
-    if (famLower === a || nameLower.includes(a)) {
-      return true
-    }
+    // Fallback keyword matching only when marketFamily is unlabelled
+    if (a === 'match_result' && (nameLower === '1x2' || nameLower === 'draw no bet' || nameLower === 'winner') && !nameLower.includes('&') && !nameLower.includes('half')) return true
+    if (a === 'early_payout' && (nameLower.includes('1up') || nameLower.includes('2up') || nameLower.includes('2-up'))) return true
+    if (a === 'double_chance' && nameLower.includes('double chance')) return true
+    if (a === 'combos' && (nameLower.includes('&') || nameLower.includes('combo'))) return true
+    if ((a === 'halves' || a === 'half' || a === 'intervals_halves') && nameLower.includes('half')) return true
+    if (a === 'goals' && (nameLower.includes('over/under') || nameLower.includes('multigoals') || nameLower.includes('total goals')) && !nameLower.includes('corner')) return true
+    if (a === 'btts' && (nameLower.includes('btts') || nameLower.includes('gg/ng') || nameLower.includes('both teams'))) return true
+    if (a === 'corners' && nameLower.includes('corner')) return true
+    if ((a === 'team' || a === 'team_goals') && (nameLower.includes('team') || nameLower.includes('clean sheet'))) return true
+    if (a === 'handicap' && nameLower.includes('handicap')) return true
   }
 
   return false
@@ -422,84 +349,93 @@ export function analyzeFixtureIndependently(
     const isTeamGoals = pick.marketFamily === 'team_goals' || (nameLower.includes('over/under') && (nameLower.includes(pick.homeTeam.toLowerCase()) || nameLower.includes(pick.awayTeam.toLowerCase())))
     const isBTTS = pick.marketFamily === 'btts' || mLower.includes('btts') || mLower.includes('gg') || nameLower.includes('gg')
     const isCorners = (pick.marketFamily as string) === 'corners' || nameLower.includes('corner')
+    const isHighTeamGoals = isTeamGoals && (nameLower.includes('2.5') || outcomeLower.includes('2.5') || nameLower.includes('3.5') || outcomeLower.includes('3.5') || (pick.specifier || '').includes('2.5') || (pick.specifier || '').includes('3.5'))
+    const isSafeTeamGoals = isTeamGoals && !isHighTeamGoals && !nameLower.includes('1h') && !nameLower.includes('2h') && !mLower.includes('1st half') && !mLower.includes('2nd half')
+    const is1HOrTeamCorners = isCorners && (nameLower.includes('1h') || nameLower.includes('1st half') || nameLower.includes('team corner') || pick.marketId === '177' || pick.marketId === '900300' || pick.marketId === '900301' || pick.marketId === '900302' || pick.marketId === '900303')
+    const isWeirdCombo = pick.marketId === '860' || pick.marketId === '862' || pick.marketId === '1179' || nameLower.includes(' or gg') || nameLower.includes('1st half result or')
+    const isHalfProp = pick.marketFamily === 'halves' || nameLower.includes('1st half') || nameLower.includes('2nd half') || mLower.includes('1h ') || mLower.includes('2h ')
     const isAsianHandicap = (pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')
     const isBasketballWinner = isBasketball && ((pick.marketFamily as string) === 'basketball_winner' || nameLower.includes('winner'))
     const isBasketballTotals = isBasketball && ((pick.marketFamily as string) === 'basketball_totals' || nameLower.includes('total') || mLower.includes('over') || mLower.includes('under'))
     const isBasketballSpread = isBasketball && ((pick.marketFamily as string) === 'basketball_spread' || nameLower.includes('handicap'))
 
     // Base score: Calibrated Probability (0-100) + Edge bonus
-    let score = (trueProb * 80) + Math.max(0, edge) * 45 + Math.max(0, ev) * 35
+    let score = (trueProb * 85) + Math.max(0, edge) * 40 + Math.max(0, ev) * 28
 
     // Sweet spot of solid punter odds (1.20 to 1.85)
     if (odds >= 1.25 && odds <= 1.75) {
-      score += 20
-    } else if (odds >= 1.15) {
-      score += 15
+      score += 18
+    } else if (odds >= 1.15 && odds <= 1.25) {
+      score += 12
+    } else if (odds > 2.25) {
+      score -= 10
     }
 
-    // ── Boost for High-Confidence Core & Advanced Punter Markets ───────────────
+    // ── Boost for High-Confidence Core & Smart Punter Markets ──────────────────
     if (isBasketball) {
-      if (isBasketballWinner && trueProb >= 0.58) score += 26
+      if (isBasketballWinner && trueProb >= 0.58) score += 28
       if (isBasketballSpread && trueProb >= 0.56) score += 25
       if (isBasketballTotals && trueProb >= 0.56) score += 25
-      if ((pick.marketFamily as string) === 'basketball_team_totals' && trueProb >= 0.56) score += 23
+      if ((pick.marketFamily as string) === 'basketball_team_totals' && trueProb >= 0.56) score += 20
     } else {
-      if (is1UP && trueProb >= 0.62) {
-        score += 26 // 1UP Early Payout
+      if (is1UP && trueProb >= 0.64) {
+        score += 30 // 1UP Early Payout (highest conviction early cashout edge)
       }
-      if (is2UP && trueProb >= 0.52) {
-        score += 26 // 1X2 2UP Early Payout
+      if (isOver1_5 && trueProb >= 0.66) {
+        score += 29 // Over 1.5 Goals
       }
-      if (isCombo && trueProb >= 0.55) {
-        score += 25 // Double Chance + Over 1.5, 1X2 + Over 1.5, etc.
+      if (isDC && trueProb >= 0.70) {
+        score += 28 // Double Chance 1X / X2
       }
-      if (isWinEitherHalf && trueProb >= 0.56) {
-        score += 25 // Win Either Half
+      if (is2UP && trueProb >= 0.54) {
+        score += 28 // 1X2 2UP Early Payout
       }
-      if (isMultigoals && trueProb >= 0.62) {
-        score += 25 // Multigoals 1-3, 2-4, 2-5
+      if (is1X2 && trueProb >= 0.58 && odds >= 1.22 && odds <= 2.15) {
+        score += 26 // Clear Favorite Straight Win
       }
-      if (isOver1_5 && trueProb >= 0.65) {
-        score += 26 // Over 1.5 Goals
+      if (isSafeTeamGoals && trueProb >= 0.62) {
+        score += 24 // Team Over 0.5 / 1.5 Goals only
       }
-      if (isAsianOver && trueProb >= 0.55) {
-        score += 25 // Asian Over 2.0 / 3.0 (with refund protection)
+      if (isAsianOver && trueProb >= 0.58) {
+        score += 23 // Asian Over 2.0 (with refund protection)
       }
-      if (isTeamGoals && trueProb >= 0.60) {
-        score += 25 // Individual Team Over 0.5 / 1.5 Goals
+      if (isBTTS && trueProb >= 0.54) {
+        score += 21 // Both teams to score (GG)
       }
-      if (is1X2 && trueProb >= 0.55 && odds >= 1.25) {
-        score += 25 // Match winner (Straight Win)
+      if (isOver2_5 && trueProb >= 0.54) {
+        score += 20 // Over 2.5 Goals
       }
-      if (isDC && trueProb >= 0.68) {
-        score += 24 // Double Chance 1X / X2
+      if (isCombo && !isWeirdCombo && trueProb >= 0.58) {
+        score += 19 // Clean Double Chance + Over 1.5, etc.
       }
-      if (isOver0_5 && trueProb >= 0.75) {
-        score += 24 // Over 0.5 Goals
+      if (isAsianHandicap && trueProb >= 0.58) {
+        score += 19 // Asian Handicap
       }
-      if (isBTTS && trueProb >= 0.52) {
-        score += 24 // Both teams to score (GG)
+      if (isOver0_5 && trueProb >= 0.78) {
+        score += 18 // Over 0.5 Goals
       }
-      if (isOver2_5 && trueProb >= 0.52) {
-        score += 24 // Over 2.5 Goals
+      if (isMultigoals && !isHalfProp && trueProb >= 0.64) {
+        score += 16 // Full-match Multigoals
       }
-      if (isCorners && trueProb >= 0.60) {
-        score += 23 // Corners Over (Over 7.5, 8.5, 9.5)
+      if (isCorners && !is1HOrTeamCorners && trueProb >= 0.64) {
+        score += 13 // Full-Match Total Corners Over 7.5 / 8.5 only as secondary option
       }
-      if (isAsianHandicap && trueProb >= 0.55) {
-        score += 23 // Asian Handicap (+1.5, -0.5, etc.)
-      }
+
+      // Deprioritize noisy/high-variance niche props unless explicitly requested via market filter
+      if (is1HOrTeamCorners) score -= 18
+      if (isWeirdCombo) score -= 20
+      if (isHalfProp) score -= 12
+      if (isWinEitherHalf) score -= 8
+      if (isHighTeamGoals) score -= 24 // Never spam Team Over 2.5+ inside Banker / Balanced slips
     }
 
     // Statistical verification bonus & trap penalty
     if (hasOpta) {
       score += 12
-      if (edge >= 0.03) score += 16
-      else if (edge >= 0) score += 8
-      if (pick.optaStats?.trapWarning) score -= 22
+      if (edge >= 0.03) score += 14
+      else if (edge >= 0) score += 6
+      if (pick.optaStats?.trapWarning) score -= 28
     }
-
-
 
     evaluated.push({
       pick,
@@ -517,9 +453,9 @@ export function analyzeFixtureIndependently(
 
   if (qualified.length === 0) {
     const nearMiss = [...evaluated]
-      .filter(e => e.pick.odds >= minOdds * 0.9 && e.pick.odds <= maxOdds * 1.2)
+      .filter(e => e.pick.odds >= minOdds * 0.9 && e.pick.odds <= maxOdds * 1.08 && !e.pick.optaStats?.trapWarning)
       .sort((a, b) => b.calcProb - a.calcProb)[0]
-    if (nearMiss && nearMiss.calcProb >= minProb * 0.82) {
+    if (nearMiss && nearMiss.calcProb >= minProb * 0.90) {
       nearMiss.reasonNotChosen = undefined
       qualified.push(nearMiss)
     }
@@ -527,9 +463,9 @@ export function analyzeFixtureIndependently(
 
   if (qualified.length === 0) {
     const fallback = [...evaluated]
-      .filter(e => e.pick.odds >= minOdds && e.pick.odds <= maxOdds)
-      .sort((a, b) => b.calcProb - a.calcProb)[0]
-    if (fallback) {
+      .filter(e => e.pick.odds >= minOdds && e.pick.odds <= maxOdds && !e.pick.optaStats?.trapWarning)
+      .sort((a, b) => b.score - a.score)[0]
+    if (fallback && fallback.calcProb >= Math.max(0.45, minProb * 0.85)) {
       fallback.reasonNotChosen = undefined
       qualified.push(fallback)
     }

@@ -74,7 +74,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
         `${idx + 1}. ${leg.matchLabel} — ${leg.market} @${Number(leg.odds).toFixed(2)}`
       ),
       '',
-      'Generated with Odds Factory AI'
+      'Generated with Odds Factory'
     ]
     const text = lines.join('\n')
     navigator.clipboard.writeText(text).then(() => {

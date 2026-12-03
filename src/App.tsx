@@ -10,6 +10,7 @@ import { DashboardPanel } from './components/DashboardPanel'
 import { ProfilePanel } from './components/ProfilePanel'
 import { ControlPanel } from './components/ControlPanel'
 import { AccaBuilderPanel } from './components/AccaBuilderPanel'
+import { ChatAssistantPanel } from './components/ChatAssistantPanel'
 import { auth, db, isFirebaseConfigured } from './config/firebase'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import type { User } from 'firebase/auth'
@@ -312,6 +313,10 @@ function App() {
               <span className="icon-slot"><i className="fa-solid fa-magnifying-glass-chart"></i></span>
               Audit a slip
             </NavLink>
+            <NavLink to="/chat" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span className="icon-slot"><i className="fa-solid fa-comments text-emerald-700"></i></span>
+              AI Chat
+            </NavLink>
 
             <div className="nav-label">Library</div>
             <NavLink to="/history" className={({ isActive }) => (isActive ? 'active' : '')}>
@@ -372,6 +377,13 @@ function App() {
             </div>
             <div className="actions">
               <NotificationCenter />
+              <button
+                onClick={() => navigate('/chat')}
+                className="px-3 py-2 rounded-lg border border-[#d6e0d9] bg-white hover:bg-[#eef5f0] text-[#183b2d] font-bold text-xs cursor-pointer flex items-center gap-1.5"
+              >
+                <i className="fa-solid fa-comments text-emerald-700" />
+                <span className="hidden sm:inline">AI Chat</span>
+              </button>
               <button onClick={() => navigate('/builder')} className="primary-btn">
                 <i>✦</i> <span>Build a slip</span>
               </button>
@@ -382,6 +394,7 @@ function App() {
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPanel />} />
             <Route path="/builder" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
+            <Route path="/chat" element={<ChatAssistantPanel onSendToAudit={handleSendToAudit} />} />
             <Route
               path="/audit"
               element={
@@ -426,6 +439,10 @@ function App() {
         <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
           <i className="fa-solid fa-magnifying-glass-chart"></i>
           <span>Audit</span>
+        </NavLink>
+        <NavLink to="/chat" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <i className="fa-solid fa-comments"></i>
+          <span>Chat</span>
         </NavLink>
         <NavLink to="/history" className={({ isActive }) => (isActive ? 'active' : '')}>
           <i className="fa-regular fa-clock"></i>

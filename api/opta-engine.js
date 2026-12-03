@@ -23,6 +23,7 @@ const cache = {
   leagueData: new Map(),     // leagueId -> { ts, data }
   matchDetails: new Map(),   // matchId -> { ts, data }
   espnStandings: new Map(),  // leagueCode -> { ts, teams }
+  espnTeamForm: new Map(),   // `${leagueCode}-${teamId}` -> { ts, form }
 }
 
 const MATCH_DAY_TTL = 15 * 60 * 1000
@@ -99,7 +100,7 @@ function getDistinctiveTokens(name = '') {
   return norm.split(' ').filter((w) => w.length >= 3 && !GENERIC_TOKENS.has(w))
 }
 
-function teamsMatch(sbName = '', fmName = '', fmShort = '') {
+export function teamsMatch(sbName = '', fmName = '', fmShort = '') {
   const sNorm = normalizeTeamName(sbName)
   const fNorm = normalizeTeamName(fmName)
   const fsNorm = normalizeTeamName(fmShort)
@@ -499,7 +500,7 @@ async function getEspnStandings(leagueName = '') {
   const cached = cache.espnStandings.get(mapping.code)
   if (cached && now - cached.ts < LEAGUE_TTL) return cached.teams
 
-  const json = await fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/soccer/${mapping.code}/standings`, 4500)
+  const json = await fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/soccer/${mapping.code}/standings`, 3000)
   if (!json) return cached?.teams || []
 
   const entries = (json.children || []).flatMap((c) => c.standings?.entries || [])
@@ -512,6 +513,8 @@ async function getEspnStandings(leagueName = '') {
     const gfPg = gf / gp
     const gaPg = ga / gp
     return {
+      espnId: e.team?.id ? String(e.team.id) : null,
+      leagueCode: mapping.code,
       name: e.team?.displayName || '',
       shortName: e.team?.shortDisplayName || e.team?.abbreviation || '',
       rank: parseInt(s.rank || '0', 10),
@@ -613,6 +616,74 @@ function formStringToStats(formStr = '', recordStr = '') {
     bttsRate: 0.48,
     recordStr,
   }
+}
+
+async function getEspnTeamRecentForm(leagueCode, teamId, teamName = '') {
+  if (!leagueCode || !teamId) return null
+  const key = `${leagueCode}-${teamId}`
+  const now = Date.now()
+  const cached = cache.espnTeamForm.get(key)
+  if (cached && now - cached.ts < LEAGUE_TTL) return cached.form
+
+  const json = await fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/soccer/${leagueCode}/teams/${teamId}/schedule`, 3500)
+  if (!json || !Array.isArray(json.events)) return cached?.form || null
+
+  const completed = json.events
+    .filter((ev) => ev.competitions?.[0]?.status?.type?.completed)
+    .slice(-5)
+
+  if (completed.length === 0) return null
+
+  const letters = []
+  let wins = 0, draws = 0, losses = 0
+  let totalGf = 0, totalGa = 0
+  let over15 = 0, over25 = 0, btts = 0
+  let scoredIn = 0, twoPlusScored = 0, cleanSheets = 0
+
+  for (const ev of completed) {
+    const comp = ev.competitions?.[0]
+    const mine = comp?.competitors?.find((c) => String(c.team?.id) === String(teamId))
+    const opp = comp?.competitors?.find((c) => String(c.team?.id) !== String(teamId))
+    if (!mine || !opp) continue
+    const gf = Number(mine.score?.value ?? mine.score ?? 0)
+    const ga = Number(opp.score?.value ?? opp.score ?? 0)
+    if (isNaN(gf) || isNaN(ga)) continue
+
+    totalGf += gf
+    totalGa += ga
+    if (gf > ga) { letters.push('W'); wins++ }
+    else if (gf === ga) { letters.push('D'); draws++ }
+    else { letters.push('L'); losses++ }
+
+    if (gf + ga >= 2) over15++
+    if (gf + ga >= 3) over25++
+    if (gf >= 1 && ga >= 1) btts++
+    if (gf >= 1) scoredIn++
+    if (gf >= 2) twoPlusScored++
+    if (ga === 0) cleanSheets++
+  }
+
+  const n = Math.max(1, letters.length)
+  const form = {
+    letters,
+    wins,
+    draws,
+    losses,
+    playedCount: n,
+    totalGf,
+    totalGa,
+    gfPerGame: totalGf / n,
+    gaPerGame: totalGa / n,
+    over1_5Rate: over15 / n,
+    over2_5Rate: over25 / n,
+    bttsRate: btts / n,
+    scoredInCount: scoredIn,
+    twoPlusGoalsCount: twoPlusScored,
+    cleanSheetCount: cleanSheets,
+    summary: `${wins}W-${draws}D-${losses}L in last ${n} (${totalGf} scored, ${totalGa} conceded)`,
+  }
+  cache.espnTeamForm.set(key, { ts: now, form })
+  return form
 }
 
 // ── 5. Dixon-Coles Bivariate Poisson Math Engine ──────────────────────────────
@@ -888,9 +959,11 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     homeOver0_5,
     homeOver1_5,
     homeOver2_5,
+    homeOver3_5: Math.max(0.02, homeOver2_5 * 0.40),
     awayOver0_5,
     awayOver1_5,
     awayOver2_5,
+    awayOver3_5: Math.max(0.02, awayOver2_5 * 0.40),
     bttsYes,
     btts2Plus,
     anyLead1Goal,
@@ -1156,6 +1229,14 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
     if (!hForm) hForm = formStringToStats(espnMatch.homeForm, espnMatch.homeRecord)
     if (!aForm) aForm = formStringToStats(espnMatch.awayForm, espnMatch.awayRecord)
   }
+  if (!skipDetails && ((!hForm && homeLeague?.espnId) || (!aForm && awayLeague?.espnId))) {
+    const [espnHForm, espnAForm] = await Promise.all([
+      !hForm && homeLeague?.espnId ? getEspnTeamRecentForm(homeLeague.leagueCode, homeLeague.espnId, homeTeam).catch(() => null) : Promise.resolve(null),
+      !aForm && awayLeague?.espnId ? getEspnTeamRecentForm(awayLeague.leagueCode, awayLeague.espnId, awayTeam).catch(() => null) : Promise.resolve(null),
+    ])
+    if (!hForm && espnHForm) hForm = espnHForm
+    if (!aForm && espnAForm) aForm = espnAForm
+  }
   const h2h = matchDetail?.h2h || null
 
   const hasLeagueData = Boolean(homeLeague && awayLeague)
@@ -1310,18 +1391,28 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
     awayXPointsDiff: Number((awayLeague?.xPointsDiff || 0).toFixed(1)),
     homeFormStr: hForm?.letters?.join('-') || 'N/A',
     awayFormStr: aForm?.letters?.join('-') || 'N/A',
+    homeFormDetail: hForm?.summary || null,
+    awayFormDetail: aForm?.summary || null,
     homeRecentWins: hForm?.wins ?? null,
     awayRecentWins: aForm?.wins ?? null,
+    homeRecentPlayed: hForm?.playedCount ?? hForm?.letters?.length ?? null,
+    awayRecentPlayed: aForm?.playedCount ?? aForm?.letters?.length ?? null,
+    homeRecentTwoPlusCount: hForm?.twoPlusGoalsCount ?? null,
+    awayRecentTwoPlusCount: aForm?.twoPlusGoalsCount ?? null,
+    homeCleanSheetsRecent: hForm?.cleanSheetCount ?? null,
+    awayCleanSheetsRecent: aForm?.cleanSheetCount ?? null,
     homeRecentOver15Pct: hForm ? Math.round(hForm.over1_5Rate * 100) : null,
     awayRecentOver15Pct: aForm ? Math.round(aForm.over1_5Rate * 100) : null,
-    homeCornersPerGame: Number(hCorners.toFixed(1)),
-    awayCornersPerGame: Number(aCorners.toFixed(1)),
-    homeSotPerGame: Number(hSot.toFixed(1)),
-    awaySotPerGame: Number(aSot.toFixed(1)),
+    hasRealCornerStats: Boolean(homeLeague?.cornersPerGame && awayLeague?.cornersPerGame),
+    hasRealSotStats: Boolean(homeLeague?.shotsOnTargetPerGame && awayLeague?.shotsOnTargetPerGame),
+    homeCornersPerGame: homeLeague?.cornersPerGame ? Number(homeLeague.cornersPerGame.toFixed(1)) : null,
+    awayCornersPerGame: awayLeague?.cornersPerGame ? Number(awayLeague.cornersPerGame.toFixed(1)) : null,
+    homeSotPerGame: homeLeague?.shotsOnTargetPerGame ? Number(hSot.toFixed(1)) : null,
+    awaySotPerGame: awayLeague?.shotsOnTargetPerGame ? Number(aSot.toFixed(1)) : null,
     projectedTotalXg: Number((lambdaHome + lambdaAway).toFixed(2)),
     lambdaHome: Number(lambdaHome.toFixed(2)),
     lambdaAway: Number(lambdaAway.toFixed(2)),
-    projectedCorners,
+    projectedCorners: (homeLeague?.cornersPerGame && awayLeague?.cornersPerGame) ? projectedCorners : null,
     h2hSummary: h2h ? `${h2h.homeWins}W-${h2h.draws}D-${h2h.awayWins}L (Avg ${h2h.avgGoals ?? '—'}g)` : null,
     homeMissingKey,
     awayMissingKey,
@@ -1423,13 +1514,23 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
       trapWarning = `Low-scoring match alert (Opta total xG ${opta.projectedTotalXg})`
     }
   }
-  // 5. Individual Team Goals (Markets 19 Home, 20 Away)
+  // 5. Individual Team Goals (Markets 19 Home, 20 Away) — strict line matching!
   else if (mId === '19' || (mLower.includes('over/under') && mLower.includes(homeTeam.toLowerCase()) && !mLower.includes('half'))) {
-    optaProb = spec.includes('1.5') || oLower.includes('1.5') ? p.homeOver1_5 : p.homeOver0_5
+    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 1.5
+    optaProb = line >= 3.0 ? p.homeOver3_5 : line >= 2.0 ? p.homeOver2_5 : line >= 1.0 ? p.homeOver1_5 : p.homeOver0_5
     if (opta.homeMissingKey >= 2) optaProb -= 0.05
+    if (line >= 2.5 && (optaProb < 0.42 || opta.homeXgPerGame < 2.10)) {
+      trapWarning = `${homeTeam} must score 3+ goals alone (${opta.homeXgPerGame} GF/g) — too high-variance for safe accumulators.`
+    }
   } else if (mId === '20' || (mLower.includes('over/under') && mLower.includes(awayTeam.toLowerCase()) && !mLower.includes('half'))) {
-    optaProb = spec.includes('1.5') || oLower.includes('1.5') ? p.awayOver1_5 : p.awayOver0_5
+    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 1.5
+    optaProb = line >= 3.0 ? p.awayOver3_5 : line >= 2.0 ? p.awayOver2_5 : line >= 1.0 ? p.awayOver1_5 : p.awayOver0_5
     if (opta.awayMissingKey >= 2) optaProb -= 0.05
+    if (line >= 2.5 && (optaProb < 0.42 || opta.awayXgPerGame < 2.10)) {
+      trapWarning = `${awayTeam} must score 3+ goals away (${opta.awayXgPerGame} GF/g) — high single-team goal risk.`
+    }
   }
   // 6. Both Teams to Score (GG) & Combos (35, 36, 37, 546, 547)
   else if (mId === '29' || mId === '30') {
@@ -1679,6 +1780,39 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   // unless BOTH table/xG/form strongly corroborate AND price isn't a longshot!
   const straightWinIds = new Set(['1', '60100', '60200', '60210', '11', '33', '34', '60', '83'])
   let underdogBlocked = false
+  const hOddCtx = matchContext.homeOdds || null
+  const aOddCtx = matchContext.awayOdds || null
+
+  // Guard 1: Block "Home or GG" / "Away or GG" when the named side is a clear market underdog
+  if (mId === '860' && hOddCtx && aOddCtx && hOddCtx > aOddCtx + 0.45) {
+    underdogBlocked = true
+    trapWarning = `${homeTeam} is an underdog — prefer Match Goals or opponent Double Chance over Home or GG.`
+  } else if (mId === '862' && hOddCtx && aOddCtx && aOddCtx > hOddCtx + 0.45) {
+    underdogBlocked = true
+    trapWarning = `${awayTeam} is an away underdog — avoid Away or GG.`
+  }
+
+  // Guard 2: Block underdog Team Corners / Team Shots against heavy favorites
+  const isHomeTeamProp = mId === '900300' || mId === '900302' || mId === '900546' || mId === '900552'
+  const isAwayTeamProp = mId === '900301' || mId === '900303' || mId === '900547' || mId === '900553'
+  if (isHomeTeamProp && hOddCtx && aOddCtx && hOddCtx > 3.50 && aOddCtx < 1.65) {
+    underdogBlocked = true
+    trapWarning = `Heavy underdog team corner/shot props carry high variance.`
+  } else if (isAwayTeamProp && hOddCtx && aOddCtx && aOddCtx > 3.40 && hOddCtx < 1.65) {
+    underdogBlocked = true
+    trapWarning = `Away underdog corner/shot volume is suppressed against a heavy favorite.`
+  }
+
+  // Guard 3: Anchor Corners & Shots closely to vig-free market odds when direct feeds aren't scraped
+  const isCornerMkt = mId === '166' || mId === '177' || mId === '900300' || mId === '900301' || mId === '900302' || mId === '900303'
+  const isShotMkt = mId === '900393' || mId === '900394' || mId === '900546' || mId === '900547' || mId === '900552' || mId === '900553'
+  if (isCornerMkt && !opta.hasRealCornerStats) {
+    optaProb = Math.max(fairImplied - 0.035, Math.min(fairImplied + 0.035, optaProb))
+  }
+  if (isShotMkt && !opta.hasRealSotStats) {
+    optaProb = Math.max(fairImplied - 0.035, Math.min(fairImplied + 0.035, optaProb))
+  }
+
   if (straightWinIds.has(mId) && (oLower !== 'draw' && oLower !== 'x')) {
     const pickedHome = oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase())
     const pickedAway = oLower === 'away' || oLower === '2' || oLower === '3' || oLower.includes(awayTeam.toLowerCase())
@@ -1771,7 +1905,14 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
       return `Market Pricing: ${favSummary} with ~${opta.projectedTotalXg} implied goals across ${leagueName || 'this competition'}, balancing both conditions of ${outcomeDesc}.`
     }
     if (mLower.includes('corner')) {
-      return `Market Corner Line: ${favSummary}; balanced flank pressure and ~${opta.projectedCorners} implied corners back ${outcomeDesc}.`
+      const targetTeam = mLower.includes(homeTeam.toLowerCase()) ? homeTeam : mLower.includes(awayTeam.toLowerCase()) ? awayTeam : null
+      if (targetTeam) {
+        return `Team Corner Pricing: ${favSummary}; ${targetTeam}'s territorial pressure backs ${outcomeDesc} at SportyBet's line.`
+      }
+      return `Match Corner Pricing: ${favSummary}; tempo across ${leagueName || 'this fixture'} backs ${outcomeDesc}.`
+    }
+    if (mLower.includes('shot')) {
+      return `Shot Market Pricing: ${favSummary}; SportyBet's attacking shot line backs ${outcomeDesc}.`
     }
     if (mLower.includes('over/under') || mLower.includes('goal') || mLower.includes('gg') || mLower.includes('btts')) {
       return `Market Goal Expectancy: ${favSummary} with SportyBet Over/Under pricing projecting ~${opta.projectedTotalXg} match goals.${refundNote}`
@@ -1787,66 +1928,121 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
   const aRank = opta.awayRank ? ` (#${opta.awayRank})` : ''
   const hFormTag = opta.homeFormStr && opta.homeFormStr !== 'N/A' ? `, Form ${opta.homeFormStr}` : ''
   const aFormTag = opta.awayFormStr && opta.awayFormStr !== 'N/A' ? `, Form ${opta.awayFormStr}` : ''
+  const hDetailTag = opta.homeFormDetail ? ` (${opta.homeFormDetail})` : ''
+  const aDetailTag = opta.awayFormDetail ? ` (${opta.awayFormDetail})` : ''
   const picksHome = oLower.includes(homeTeam.toLowerCase()) || oLower === 'home' || oLower === '1' || oLower.includes('home/draw') || oLower === '1x'
   const picksAway = oLower.includes(awayTeam.toLowerCase()) || oLower === 'away' || oLower === '2' || oLower === '3' || oLower.includes('draw/away') || oLower === 'x2'
+  const isHomeMkt = mLower.includes(homeTeam.toLowerCase())
+  const isAwayMkt = mLower.includes(awayTeam.toLowerCase())
 
   if (mLower.includes('corner')) {
-    parts.push(
-      `Corner Profile: ${homeTeam} averages ${opta.homeCornersPerGame} corners/game and ${awayTeam} wins ${opta.awayCornersPerGame}/game (~${opta.projectedCorners} projected match corners), supporting ${outcomeDesc}.`
-    )
+    const isTeamCorner = isHomeMkt || isAwayMkt
+    const backed = isAwayMkt ? awayTeam : homeTeam
+    const opp = isAwayMkt ? homeTeam : awayTeam
+    const backedAtk = isAwayMkt ? opta.awayXgPerGame : opta.homeXgPerGame
+    const oppDef = isAwayMkt ? opta.homeXgaPerGame : opta.awayXgaPerGame
+    const backedDetail = isAwayMkt ? aDetailTag : hDetailTag
+    if (isTeamCorner) {
+      if (opta.hasRealCornerStats && opta.homeCornersPerGame && opta.awayCornersPerGame) {
+        const teamC = isAwayMkt ? opta.awayCornersPerGame : opta.homeCornersPerGame
+        parts.push(`Team Corner Edge: ${backed}${backedDetail} wins ${teamC} corners/game against ${opp} (${oppDef} GA/g), directly supporting ${outcomeDesc}.`)
+      } else {
+        parts.push(`Team Corner Pressure: ${backed}${backedDetail} averages ${backedAtk} goals/game against ${opp} (${oppDef} GA/g), driving sustained wide attacks to clear ${outcomeDesc}.`)
+      }
+    } else if (mLower.includes('1st half') || mLower.includes('1h')) {
+      parts.push(`Early Corner Tempo: ${homeTeam} (${opta.homeXgPerGame} GF/g) and ${awayTeam} (${opta.awayXgPerGame} GF/g) force early wing pressure right from kick-off, supporting ${outcomeDesc}.`)
+    } else if (opta.hasRealCornerStats && opta.projectedCorners) {
+      parts.push(`Corner Volume: ${homeTeam} wins ${opta.homeCornersPerGame}/g and ${awayTeam} wins ${opta.awayCornersPerGame}/g (~${opta.projectedCorners} projected match corners), supporting ${outcomeDesc}.`)
+    } else {
+      parts.push(`Match Corner Outlook: ${homeTeam} (${opta.homeXgPerGame} GF/g${hFormTag}) and ${awayTeam} (${opta.awayXgPerGame} GF/g${aFormTag}) play open attacking football, supporting ${outcomeDesc}.`)
+    }
   } else if (mLower.includes('shot')) {
-    parts.push(
-      `Shot Volume: ${homeTeam} generates ${opta.homeSotPerGame || '3.5'} shots on target/game and ${awayTeam} hits ${opta.awaySotPerGame || '3.2'}/game (${opta.homeXgPerGame} vs ${opta.awayXgPerGame} goals/match profile).`
-    )
+    const isTeamShot = isHomeMkt || isAwayMkt
+    const backed = isAwayMkt ? awayTeam : isHomeMkt ? homeTeam : `${homeTeam} & ${awayTeam}`
+    const atk = isAwayMkt ? opta.awayXgPerGame : opta.homeXgPerGame
+    const oppDef = isAwayMkt ? opta.homeXgaPerGame : opta.awayXgaPerGame
+    const det = isAwayMkt ? aDetailTag : hDetailTag
+    if (opta.hasRealSotStats && opta.homeSotPerGame && opta.awaySotPerGame) {
+      const teamSot = isAwayMkt ? opta.awaySotPerGame : opta.homeSotPerGame
+      parts.push(`Shot Accuracy: ${backed}${det} generates ${teamSot} shots on target/game vs ${isAwayMkt ? homeTeam : awayTeam} allowing ${oppDef} GA/g, backing ${outcomeDesc}.`)
+    } else if (isTeamShot) {
+      parts.push(`Shot Creation: ${backed}${det} averages ${atk} goals/game while ${isAwayMkt ? homeTeam : awayTeam} concedes ${oppDef}/game, keeping high shot-on-target volume for ${outcomeDesc}.`)
+    } else {
+      parts.push(`Combined Shot Volume: ${homeTeam} (${opta.homeXgPerGame} GF/g${hFormTag}) vs ${awayTeam} (${opta.awayXgPerGame} GF/g${aFormTag}) projects open chances for ${outcomeDesc}.`)
+    }
   } else if (mLower.includes('1up')) {
     const backed = picksAway ? awayTeam : homeTeam
+    const backedRank = picksAway ? aRank : hRank
+    const det = picksAway ? aDetailTag : hDetailTag
+    const atk = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
+    const oppDef = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
     parts.push(
-      `Early Lead Edge: ${backed} carries strong scoring pressure (${homeTeam}${hRank} ${opta.homeXgPerGame} GF/g vs ${awayTeam}${aRank} ${opta.awayXgPerGame} GF/g${hFormTag}). Scoring first at any stage settles 1UP as an instant win.`
+      `Early Lead Edge: ${backed}${backedRank}${det} scores ${atk} GF/g against a defense conceding ${oppDef} GA/g. Scoring first at any point settles 1UP as an instant win.`
     )
   } else if (mLower.includes('2up')) {
     const backed = picksAway ? awayTeam : homeTeam
+    const backedRank = picksAway ? aRank : hRank
+    const det = picksAway ? aDetailTag : hDetailTag
     const favXg = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
     const oppXga = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
     parts.push(
-      `Clear Attack Edge: ${backed} averages ${favXg} goals created per match against a defense allowing ${oppXga}/match${hFormTag}. A two-goal lead at any minute pays out 2UP immediately.`
+      `Clear Attack Edge: ${backed}${backedRank}${det} averages ${favXg} goals/match while opponents allow ${oppXga}/match. Any 2-goal lead pays out 2UP immediately.`
     )
-  } else if (mLower.includes('double chance') || mLower.includes('1x') || mLower.includes('x2') || oLower.includes('or draw')) {
-    const side = picksAway ? `${awayTeam}${aRank}` : `${homeTeam}${hRank}`
+  } else if (mLower.includes('double chance') || (!mLower.includes('1x2') && (mLower.includes('1x') || mLower.includes('x2'))) || oLower.includes('or draw')) {
+    const side = picksAway ? `${awayTeam}${aRank}${aDetailTag}` : `${homeTeam}${hRank}${hDetailTag}`
+    const opp = picksAway ? `${homeTeam}${hRank}` : `${awayTeam}${aRank}`
     const conceded = picksAway ? opta.awayXgaPerGame : opta.homeXgaPerGame
+    const atk = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
     parts.push(
-      `Unbeaten Cushion: ${side} concedes ${conceded}/match (${homeTeam} ${opta.homeXgPerGame} GF/g vs ${awayTeam} ${opta.awayXgPerGame} GF/g${picksAway ? aFormTag : hFormTag}). Both win and draw outcomes cash this pick.`
+      `Unbeaten Cushion: ${side} (${atk} GF/g, ${conceded} GA/g) matches up well against ${opp} — both win and draw cash this selection.`
+    )
+  } else if (isHomeMkt || isAwayMkt) {
+    // Specific Individual Team Goals (e.g. Chelsea Over 1.5, Arsenal Over 0.5)
+    const backed = isAwayMkt ? `${awayTeam}${aRank}` : `${homeTeam}${hRank}`
+    const opp = isAwayMkt ? `${homeTeam}${hRank}` : `${awayTeam}${aRank}`
+    const atk = isAwayMkt ? opta.awayXgPerGame : opta.homeXgPerGame
+    const oppConcede = isAwayMkt ? opta.homeXgaPerGame : opta.awayXgaPerGame
+    const twoPlus = isAwayMkt ? opta.awayRecentTwoPlusCount : opta.homeRecentTwoPlusCount
+    const played = isAwayMkt ? opta.awayRecentPlayed : opta.homeRecentPlayed
+    const streakNote = twoPlus != null && played ? ` Scored 2+ goals in ${twoPlus} of their last ${played} games.` : (isAwayMkt ? aDetailTag : hDetailTag)
+    parts.push(
+      `Team Scoring Focus: ${backed} averages ${atk} goals/match against ${opp} conceding ${oppConcede}/match.${streakNote}`
     )
   } else if (mLower.includes('&') || mLower.includes(' or ') || mLower.includes('combo') || mLower.includes('multigoals')) {
     parts.push(
-      `Combined Match Profile: ${homeTeam}${hRank} (${opta.homeXgPerGame} GF / ${opta.homeXgaPerGame} GA${hFormTag}) vs ${awayTeam}${aRank} (${opta.awayXgPerGame} GF / ${opta.awayXgaPerGame} GA${aFormTag}) projects ${opta.projectedTotalXg} total goals, lining up both sides of ${outcomeDesc}.`
+      `Combined Match Profile: ${homeTeam}${hRank} (${opta.homeXgPerGame} GF / ${opta.homeXgaPerGame} GA${hFormTag}) vs ${awayTeam}${aRank} (${opta.awayXgPerGame} GF / ${opta.awayXgaPerGame} GA${aFormTag}) projects ${opta.projectedTotalXg} match goals, supporting ${outcomeDesc}.`
     )
   } else if (mLower.includes('win either half') || mLower.includes('never down') || mLower.includes('lead by')) {
     const backed = picksAway ? awayTeam : homeTeam
+    const det = picksAway ? aDetailTag : hDetailTag
     parts.push(
-      `Segment Advantage: ${backed} (${picksAway ? opta.awayXgPerGame : opta.homeXgPerGame} GF/match) outpaces opponent defense (${picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame} GA/match), needing only one strong half or temporary lead.`
+      `Segment Advantage: ${backed}${det} (${picksAway ? opta.awayXgPerGame : opta.homeXgPerGame} GF/match) outpaces opponent defense (${picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame} GA/match), needing only one winning half.`
     )
   } else if (mLower.includes('clean sheet') || mLower.includes('win to nil')) {
     const backed = picksAway ? `${awayTeam}${aRank}` : `${homeTeam}${hRank}`
+    const cs = picksAway ? opta.awayCleanSheetsRecent : opta.homeCleanSheetsRecent
+    const played = picksAway ? opta.awayRecentPlayed : opta.homeRecentPlayed
+    const csNote = cs != null && played ? ` (${cs} clean sheets in last ${played})` : ''
     const defRate = picksAway ? opta.awayXgaPerGame : opta.homeXgaPerGame
     const oppAtk = picksAway ? opta.homeXgPerGame : opta.awayXgPerGame
     parts.push(
-      `Defensive Control: ${backed} allows just ${defRate} GA/match while opponent averages only ${oppAtk} GF/match.`
+      `Defensive Control: ${backed}${csNote} concedes just ${defRate} GA/match while ${picksAway ? homeTeam : awayTeam} averages ${oppAtk} GF/match.`
     )
   } else if (specifier === 'total=2' || specifier === 'total=3' || oLower.includes('over 1.5') || oLower.includes('over 2.5') || oLower.includes('over 0.5') || mLower.includes('over/under')) {
     const o15 = opta.homeRecentOver15Pct != null && opta.awayRecentOver15Pct != null
-      ? ` Recent Over 1.5 hit rate: ${Math.round((opta.homeRecentOver15Pct + opta.awayRecentOver15Pct) / 2)}%.`
+      ? ` Combined recent Over 1.5 hit rate: ${Math.round((opta.homeRecentOver15Pct + opta.awayRecentOver15Pct) / 2)}%.`
       : ''
-    const refundNote = specifier === 'total=2' ? ' Refunds stake if exactly 2 goals.' : specifier === 'total=3' ? ' Refunds stake if exactly 3 goals.' : ''
+    const refundNote = specifier === 'total=2' ? ' Stakes refund if exactly 2 goals.' : specifier === 'total=3' ? ' Stakes refund if exactly 3 goals.' : ''
     parts.push(
-      `Goal Expectation: ${opta.projectedTotalXg} projected match goals (${homeTeam} ${opta.homeXgPerGame} GF / ${opta.homeXgaPerGame} GA per game vs ${awayTeam} ${opta.awayXgPerGame} GF / ${opta.awayXgaPerGame} GA per game).${o15}${refundNote}`
+      `Goal Expectancy: ${opta.projectedTotalXg} projected match goals (${homeTeam}${hRank} ${opta.homeXgPerGame} GF / ${opta.homeXgaPerGame} GA${hFormTag} vs ${awayTeam}${aRank} ${opta.awayXgPerGame} GF / ${opta.awayXgaPerGame} GA${aFormTag}).${o15}${refundNote}`
     )
   } else if (mLower.includes('both teams') || mLower.includes('gg') || mLower.includes('btts')) {
     parts.push(
-      `Mutual Threat: ${homeTeam} creates ${opta.homeXgPerGame} GF & concedes ${opta.homeXgaPerGame} GA per game, while ${awayTeam} generates ${opta.awayXgPerGame} GF & concedes ${opta.awayXgaPerGame} GA — both attacks have clear openings.`
+      `Mutual Scoring Threat: ${homeTeam}${hDetailTag} creates ${opta.homeXgPerGame} GF & concedes ${opta.homeXgaPerGame} GA/g, while ${awayTeam}${aDetailTag} creates ${opta.awayXgPerGame} GF & concedes ${opta.awayXgaPerGame} GA/g.`
     )
   } else {
-    const backed = picksAway ? `${awayTeam}${aRank}` : picksHome ? `${homeTeam}${hRank}` : `${homeTeam} vs ${awayTeam}`
-    const upsetNote = odds && odds >= 2.20 ? ' Upset backed by superior rank, goal differential, and recent win rate:' : ''
+    const backed = picksAway ? `${awayTeam}${aRank}${aDetailTag}` : picksHome ? `${homeTeam}${hRank}${hDetailTag}` : `${homeTeam} vs ${awayTeam}`
+    const upsetNote = odds && odds >= 2.20 ? ' Upset backed by superior rank, goal differential, and recent form:' : ''
     parts.push(
       `Matchup Edge:${upsetNote} ${backed} supported by ${homeTeam}${hRank} (${opta.homeXgPerGame} GF, ${opta.homeXgaPerGame} GA${hFormTag}) vs ${awayTeam}${aRank} (${opta.awayXgPerGame} GF, ${opta.awayXgaPerGame} GA${aFormTag}).`
     )
@@ -1892,30 +2088,39 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
     matchedPairs.push({ ev, fmMatch })
   }
 
-  // Pre-warm FotMob + ESPN standings tables concurrently with bounded timeout
+  // Pre-warm FotMob + ESPN standings tables concurrently with bounded 3s timeout
   await Promise.race([
     Promise.all([
-      ...[...uniqueLeagueIds].slice(0, 60).map((lid) => getOptaLeagueData(lid).catch(() => null)),
-      ...[...uniqueEspnLeagueNames].slice(0, 28).map((ln) => getEspnStandings(ln).catch(() => [])),
+      ...[...uniqueLeagueIds].slice(0, 40).map((lid) => getOptaLeagueData(lid).catch(() => null)),
+      ...[...uniqueEspnLeagueNames].slice(0, 18).map((ln) => getEspnStandings(ln).catch(() => [])),
     ]),
-    new Promise((resolve) => setTimeout(resolve, 4200)),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
   ])
 
-  // Pull detailed match insights/injuries/H2H for top matched fixtures
-  const batchSize = 14
-  const detailedTargets = matchedPairs.filter((p) => p.fmMatch).slice(0, maxDetailedFixtures)
+  // Pull detailed match insights/injuries/H2H + ESPN Last-5 form for top matched fixtures (hard 2.6s budget)
+  const batchSize = 10
+  const detailedTargets = matchedPairs
+    .filter((p) => {
+      if (p.fmMatch) return true
+      const ln = (p.ev.leagueName || '').toLowerCase()
+      return ESPN_LEAGUE_MAPPINGS.some((m) => m.keywords.some((k) => ln.includes(k)))
+    })
+    .slice(0, Math.min(16, maxDetailedFixtures))
 
   for (let i = 0; i < detailedTargets.length; i += batchSize) {
-    if (Date.now() - startMs > 3600) break
+    if (Date.now() - startMs > 4800) break
     const chunk = detailedTargets.slice(i, i + batchSize)
-    await Promise.all(
-      chunk.map(async ({ ev }) => {
-        try {
-          const profile = await buildFixtureOptaProfile(ev, fmMatches, false, espnMatches)
-          if (profile) optaMap.set(ev.eventId, profile)
-        } catch {}
-      })
-    )
+    await Promise.race([
+      Promise.all(
+        chunk.map(async ({ ev }) => {
+          try {
+            const profile = await buildFixtureOptaProfile(ev, fmMatches, false, espnMatches)
+            if (profile) optaMap.set(ev.eventId, profile)
+          } catch {}
+        })
+      ),
+      new Promise((resolve) => setTimeout(resolve, 2600)),
+    ])
   }
 
   // Fill ALL remaining ESPN/FotMob matched fixtures + full SportyBet multi-market consensus profiles
@@ -2156,10 +2361,11 @@ export function scoreSportyOutcomeWithOpta(
       formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
     }
   } else if (mIdStr === '19' || mIdStr === '20' || mIdStr === '91' || mIdStr === '92') {
-    modelType = 'goals_lock'
-    badgeLabel = mIdStr === '91' || mIdStr === '92' ? '2H Team Goals' : 'Team Goals'
-    const teamName = mDesc.replace(/1st half - |2nd half - |Over\/Under/gi, '').trim() || (mIdStr === '19' || mIdStr === '91' ? home : away)
     const tot = specifier.replace('total=', '') || '0.5'
+    const isHighTeamLine = parseFloat(tot) >= 2.5
+    modelType = isHighTeamLine ? 'value_play' : 'goals_lock'
+    badgeLabel = isHighTeamLine ? 'High-Line Team Goals' : (mIdStr === '91' || mIdStr === '92' ? '2H Team Goals' : 'Team Goals')
+    const teamName = mDesc.replace(/1st half - |2nd half - |Over\/Under/gi, '').trim() || (mIdStr === '19' || mIdStr === '91' ? home : away)
     formattedPickLabel = `${mIdStr === '91' || mIdStr === '92' ? '2H ' : ''}${teamName} Over ${tot} Goals`
   } else if (mIdStr === '548' || mIdStr === '549' || mIdStr === '550' || mIdStr === '552' || mIdStr === '553') {
     modelType = 'goals_lock'

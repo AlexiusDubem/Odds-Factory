@@ -235,8 +235,8 @@ export async function getLiveMatchStats(homeTeam = '', awayTeam = '', leagueName
         home: {
           team: homeTeam,
           rank: opta.homeRank || 0,
-          record: `Form: ${opta.homeFormStr}`,
-          form: opta.homeFormStr !== 'N/A' ? opta.homeFormStr.split('-') : ['W', 'D', 'W', 'D', 'L'],
+          record: opta.homeFormStr && opta.homeFormStr !== 'N/A' ? `Form: ${opta.homeFormStr}` : 'Standings tracked',
+          form: opta.homeFormStr && opta.homeFormStr !== 'N/A' ? opta.homeFormStr.split('-') : [],
           gamesPlayed: 10,
           goalsFor: Math.round(opta.homeXgPerGame * 10),
           goalsAgainst: Math.round(opta.homeXgaPerGame * 10),
@@ -249,8 +249,8 @@ export async function getLiveMatchStats(homeTeam = '', awayTeam = '', leagueName
         away: {
           team: awayTeam,
           rank: opta.awayRank || 0,
-          record: `Form: ${opta.awayFormStr}`,
-          form: opta.awayFormStr !== 'N/A' ? opta.awayFormStr.split('-') : ['D', 'L', 'W', 'D', 'L'],
+          record: opta.awayFormStr && opta.awayFormStr !== 'N/A' ? `Form: ${opta.awayFormStr}` : 'Standings tracked',
+          form: opta.awayFormStr && opta.awayFormStr !== 'N/A' ? opta.awayFormStr.split('-') : [],
           gamesPlayed: 10,
           goalsFor: Math.round(opta.awayXgPerGame * 10),
           goalsAgainst: Math.round(opta.awayXgaPerGame * 10),
@@ -290,7 +290,7 @@ export async function getLiveMatchStats(homeTeam = '', awayTeam = '', leagueName
     return {
       hasRealData: false,
       source: 'NO_DATA',
-      message: 'No live Opta or league standings data available for this fixture.',
+      message: 'Live league standings data is not yet available for this fixture.',
       home: { team: homeTeam, rank: null, record: 'N/A', form: [], gamesPlayed: 0, goalsFor: 0, goalsAgainst: 0, goalDiff: 0, points: 0, avgGoalsScored: null, avgGoalsConceded: null, tacticalStyle: 'unknown' },
       away: { team: awayTeam, rank: null, record: 'N/A', form: [], gamesPlayed: 0, goalsFor: 0, goalsAgainst: 0, goalDiff: 0, points: 0, avgGoalsScored: null, avgGoalsConceded: null, tacticalStyle: 'unknown' },
       expectedGoals: null,

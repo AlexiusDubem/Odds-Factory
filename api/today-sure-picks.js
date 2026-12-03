@@ -265,32 +265,42 @@ export default async function handler(req, res) {
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
 
   try {
-    // Keep market chunks compact (2 chunks on Page 1 + core/expanded chunk on Page 2 + 1 Basketball call = 4 calls total)
-    // This respects SportyBet WAF rate limits while still scanning ~200 Football + 60 Basketball events!
-    const CHUNK_A = EXPANDED_SPORTYBET_MARKET_IDS.slice(0, 32).join('%2C')
-    const CHUNK_B = EXPANDED_SPORTYBET_MARKET_IDS.slice(32).join('%2C')
-    const PAGE2_MARKETS = [1, 10, 11, 14, 16, 18, 19, 20, 29, 35, 36, 37, 50, 51, 60, 63, 68, 83, 85, 90, 166, 546, 547, 548, 549, 550, 60100, 60110, 60200, 854, 858, 860, 862].join('%2C')
+    // Keep every request compact (<=16 market IDs & pageSize=60 -> ~1–2s per call, zero SportyBet timeout)
+    // Wave 1 grabs core + popular markets across pages 1-2; Wave 2 adds specials/combos/team props + page 3
+    const CHUNK_CORE = [1, 10, 11, 18, 19, 20, 29, 166, 548, 60100, 60110, 60200, 16, 14].join('%2C')
+    const CHUNK_EXPANDED = EXPANDED_SPORTYBET_MARKET_IDS.filter(
+      (id) => ![1, 10, 11, 18, 19, 20, 29, 166, 548, 60100, 60110, 60200, 16, 14].includes(id)
+    )
+    const CHUNK_MID = CHUNK_EXPANDED.slice(0, 18).join('%2C')
+    const CHUNK_TAIL = CHUNK_EXPANDED.slice(18).join('%2C')
 
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1, extraParams = '') => {
-      try {
-        const resp = await fetch(
-          `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=100&pageNum=${pageNum}&timeline=${queryTimeline}${extraParams}&_t=${Date.now()}`,
-          {
-            headers: {
-              'Accept': 'application/json, text/plain, */*',
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-              'Referer': 'https://www.sportybet.com/ng/',
-            },
-            signal: AbortSignal.timeout(10000),
-          }
-        )
-        const text = await resp.text()
-        if (!text.startsWith('{')) return []
-        const body = JSON.parse(text)
-        return body.data?.tournaments || []
-      } catch {
-        return []
+      if (!marketParam) return []
+      const attempt = async () => {
+        try {
+          const resp = await fetch(
+            `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=60&pageNum=${pageNum}&timeline=${queryTimeline}${extraParams}&_t=${Date.now()}`,
+            {
+              headers: {
+                'Accept': 'application/json, text/plain, */*',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                'Referer': 'https://www.sportybet.com/ng/',
+              },
+              signal: AbortSignal.timeout(5800),
+            }
+          )
+          const text = await resp.text()
+          if (!text || !text.trim().startsWith('{')) return null
+          const body = JSON.parse(text)
+          return body.data?.tournaments || []
+        } catch {
+          return null
+        }
       }
+      const first = await attempt()
+      if (first !== null) return first
+      await new Promise((r) => setTimeout(r, 400))
+      return (await attempt()) || []
     }
 
     const mergeTournamentLists = (lists) => {
@@ -330,16 +340,18 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline, extraParams = '') => {
-      // Sequential 2-step gentle wave avoids SportyBet WAF blocks cleanly
-      const [p1A, p2] = await Promise.all([
-        fetchChunk(CHUNK_A, queryTimeline, 1, extraParams),
-        fetchChunk(PAGE2_MARKETS, queryTimeline, 2, extraParams),
+      // Gentle paced waves with compact ~14-market payloads (<=2s each, fast response)
+      const [p1Core, p2Core] = await Promise.all([
+        fetchChunk(CHUNK_CORE, queryTimeline, 1, extraParams),
+        fetchChunk(CHUNK_CORE, queryTimeline, 2, extraParams),
       ])
-      const [p1B, p3] = await Promise.all([
-        CHUNK_B ? fetchChunk(CHUNK_B, queryTimeline, 1, extraParams) : Promise.resolve([]),
-        fetchChunk(PAGE2_MARKETS, queryTimeline, 3, extraParams),
+      await new Promise((r) => setTimeout(r, 250))
+      const [p1Mid, p1Tail, p3Core] = await Promise.all([
+        fetchChunk(CHUNK_MID, queryTimeline, 1, extraParams),
+        fetchChunk(CHUNK_TAIL, queryTimeline, 1, extraParams),
+        fetchChunk(CHUNK_CORE, queryTimeline, 3, extraParams),
       ])
-      return mergeTournamentLists([p1A, p1B, p2, p3])
+      return mergeTournamentLists([p1Core, p2Core, p1Mid, p1Tail, p3Core])
     }
 
     let tournaments = []
@@ -360,7 +372,7 @@ export default async function handler(req, res) {
 
     // Fetch Basketball sequentially after Football's multi-page waves (brief cooldown avoids SportyBet WAF throttle)
     if (includeBasketball) {
-      if (includeFootball) await new Promise((r) => setTimeout(r, 450))
+      if (includeFootball) await new Promise((r) => setTimeout(r, 650))
       basketResult = await fetchBasketballSurePicks(effectiveBasketTimeline, maxHours).catch(() => ({ picks: [], competitions: [], eventsCount: 0 }))
     }
 

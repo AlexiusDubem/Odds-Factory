@@ -6,7 +6,9 @@
  */
 import {
   getFotMobMatchesWindow,
+  getEspnMatchesWindow,
   buildFixtureOptaProfile,
+  buildMarketDerivedFootballProfile,
   scoreSportyOutcomeWithOpta,
   getSportyMarketFamily,
   isExcludedTriviaMarket,
@@ -77,8 +79,14 @@ export default async function handler(req, res) {
 
     let opta = null
     if (isFootball) {
-      const fmMatches = await getFotMobMatchesWindow(4)
-      opta = await buildFixtureOptaProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName }, fmMatches, false)
+      const [fmMatches, espnMatches] = await Promise.all([
+        getFotMobMatchesWindow(4).catch(() => []),
+        getEspnMatchesWindow(4).catch(() => []),
+      ])
+      opta = await buildFixtureOptaProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName }, fmMatches, false, espnMatches).catch(() => null)
+      if (!opta) {
+        opta = buildMarketDerivedFootballProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName, eventObj: evData })
+      }
     }
 
     const parsedMarkets = []

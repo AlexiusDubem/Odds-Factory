@@ -13,6 +13,7 @@ import {
   buildOptaPunditRationale,
 } from './opta-engine.js'
 import { evaluateBasketballOutcome } from './basketball-engine.js'
+import { callGemini } from './gemini-client.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -247,9 +248,9 @@ export default async function handler(req, res) {
       const proof = buildOptaPunditRationale(opta, desc.mDesc, desc.oDesc, home, away, l.league || '', desc.spec, odds)
       let rationale = proof
       if (optaEval.trapWarning) {
-        rationale = `Risk Alert: ${optaEval.trapWarning} ${proof}${suggestedAlternative ? ` Consider changing to ${suggestedAlternative}.` : ''}`
+        rationale = `⚠️ Suggest REMOVE — Risk Alert: ${optaEval.trapWarning} ${proof}${suggestedAlternative ? ` Consider swapping to ${suggestedAlternative}.` : ''}`
       } else if (shouldDrop) {
-        rationale = `Weak Backing (${Math.round(trueProb * 100)}% win chance vs @${odds.toFixed(2)} price). ${proof}${suggestedAlternative ? ` Stronger option: ${suggestedAlternative}.` : ''}`
+        rationale = `⚠️ Suggest REMOVE — Low Hit Chance (${Math.round(trueProb * 100)}% vs @${odds.toFixed(2)}). ${proof}${suggestedAlternative ? ` Safer option: ${suggestedAlternative}.` : ''}`
       }
 
       return {
@@ -279,6 +280,31 @@ export default async function handler(req, res) {
         rationale,
       }
     })
+
+    // Polish human-readable audit rationales using Gemini Pro + live scraped stats
+    const auditable = evals.filter((e) => e.status !== 'NO_DATA')
+    if (auditable.length > 0 && process.env.GEMINI_API_KEY) {
+      const legSummary = auditable.map((evItem) => {
+        const legObj = legs.find((x) => x.id === evItem.legId) || {}
+        return `ID:${evItem.legId} | ${legObj.matchLabel || ''} | Market:${legObj.market || ''} @${legObj.odds || ''} | Status:${evItem.status} | ShouldRemove:${evItem.shouldDrop} | WinProb:${Math.round((evItem.trueProbability || 0.5) * 100)}% | Alt:${evItem.suggestedAlternative || 'None'} | BaseFacts:${evItem.rationale}`
+      }).join('\n')
+
+      const polished = await callGemini({
+        prompt: `Write clear, everyday human explanations for each audited leg below. Never mention "Opta". Never invent numbers not in BaseFacts. If ShouldRemove is true, begin with "⚠️ Suggest REMOVE: " and explain why it threatens the ticket and mention Alt if provided.\n\n${legSummary}\n\nReturn ONLY JSON mapping each leg ID to a crisp 1-2 sentence explanation.`,
+        json: true,
+        temperature: 0.25,
+        maxOutputTokens: 2400,
+        timeoutMs: 6500,
+      })
+      if (polished && typeof polished === 'object') {
+        for (const evItem of evals) {
+          const text = polished[evItem.legId]
+          if (typeof text === 'string' && text.trim().length > 15 && !/opta/i.test(text)) {
+            evItem.rationale = text.trim()
+          }
+        }
+      }
+    }
 
     return res.status(200).json({ success: true, evals })
   } catch (err) {

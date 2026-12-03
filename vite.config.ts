@@ -8,14 +8,12 @@ export default defineConfig({
     react(), 
     tailwindcss(),
     VitePWA({
-      // Do not automatically take control of open clients. A prompt lets the
-      // user apply a verified release once, rather than creating reload loops.
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       includeAssets: ['logo.png'],
       workbox: {
         cleanupOutdatedCaches: true,
-        skipWaiting: false,
-        clientsClaim: false,
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg}'],
         maximumFileSizeToCacheInBytes: 4000000,
       },
@@ -109,6 +107,11 @@ export default defineConfig({
         target: 'http://localhost:3001',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/send-push/, '/send-push'),
+      },
+      '/api/chat': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/chat/, '/chat'),
       },
     },
   },
