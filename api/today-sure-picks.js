@@ -362,7 +362,8 @@ export default async function handler(req, res) {
     const effectiveBasketTimeline = requestedDuration === 'today' ? '48' : timeline
 
     if (includeFootball) {
-      const effectiveQueryTimeline = requestedDuration === 'today' ? '48' : timeline
+      // Query '24' for today-only so pages 1-3 contain ALL today's matches without tomorrow diluting page 1-3
+      const effectiveQueryTimeline = requestedDuration === 'today' ? '24' : timeline
       const [mainT] = await Promise.all([
         fetchFootballTournamentsMultiPage(effectiveQueryTimeline),
         getFotMobMatchesWindow(Math.min(5, Math.max(2, Math.ceil(maxHours / 24)))).catch(() => []),
@@ -383,13 +384,15 @@ export default async function handler(req, res) {
     let autoExpandedFrom = null
     let validEventJobs = includeFootball ? collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours) : []
 
-    if (includeFootball && validEventJobs.length === 0 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
+    if (includeFootball && validEventJobs.length < 18 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
       autoExpandedFrom = requestedDuration
       effectiveDuration = 'today_tomorrow'
       effectiveMaxHours = 48
+      tournaments = await fetchFootballTournamentsMultiPage('48')
+      tournaments.sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
       validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
 
-      if (validEventJobs.length === 0) {
+      if (validEventJobs.length < 18) {
         effectiveDuration = '3days'
         effectiveMaxHours = 72
         tournaments = await fetchFootballTournamentsMultiPage('72')

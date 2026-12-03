@@ -1,7 +1,85 @@
-import { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
+
+function parseInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
+  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
+  const parts = line.split(tokenRegex)
+  return parts.map((part, idx) => {
+    const key = `${keyPrefix}-${idx}`
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={key} className="font-bold text-[#0f261d]">
+          {part.slice(2, -2)}
+        </strong>
+      )
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={key} className="italic text-[#274638]">
+          {part.slice(1, -1)}
+        </em>
+      )
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={key}
+          className="px-1.5 py-0.5 rounded bg-[#e5efe8] text-[#183b2d] font-mono text-[11px]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    // Clean up any stray unmatched asterisks so raw markdown never leaks into UI
+    return <React.Fragment key={key}>{part.replace(/\*+/g, '')}</React.Fragment>
+  })
+}
+
+function FormattedChatText({ text, isUser }: { text: string; isUser: boolean }) {
+  if (isUser) {
+    return <div className="whitespace-pre-wrap">{text}</div>
+  }
+
+  // Break inline "1. ... 2. ..." onto separate lines for crisp scannability
+  const normalized = String(text || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/([.!?:])\s+(?=\d+\.\s)/g, '$1\n')
+
+  const lines = normalized.split('\n')
+
+  return (
+    <div className="space-y-1.5">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim()
+        if (!line) return <div key={`sp-${idx}`} className="h-1" />
+
+        const numMatch = line.match(/^(\d+\.)\s+(.*)$/)
+        if (numMatch) {
+          return (
+            <div key={`n-${idx}`} className="flex items-start gap-2 pl-0.5">
+              <span className="font-mono font-bold text-[#183b2d] shrink-0">{numMatch[1]}</span>
+              <span>{parseInlineFormatting(numMatch[2], `n-${idx}`)}</span>
+            </div>
+          )
+        }
+
+        const bulletMatch = line.match(/^(?:[-•*])\s+(.*)$/)
+        if (bulletMatch) {
+          return (
+            <div key={`b-${idx}`} className="flex items-start gap-2 pl-1">
+              <span className="text-[#183b2d] font-bold shrink-0">•</span>
+              <span>{parseInlineFormatting(bulletMatch[1], `b-${idx}`)}</span>
+            </div>
+          )
+        }
+
+        return <p key={`p-${idx}`} className="m-0">{parseInlineFormatting(line, `p-${idx}`)}</p>
+      })}
+    </div>
+  )
+}
 
 interface ChatPick extends DailySurePick {
   isRisky?: boolean
@@ -36,6 +114,10 @@ const STARTER_PROMPTS = [
     text: 'Odds Factory pls give me sure booming 100 odds over 1.5 games for the day',
   },
   {
+    label: '🚀 2k Odds Weekend Acca',
+    text: 'Build a 2k odds accumulator for the weekend',
+  },
+  {
     label: '🛡️ 10x Safe Double Chance & 1UP',
     text: 'Give me 10 odds safe Double Chance and 1UP games across football & basketball today',
   },
@@ -49,15 +131,15 @@ const STARTER_PROMPTS = [
   },
 ]
 
+const WELCOME_MSG: ChatMessage = {
+  id: 'welcome',
+  role: 'assistant',
+  text:
+    'Tell me what ticket you want in plain English (e.g. "Build a 2k odds accumulator for the weekend" or "Give me 100 odds Over 1.5 games today") OR paste your own list of matches & markets to check stats, flag risky legs, and get your SportyBet booking code.',
+}
+
 export function ChatAssistantPanel({ onSendToAudit }: Props) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text:
-        'Tell me what ticket you want in plain English (e.g. "Give me 100 odds Over 1.5 games today") OR paste your own list of matches & markets to check stats, flag risky legs, and generate your SportyBet booking code.',
-    },
-  ])
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG])
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -134,6 +216,30 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
       prev.map((m) => {
         if (m.id !== msgId || !m.slip) return m
         const nextPicks = m.slip.picks.filter((p) => p.id !== pickId)
+        const combinedOdds = Number(nextPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
+        const survivalProb = Number(
+          (nextPicks.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)
+        )
+        return {
+          ...m,
+          slip: {
+            ...m.slip,
+            picks: nextPicks,
+            combinedOdds,
+            survivalProb,
+            bookingCode: null,
+            bookingError: null,
+          },
+        }
+      })
+    )
+  }
+
+  const handleRemoveAllRisky = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== msgId || !m.slip) return m
+        const nextPicks = m.slip.picks.filter((p) => !p.isRisky)
         const combinedOdds = Number(nextPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
         const survivalProb = Number(
           (nextPicks.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)
@@ -305,95 +411,143 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4 pb-20 font-sans animate-in fade-in duration-200">
+    <div className="max-w-4xl mx-auto flex flex-col gap-3 pb-4 font-sans animate-in fade-in duration-200">
       {/* Header Banner */}
-      <section className="rounded-[18px] bg-[#183b2d] text-white p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="rounded-[18px] bg-[#183b2d] text-white p-4 sm:p-5 shadow-xs flex items-center justify-between gap-3 flex-wrap">
         <div className="space-y-1">
           <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dfff46] flex items-center gap-1.5">
-            <i className="fa-solid fa-comments" />
+            <span className="w-2 h-2 rounded-full bg-[#dfff46] animate-pulse" />
             <span>Odds Factory Chat Analyst</span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight m-0">
+          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight m-0">
             Ask for custom slips or paste games for a SportyBet code
           </h2>
-          <p className="text-xs text-[#c7d8cc] m-0">
-            Powered by live Football &amp; Basketball stats + calibrated probability checks + risk warnings.
+          <p className="text-[11px] sm:text-xs text-[#c7d8cc] m-0">
+            Supports 2x–2,000x targets, live Football &amp; Basketball form stats, risk alerts &amp; direct booking.
           </p>
         </div>
+        {messages.length > 1 && (
+          <button
+            type="button"
+            onClick={() => setMessages([WELCOME_MSG])}
+            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors"
+          >
+            New Chat
+          </button>
+        )}
       </section>
 
       {/* Quick Prompts */}
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar flex-wrap">
         {STARTER_PROMPTS.map((sp) => (
           <button
             key={sp.label}
             type="button"
             disabled={isSending}
             onClick={() => callChatApi(sp.text)}
-            className="px-3 py-1.5 rounded-full bg-white hover:bg-[#eef5f0] border border-[#dce4de] text-[#183b2d] text-xs font-bold transition-colors cursor-pointer shadow-2xs disabled:opacity-50"
+            className="px-3 py-1.5 rounded-full bg-white hover:bg-[#eef5f0] border border-[#dce4de] text-[#183b2d] text-xs font-bold transition-colors cursor-pointer shadow-2xs disabled:opacity-50 shrink-0"
           >
             {sp.label}
           </button>
         ))}
       </div>
 
-      {/* Chat Thread */}
-      <div className="bg-white border border-[#e3e9e5] rounded-[18px] p-4 sm:p-5 space-y-4 min-h-[380px] max-h-[65vh] overflow-y-auto shadow-xs">
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} space-y-2`}
-          >
-            <div
-              className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed ${
-                msg.role === 'user'
-                  ? 'bg-[#183b2d] text-white font-medium rounded-br-xs'
-                  : 'bg-[#f4f8f5] border border-[#dce7df] text-[#16201c] rounded-bl-xs'
-              }`}
-            >
-              {msg.text}
-            </div>
-
-            {msg.slip && msg.slip.picks.length > 0 && (
-              <div className="w-full rounded-2xl border border-[#cde0d4] bg-[#fbfdfb] p-4 space-y-3 shadow-xs">
-                {/* Slip Header */}
-                <div className="flex items-center justify-between flex-wrap gap-2 border-b border-[#e3e9e5] pb-2.5">
-                  <div>
-                    <div className="font-extrabold text-sm text-[#16201c]">{msg.slip.title}</div>
-                    <div className="text-[11px] font-mono text-[#4f6458]">
-                      Total Odds: <strong className="text-[#183b2d]">@{msg.slip.combinedOdds.toFixed(2)}x</strong>
-                      {' · '}Est. Hit Chance: <strong className="text-[#183b2d]">{msg.slip.survivalProb}%</strong>
-                      {' · '}{msg.slip.picks.length} legs
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleBookSlip(msg.id, msg.slip!.picks)}
-                      disabled={msg.slip.isBooking}
-                      className="px-3 py-1.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                    >
-                      <i className={`fa-solid ${msg.slip.isBooking ? 'fa-circle-notch fa-spin' : 'fa-ticket'}`} />
-                      <span>{msg.slip.isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
-                    </button>
-                    {onSendToAudit && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenInAudit(msg.slip!)}
-                        className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#eef3f0] border border-[#d6e0d9] text-[#183b2d] font-bold text-xs cursor-pointer"
-                      >
-                        Open in Audit
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleCopySlipText(msg.id, msg.slip!)}
-                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#eef3f0] border border-[#d6e0d9] text-[#33463c] font-bold text-xs cursor-pointer"
-                    >
-                      {copiedId === msg.id ? 'Copied ✓' : 'Copy'}
-                    </button>
-                  </div>
+      {/* Chat Thread + Docked Composer */}
+      <div className="bg-white border border-[#dce4de] rounded-[20px] shadow-xs flex flex-col overflow-hidden">
+        <div className="p-4 sm:p-5 space-y-5 min-h-[380px] max-h-[60vh] overflow-y-auto bg-[#fafcfa]">
+          {messages.map((msg) => {
+            const riskyCount = msg.slip?.picks?.filter((p) => p.isRisky).length || 0
+            return (
+              <div
+                key={msg.id}
+                className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} space-y-2`}
+              >
+                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
+                  {msg.role === 'user' ? 'You' : 'Odds Factory AI'}
                 </div>
+                <div
+                  className={`max-w-[94%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-[13px] leading-relaxed shadow-2xs ${
+                    msg.role === 'user'
+                      ? 'bg-[#183b2d] text-white font-medium rounded-tr-xs'
+                      : 'bg-white border border-[#dce7df] text-[#16201c] rounded-tl-xs'
+                  }`}
+                >
+                  <FormattedChatText text={msg.text} isUser={msg.role === 'user'} />
+                </div>
+
+                {msg.slip && msg.slip.picks.length > 0 && (
+                  <div className="w-full rounded-2xl border border-[#cde0d4] bg-white p-4 space-y-3 shadow-xs">
+                    {/* Slip Header */}
+                    <div className="flex items-start justify-between flex-wrap gap-2.5 border-b border-[#e3e9e5] pb-3">
+                      <div className="space-y-1">
+                        <div className="font-extrabold text-sm text-[#16201c] flex items-center gap-2 flex-wrap">
+                          <span>{msg.slip.title}</span>
+                          {riskyCount > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-mono font-bold">
+                              {riskyCount} Risky Flagged
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-mono font-bold">
+                              All Clean
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#4f6458] flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            Total Odds: <strong className="text-[#183b2d]">@{msg.slip.combinedOdds.toFixed(2)}x</strong>
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Hit Chance: <strong className="text-[#183b2d]">{msg.slip.survivalProb}%</strong>
+                          </span>
+                          <span>·</span>
+                          <span>{msg.slip.picks.length} legs</span>
+                          <span>·</span>
+                          <span>
+                            ₦1k Return:{' '}
+                            <strong className="text-[#183b2d]">
+                              ₦{Math.round(1000 * msg.slip.combinedOdds).toLocaleString()}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleBookSlip(msg.id, msg.slip!.picks)}
+                          disabled={msg.slip.isBooking}
+                          className="px-3 py-1.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <i className={`fa-solid ${msg.slip.isBooking ? 'fa-circle-notch fa-spin' : 'fa-ticket'}`} />
+                          <span>{msg.slip.isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
+                        </button>
+                        {riskyCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAllRisky(msg.id)}
+                            className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs cursor-pointer"
+                          >
+                            Drop Risky ({riskyCount})
+                          </button>
+                        )}
+                        {onSendToAudit && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenInAudit(msg.slip!)}
+                            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#eef3f0] border border-[#d6e0d9] text-[#183b2d] font-bold text-xs cursor-pointer"
+                          >
+                            Open in Audit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleCopySlipText(msg.id, msg.slip!)}
+                          className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#eef3f0] border border-[#d6e0d9] text-[#33463c] font-bold text-xs cursor-pointer"
+                        >
+                          {copiedId === msg.id ? 'Copied ✓' : 'Copy'}
+                        </button>
+                      </div>
+                    </div>
 
                 {msg.slip.bookingCode && (
                   <div className="p-3 rounded-xl bg-[#183b2d] text-white flex items-center justify-between flex-wrap gap-2">
@@ -489,50 +643,52 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                     )
                   })}
                 </div>
-              </div>
-            )}
-          </div>
-        ))}
+                </div>
+              )}
+            </div>
+            )
+          })}
 
-        {isSending && (
-          <div className="flex items-center gap-2 text-xs font-mono text-[#183b2d] bg-[#f4f8f5] border border-[#dce7df] rounded-2xl px-4 py-3 w-fit">
-            <i className="fa-solid fa-circle-notch fa-spin" />
-            <span>Scanning SportyBet markets, verifying stats &amp; analyzing risk…</span>
-          </div>
-        )}
-        <div ref={endRef} />
-      </div>
+          {isSending && (
+            <div className="flex items-center gap-2 text-xs font-mono text-[#183b2d] bg-white border border-[#dce7df] rounded-2xl px-4 py-3 w-fit shadow-2xs">
+              <i className="fa-solid fa-circle-notch fa-spin" />
+              <span>Scanning SportyBet markets, verifying form stats &amp; analyzing risk…</span>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
 
-      {/* Input Form */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          callChatApi(input)
-        }}
-        className="flex items-end gap-2 bg-white border border-[#dce4de] rounded-2xl p-2 shadow-xs"
-      >
-        <textarea
-          rows={2}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              callChatApi(input)
-            }
+        {/* Docked Input Composer */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            callChatApi(input)
           }}
-          placeholder='Ask e.g. "Give me sure 50 odds Over 1.5 games today" OR paste games: "Arsenal vs Chelsea Over 1.5, Lakers Win — give me SportyBet code"'
-          className="flex-1 bg-transparent px-3 py-2 text-xs sm:text-sm text-[#16201c] placeholder:text-zinc-400 focus:outline-none resize-none"
-        />
-        <button
-          type="submit"
-          disabled={isSending || !input.trim()}
-          className="px-5 py-3 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs sm:text-sm cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5"
+          className="border-t border-[#e3e9e5] bg-white p-3 flex items-end gap-2"
         >
-          <i className="fa-solid fa-paper-plane" />
-          <span>Send</span>
-        </button>
-      </form>
+          <textarea
+            rows={2}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                callChatApi(input)
+              }
+            }}
+            placeholder='Ask e.g. "Build a 2k odds weekend acca" OR paste games: "Arsenal vs Chelsea Over 1.5, Lakers Win — give me SportyBet code"'
+            className="flex-1 bg-[#f7faf8] border border-[#e3e9e5] focus:border-[#183b2d] rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-[#16201c] placeholder:text-zinc-400 focus:outline-none resize-none transition-colors"
+          />
+          <button
+            type="submit"
+            disabled={isSending || !input.trim()}
+            className="px-5 py-3 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs sm:text-sm cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5 shadow-2xs"
+          >
+            <i className="fa-solid fa-paper-plane" />
+            <span>Send</span>
+          </button>
+        </form>
+      </div>
 
       {inspectingTarget && (
         <MatchIntelligenceModal

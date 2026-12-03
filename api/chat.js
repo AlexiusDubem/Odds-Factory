@@ -192,6 +192,18 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
   return candidates[0] || null
 }
 
+function parseTargetOddsFromText(text = '') {
+  const lower = String(text || '').toLowerCase().replace(/,/g, '')
+  const kMatch = lower.match(/(\d+(?:\.\d+)?)\s*k\b(?:\s*(?:odds|x|multiplier|acca|ticket))?/)
+  if (kMatch) return Math.round(parseFloat(kMatch[1]) * 1000)
+  const stdMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:odds|x|multiplier|odd\b)/)
+  if (stdMatch) return parseFloat(stdMatch[1])
+  if (/\b(?:two|2)\s*thousand\b/.test(lower)) return 2000
+  if (/\b(?:one|1)\s*thousand\b/.test(lower)) return 1000
+  if (/\bfive\s*hundred\b/.test(lower)) return 500
+  return null
+}
+
 function heuristicParseIntent(message = '') {
   const lower = message.toLowerCase()
   const hasMultipleMatches =
@@ -203,13 +215,13 @@ function heuristicParseIntent(message = '') {
     return { mode: 'parse_slip' }
   }
 
+  const parsedTargetOdds = parseTargetOddsFromText(lower)
   const isAskForSlip =
-    /\b(give me|build|generate|create|find|drop|boom|booming|acca|ticket|slip|odds|picks|sure)\b/i.test(lower) &&
+    /\b(give me|build|generate|create|find|drop|boom|booming|acca|ticket|slip|odds|picks|sure|make it)\b/i.test(lower) &&
     !/^(why|what|how|explain|is |can |should )/i.test(lower.trim())
 
   if (!isAskForSlip) return { mode: 'qa' }
 
-  const oddsMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:odds|x|multiplier)/)
   const gamesMatch = lower.match(/(\d+)\s*(?:games|legs|matches|picks)/)
   let markets = ['ALL']
   let exactMarketPhrase = ''
@@ -236,14 +248,19 @@ function heuristicParseIntent(message = '') {
 
   return {
     mode: 'build_ticket',
-    targetOdds: oddsMatch ? parseFloat(oddsMatch[1]) : null,
+    targetOdds: parsedTargetOdds,
     numGames: gamesMatch ? parseInt(gamesMatch[1], 10) : null,
     sport,
     duration,
     markets,
     exactMarketPhrase,
-    riskProfile: lower.includes('safe') || lower.includes('banker') ? 'safe' : lower.includes('boom') || (oddsMatch && parseFloat(oddsMatch[1]) >= 30) ? 'booming' : 'balanced',
+    riskProfile: lower.includes('safe') || lower.includes('banker') ? 'safe' : lower.includes('boom') || (parsedTargetOdds && parsedTargetOdds >= 30) ? 'booming' : 'balanced',
   }
+}
+
+function isTopCompetitionName(league = '') {
+  const l = String(league || '').toLowerCase()
+  return /(premier league|laliga|la liga|serie a|bundesliga|ligue 1|champions league|europa league|conference league|eredivisie|primeira liga|nba|euroleague|fa cup|copa del rey|dfb pokal)/i.test(l)
 }
 
 async function runBuildTicket(intent, userMessage) {
@@ -262,44 +279,116 @@ async function runBuildTicket(intent, userMessage) {
 
   const wantedMarkets = Array.isArray(intent.markets) && intent.markets.length > 0 ? intent.markets : ['ALL']
   const exactPhrase = String(intent.exactMarketPhrase || '').toLowerCase().trim()
+  const rawTargetOdds = intent.targetOdds || parseTargetOddsFromText(userMessage)
+  const targetOdds = rawTargetOdds ? Math.max(1.5, Math.min(10000, Number(rawTargetOdds))) : null
+  const targetLegs = intent.numGames ? Math.max(2, Math.min(35, Number(intent.numGames))) : null
 
-  const filterPool = (sourcePicks) => {
+  const wantsMicroOdds =
+    exactPhrase.includes('0.5') ||
+    /\b(1\.10|1\.12|over\s*0\.5|ultra\s*safe|tiny\s*odds)\b/i.test(userMessage)
+  const minLegOdds = wantsMicroOdds
+    ? 1.12
+    : targetOdds && targetOdds >= 80
+    ? 1.24
+    : intent.riskProfile === 'safe'
+    ? 1.18
+    : 1.21
+  const maxLegOdds =
+    intent.riskProfile === 'safe'
+      ? 1.85
+      : targetOdds && targetOdds >= 200
+      ? 3.2
+      : 2.75
+
+  const maxLegs =
+    targetLegs ||
+    (targetOdds >= 1000
+      ? 34
+      : targetOdds >= 300
+      ? 30
+      : targetOdds >= 80
+      ? 25
+      : targetOdds >= 25
+      ? 18
+      : targetOdds >= 10
+      ? 14
+      : 10)
+  const idealPerLeg = targetOdds
+    ? Math.min(maxLegOdds, Math.max(minLegOdds, Math.pow(targetOdds, 1 / Math.max(3, Math.min(maxLegs, targetLegs || (targetOdds >= 500 ? 22 : targetOdds >= 80 ? 18 : 12))))))
+    : intent.riskProfile === 'safe'
+    ? 1.28
+    : intent.riskProfile === 'booming'
+    ? 1.58
+    : 1.38
+
+  const scoreCandidate = (p) => {
+    const prob = p.probability || 0.65
+    const edge = Math.max(-0.04, Math.min(0.16, p.edge || 0))
+    const oddsRatio = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealPerLeg)))
+    const oddsFit = Math.max(0, 1 - oddsRatio / 0.72)
+    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.06 : 0
+    const leagueBonus = isTopCompetitionName(p.league) ? 0.04 : 0
+    const probWeight = targetOdds && targetOdds >= 100 ? 0.48 : 0.56
+    const fitWeight = targetOdds && targetOdds >= 100 ? 0.42 : 0.30
+    return prob * probWeight + oddsFit * fitWeight + edge * 1.1 + formBonus + leagueBonus
+  }
+
+  const groupEligibleByEvent = (sourcePicks, floorOdds) => {
     const matches = sourcePicks.filter((p) => {
       if (exactPhrase && !String(p.market || '').toLowerCase().includes(exactPhrase)) return false
       if (!wantedMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
         if (!wantedMarkets.some((w) => w.toLowerCase() === fam)) return false
       }
-      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.55) return false
-      if (intent.riskProfile === 'safe' && (p.odds > 1.75 || (p.probability || 0) < 0.62)) return false
-      return p.odds >= 1.12 && p.odds <= 2.95
+      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.54) return false
+      if (intent.riskProfile === 'safe' && (p.odds > 1.80 || (p.probability || 0) < 0.60)) return false
+      return p.odds >= floorOdds && p.odds <= maxLegOdds
     })
-    const bestPerEvent = new Map()
+
+    const byEvent = new Map()
     for (const p of matches) {
-      const prev = bestPerEvent.get(p.eventId)
-      const curScore = (p.probability || 0) * 1.2 + Math.max(0, p.edge || 0) * 0.8 + (p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.08 : 0)
-      const prevScore = prev ? (prev.probability || 0) * 1.2 + Math.max(0, prev.edge || 0) * 0.8 + (prev.optaStats?.homeFormStr && prev.optaStats.homeFormStr !== 'N/A' ? 0.08 : 0) : -99
-      if (!prev || curScore > prevScore) bestPerEvent.set(p.eventId, p)
+      if (!byEvent.has(p.eventId)) byEvent.set(p.eventId, [])
+      byEvent.get(p.eventId).push(p)
     }
-    return [...bestPerEvent.values()]
+    for (const list of byEvent.values()) {
+      list.sort((a, b) => scoreCandidate(b) - scoreCandidate(a))
+    }
+    return byEvent
   }
 
-  let rawPool = filterPool(allPicks)
-  const targetOdds = intent.targetOdds ? Math.max(1.5, Math.min(500, Number(intent.targetOdds))) : null
-  const targetLegs = intent.numGames ? Math.max(2, Math.min(20, Number(intent.numGames))) : null
+  let byEvent = groupEligibleByEvent(allPicks, minLegOdds)
+  if (byEvent.size < (targetLegs || 8)) {
+    // Soften floor slightly to include @1.16+ only when filtered pool is tight
+    const softMap = groupEligibleByEvent(allPicks, 1.15)
+    if (softMap.size > byEvent.size) byEvent = softMap
+  }
 
-  // If user wants a big target (e.g. 100 odds Over 1.5) and today's slate alone doesn't have enough games, expand cleanly to 3days/1week
-  if (rawPool.length === 0 || (targetOdds && targetOdds >= 10 && rawPool.length < 15 && effectiveDuration !== '1week')) {
+  // If chasing big target odds or weekend games and pool isn't rich enough yet, expand cleanly up to 1week
+  const currentMaxAchievable = [...byEvent.values()]
+    .map((l) => l[0]?.odds || 1)
+    .sort((a, b) => b - a)
+    .slice(0, maxLegs)
+    .reduce((acc, o) => acc * o, 1)
+
+  if (
+    byEvent.size === 0 ||
+    (targetOdds && currentMaxAchievable < targetOdds * 0.85 && effectiveDuration !== '1week') ||
+    (targetLegs && byEvent.size < targetLegs && effectiveDuration !== '1week')
+  ) {
     const widerDur = effectiveDuration === 'today' ? '3days' : '1week'
     const widerPicks = await fetchSlate(widerDur)
-    const widerPool = filterPool(widerPicks)
-    if (widerPool.length > rawPool.length) {
-      rawPool = widerPool
-      autoExtendedNote = `Extended to the ${widerDur === '3days' ? '72-hour' : '7-day'} slate to gather enough qualifying ${exactPhrase || 'selected'} games toward your target.`
+    let widerMap = groupEligibleByEvent(widerPicks, minLegOdds)
+    if (widerMap.size < (targetLegs || 8)) {
+      const softWider = groupEligibleByEvent(widerPicks, 1.15)
+      if (softWider.size > widerMap.size) widerMap = softWider
+    }
+    if (widerMap.size > byEvent.size) {
+      byEvent = widerMap
+      autoExtendedNote = `Extended to the ${widerDur === '3days' ? '72-hour' : '7-day'} live slate to maximize qualifying ${exactPhrase || 'high-value'} matches toward your ${targetOdds ? `${targetOdds}x ` : ''}target.`
     }
   }
 
-  if (rawPool.length === 0) {
+  if (byEvent.size === 0) {
     return {
       success: true,
       mode: 'build_ticket',
@@ -308,26 +397,59 @@ async function runBuildTicket(intent, userMessage) {
     }
   }
 
-  const pool = [...rawPool].sort((a, b) => {
-    if (targetOdds && targetOdds >= 25) {
-      // Favor realistic 1.25–1.65x lines when chasing big multipliers cleanly
-      const sa = (a.probability || 0) * 0.62 + (a.odds >= 1.24 && a.odds <= 1.72 ? 0.22 : 0) + Math.max(0, a.edge || 0)
-      const sb = (b.probability || 0) * 0.62 + (b.odds >= 1.24 && b.odds <= 1.72 ? 0.22 : 0) + Math.max(0, b.edge || 0)
-      return sb - sa
-    }
-    return (b.probability || 0) - (a.probability || 0)
-  })
+  const rawPool = [...byEvent.values()].map((list) => list[0])
+  const pool = [...rawPool].sort((a, b) => scoreCandidate(b) - scoreCandidate(a))
 
   const selected = []
+  const familyCounts = {}
   let accOdds = 1.0
-  const maxLegs = targetLegs || (targetOdds && targetOdds >= 50 ? 22 : targetOdds && targetOdds >= 15 ? 16 : 10)
 
   for (const cand of pool) {
     if (selected.length >= maxLegs) break
-    if (targetLegs && selected.length >= targetLegs) break
+    const fam = String(cand.marketFamily || 'other')
+    // Keep 'ALL' market builds cleanly mixed rather than repeating 20 props of the same family
+    const famCap = wantedMarkets.includes('ALL') ? Math.max(4, Math.ceil(maxLegs * 0.34)) : maxLegs
+    if ((familyCounts[fam] || 0) >= famCap && pool.length - selected.length > 4) continue
+
     selected.push(cand)
+    familyCounts[fam] = (familyCounts[fam] || 0) + 1
     accOdds *= cand.odds
-    if (targetOdds && accOdds >= targetOdds * 0.92 && selected.length >= 2) break
+    if (targetOdds && !targetLegs && accOdds >= targetOdds * 0.94 && selected.length >= 2) break
+  }
+
+  // Fill any remaining slots if diversity cap skipped too many while target not yet hit
+  if (selected.length < maxLegs && (!targetOdds || accOdds < targetOdds * 0.94)) {
+    const pickedIds = new Set(selected.map((s) => s.eventId))
+    for (const cand of pool) {
+      if (selected.length >= maxLegs) break
+      if (pickedIds.has(cand.eventId)) continue
+      selected.push(cand)
+      pickedIds.add(cand.eventId)
+      accOdds *= cand.odds
+      if (targetOdds && !targetLegs && accOdds >= targetOdds * 0.94 && selected.length >= 2) break
+    }
+  }
+
+  // Upgrade pass: if user requested a big target (e.g. 2000x) and accOdds is still below 88% of target,
+  // step up selected legs to higher-odds verified lines (>=50% probability) on the same events.
+  if (targetOdds && accOdds < targetOdds * 0.88) {
+    const upgradeCandidates = []
+    for (let i = 0; i < selected.length; i++) {
+      const cur = selected[i]
+      const alts = byEvent.get(cur.eventId) || []
+      const stronger = alts
+        .filter((a) => a.odds > cur.odds * 1.08 && (a.probability || 0) >= 0.48 && !a.optaStats?.trapWarning)
+        .sort((a, b) => (b.probability || 0) * 0.65 + (b.edge || 0) - ((a.probability || 0) * 0.65 + (a.edge || 0)))[0]
+      if (stronger) {
+        upgradeCandidates.push({ index: i, cur, stronger, gain: stronger.odds / cur.odds })
+      }
+    }
+    upgradeCandidates.sort((a, b) => (b.stronger.probability || 0) - (a.stronger.probability || 0))
+    for (const up of upgradeCandidates) {
+      if (accOdds >= targetOdds * 0.96) break
+      accOdds = (accOdds / up.cur.odds) * up.stronger.odds
+      selected[up.index] = up.stronger
+    }
   }
 
   const combinedOdds = Number(accOdds.toFixed(2))
@@ -345,14 +467,14 @@ Built Ticket: ${selected.length} legs, Total Odds ${combinedOdds}x, Survival ${s
 ${legSummary}
 
 Provide:
-1. "reply": A warm, honest 2-sentence overview noting total odds (${combinedOdds}x), estimated ticket hit chance (${survivalProb}%), and warning honestly if high leg count increases upset risk (suggest removing weakest/riskiest leg if any).
-2. "reasons": Map of leg ID -> clear, human-understandable 1-2 sentence explanation (no "Opta" mention, prefix with "⚠️ Risky (Suggest Remove): " if WinProb < 55% or odds >= 2.00).
+1. "reply": A warm, clear 2-sentence plain-text overview (NO asterisks or markdown) noting total odds (${combinedOdds}x), estimated hit chance (${survivalProb}%), and warning honestly if high leg count/odds raises upset risk.
+2. "reasons": Map of leg ID -> clear, human-understandable 1-2 sentence explanation (no "Opta" mention, prefix with "⚠️ Risky (Suggest Remove): " if WinProb < 55% or odds >= 2.15).
 
 Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     json: true,
     temperature: 0.25,
-    maxOutputTokens: 2800,
-    timeoutMs: 9000,
+    maxOutputTokens: 3500,
+    timeoutMs: 11000,
   })
 
   const formattedLegs = selected.map((p) => {
@@ -612,23 +734,44 @@ export default async function handler(req, res) {
   }
 
   try {
-    // Use Gemini Pro to classify user intent cleanly and extract structured games/filters
+    const recentHistory = (Array.isArray(history) ? history : [])
+      .slice(-4)
+      .map((h) => `${h.role}: ${String(h.text || '').slice(0, 220)}`)
+      .join('\n')
+
+    // Use Gemini Pro to understand natural language, slang ("2k odds", "booming", follow-ups) and classify intent cleanly
     const aiIntent = await callGemini({
-      prompt: `Classify this sports betting assistant user request into ONE of 3 modes:
+      prompt: `You are the natural-language intent parser for Odds Factory, a Nigerian & global sports betting analyst assistant.
+Classify the user's latest message into ONE of 3 modes:
 1. "parse_slip": The user pasted one or more specific matches/teams and markets (asking to check, audit, analyze, or generate a SportyBet code for those games). Extract "legs": [{ "homeTeam": "...", "awayTeam": "...", "wantedMarket": "..." }].
-2. "build_ticket": The user is asking Odds Factory to build/recommend picks or an acca (e.g. "give me 100 odds over 1.5 games today", "5 safe double chance picks", "10x NBA + football slip"). Extract targetOdds (number|null), numGames (number|null), sport ("all"|"football"|"basketball"), duration ("today"|"today_tomorrow"|"weekend"|"3days"|"1week"), markets (array from ["ALL","early_payout","goals","double_chance","match_result","btts","team_goals","corners","combos","basketball_winner","basketball_totals","basketball_spread"]), exactMarketPhrase (e.g. "Over 1.5" if explicitly requested), riskProfile ("safe"|"balanced"|"booming").
-3. "qa": User is asking a question, follow-up, why a pick was chosen, or betting advice.
+2. "build_ticket": The user is asking Odds Factory to build/recommend/adjust picks or an accumulator (including follow-ups like "make it 2k odds", "give me 2,000 odds for the weekend", "sure 50 odds", "10x NBA + football", "booming weekend ticket").
+   Extract:
+   - targetOdds (number|null — IMPORTANT: expand shorthand! "2k odds" or "2k" = 2000, "1.5k" = 1500, "5k" = 5000, "500 odds" = 500, "10x" = 10)
+   - numGames (number|null)
+   - sport ("all"|"football"|"basketball")
+   - duration ("today"|"today_tomorrow"|"weekend"|"3days"|"1week")
+   - markets (array from ["ALL","early_payout","goals","double_chance","match_result","btts","team_goals","corners","combos","basketball_winner","basketball_totals","basketball_spread"])
+   - exactMarketPhrase (e.g. "Over 1.5" if explicitly requested, else "")
+   - riskProfile ("safe"|"balanced"|"booming")
+3. "qa": User is asking a question, explanation, follow-up question about a pick/ticket, or general betting advice.
 
-User message: "${userText.replace(/"/g, '\\"')}"
+Recent conversation context:
+${recentHistory || 'None'}
 
-Return ONLY JSON matching the appropriate mode fields.`,
+Latest user message: "${userText.replace(/"/g, '\\"')}"
+
+Return ONLY valid JSON matching the selected mode fields.`,
       json: true,
       temperature: 0.1,
       maxOutputTokens: 1200,
-      timeoutMs: 6500,
+      timeoutMs: 7000,
     })
 
-    const intent = aiIntent && aiIntent.mode ? aiIntent : heuristicParseIntent(userText)
+    const heurIntent = heuristicParseIntent(userText)
+    const intent = aiIntent && aiIntent.mode ? { ...aiIntent } : heurIntent
+    if (intent.mode === 'build_ticket' && !intent.targetOdds && heurIntent.targetOdds) {
+      intent.targetOdds = heurIntent.targetOdds
+    }
 
     if (intent.mode === 'parse_slip') {
       const result = await runParseAndAuditSlip(userText, intent.legs)
@@ -642,12 +785,16 @@ Return ONLY JSON matching the appropriate mode fields.`,
 
     // Conversational QA grounded in active slip / live picks
     const contextPicks = Array.isArray(currentPicks) && currentPicks.length > 0
-      ? currentPicks.slice(0, 12).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${Math.round((p.probability || 0.65) * 100)}% win chance) — ${p.modelRationale || ''}`).join('\n')
+      ? currentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${Math.round((p.probability || 0.65) * 100)}% win chance) — ${p.modelRationale || ''}`).join('\n')
       : 'No active slip attached.'
 
     const qaAnswer = await callGemini({
       prompt: `You are Odds Factory's friendly, sharp sports betting analyst assistant.
-Never mention "Opta". Never invent game scores, stats, or odds not in context. If asked to build picks or audit games, explain they can ask directly (e.g. "Give me 20 odds Over 1.5 today" or paste "Arsenal vs Chelsea Over 1.5, Lakers Win").
+Style rules:
+- Write clearly in short paragraphs and clean numbered/bulleted lines when listing options (put each point on its own new line!).
+- Do NOT use raw Markdown formatting like **bold** or *italic* asterisks unless necessary; clean plain prose with line breaks is preferred.
+- Never mention "Opta". Never invent game scores, stats, or odds not in context.
+- Odds Factory supports building tickets up to 2,000+ odds (e.g. "Build a 2k odds weekend acca") as well as conservative bankers or pasting custom slips for a SportyBet booking code.
 
 Active Slip Context:
 ${contextPicks}
@@ -659,7 +806,7 @@ User: ${userText}`,
       json: false,
       temperature: 0.35,
       maxOutputTokens: 1000,
-      timeoutMs: 8000,
+      timeoutMs: 8500,
     })
 
     return res.status(200).json({

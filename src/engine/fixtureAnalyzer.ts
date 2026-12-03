@@ -685,7 +685,7 @@ export function assembleTargetOddsTicket(
   // 2. Beam Subset Search across candidates to find optimal target match
   type BeamState = { fixtures: FixtureAnalysisResult[]; currentLog: number; currentOdds: number }
   let beam: BeamState[] = [{ fixtures: [], currentLog: 0, currentOdds: 1.0 }]
-  const candidateWindow = pool.slice(0, Math.min(pool.length, 40))
+  const candidateWindow = pool.slice(0, Math.min(pool.length, 65))
 
   for (const f of candidateWindow) {
     const fOdds = f.chosenMarket?.decimalOdds || 1.0
@@ -717,15 +717,19 @@ export function assembleTargetOddsTicket(
     }
   }
 
-  // ── Diversity Filter: Enforce Max 2 Selections Per Market Family ───────────
+  // ── Balanced Diversity Filter: Scale core families naturally, cap niche props at <= 2 ──
   if (bestCombination.length > 2) {
+    const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'basketball_winner', 'basketball_totals', 'basketball_spread'])
+    const maxCore = Math.max(4, Math.ceil(bestCombination.length * 0.42))
+    const maxNiche = 2
     const familyCounts: Record<string, number> = {}
     const diverse: FixtureAnalysisResult[] = []
     const surplus: FixtureAnalysisResult[] = []
 
     for (const f of bestCombination) {
       const fam = f.chosenMarket?.marketFamily || 'other'
-      if ((familyCounts[fam] || 0) < 2) {
+      const cap = coreFamilies.has(fam) ? maxCore : maxNiche
+      if ((familyCounts[fam] || 0) < cap) {
         familyCounts[fam] = (familyCounts[fam] || 0) + 1
         diverse.push(f)
       } else {
@@ -738,7 +742,8 @@ export function assembleTargetOddsTicket(
         if (diverse.length >= bestCombination.length) break
         if (diverse.some(d => d.fixtureId === f.fixtureId)) continue
         const fam = f.chosenMarket?.marketFamily || 'other'
-        if ((familyCounts[fam] || 0) < 2) {
+        const cap = coreFamilies.has(fam) ? maxCore : maxNiche
+        if ((familyCounts[fam] || 0) < cap) {
           familyCounts[fam] = (familyCounts[fam] || 0) + 1
           diverse.push(f)
         }

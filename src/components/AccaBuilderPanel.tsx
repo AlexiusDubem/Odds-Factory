@@ -53,10 +53,10 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     badgeBorder: 'border-emerald-200',
     trackColor: '#10B981',
     tiers: [1],
-    minOdds: 1.18,
-    maxOdds: 1.42,
-    minProb: 0.68,
-    desc: 'Highest probability locks: Double Chance 1X/X2, Over 1.5 Goals, Home to Score, 2UP Heavy Favorites.',
+    minOdds: 1.15,
+    maxOdds: 1.55,
+    minProb: 0.61,
+    desc: 'Highest probability locks: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites, Basketball Winners.',
   },
   2: {
     label: 'Balanced Play',
@@ -67,10 +67,10 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     badgeBorder: 'border-blue-200',
     trackColor: '#3B82F6',
     tiers: [1, 2],
-    minOdds: 1.38,
-    maxOdds: 1.80,
-    minProb: 0.54,
-    desc: 'The punter sweet spot: 1X2 Straight Wins, Over 2.5 Goals, Both Teams To Score (GG), Corners Over.',
+    minOdds: 1.28,
+    maxOdds: 1.95,
+    minProb: 0.52,
+    desc: 'The punter sweet spot: 1X2 Straight Wins, Over 2.5 Goals, Both Teams To Score (GG), Team Goals & NBA Spreads.',
   },
   3: {
     label: 'High Reward',
@@ -81,10 +81,10 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     badgeBorder: 'border-amber-200',
     trackColor: '#F59E0B',
     tiers: [2, 3],
-    minOdds: 1.80,
-    maxOdds: 2.75,
+    minOdds: 1.65,
+    maxOdds: 2.95,
     minProb: 0.42,
-    desc: 'Audacious selections: Straight Win + Over 2.5, Away Win Bankers, High Yield Value Plays.',
+    desc: 'High-multiplier plays: Straight Win + Over 2.5, Corners Over 9.5, Combos & Big-Odds Specials.',
   },
 }
 
@@ -119,7 +119,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }, [])
 
   // ── User Selection Criteria ───────────────────────────────────────────────
-  const [duration, setDuration] = useState<MatchDuration>('weekend')
+  const [duration, setDuration] = useState<MatchDuration>('today_tomorrow')
   const [sportFilter, setSportFilter] = useState<'all' | 'football' | 'basketball'>('all')
   const [selectedCompetitions, setSelectedCompetitions] = useState<string[]>(['ALL'])
   const [selectedMarketFamilies, setSelectedMarketFamilies] = useState<string[]>(['ALL'])
@@ -235,11 +235,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           data = await fetchEndpoint(selectedDuration)
         }
 
-        // If a specific horizon still returned 0 picks, automatically widen to 48h/72h
-        if (data && data.picks.length === 0 && selectedDuration !== '3days' && selectedDuration !== '1week') {
+        // If a tight horizon returned < 20 games, automatically widen to 48h/72h so Builder stays rich like Chat
+        const distinctFixturesCount = data?.picks ? new Set(data.picks.map((p: DailySurePick) => p.eventId)).size : 0
+        if (data && distinctFixturesCount < 20 && selectedDuration !== '3days' && selectedDuration !== '1week' && selectedDuration !== 'weekend') {
           const fallbackHorizon = selectedDuration === 'today' ? 'today_tomorrow' : '3days'
           const wider = await fetchEndpoint(fallbackHorizon)
-          if (wider && wider.picks.length > 0) {
+          if (wider && wider.picks.length > data.picks.length) {
             data = { ...wider, autoExpandedFrom: selectedDuration }
           }
         }
