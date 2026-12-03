@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Routes, Route, NavLink, Navigate, useNavigate } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import type { Slip } from './types'
 import { sampleMatches } from './data/sampleMatches'
 import { LoginPanel } from './components/LoginPanel'
@@ -35,7 +35,9 @@ interface ActiveBroadcast {
 
 function App() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [user, setUser] = useState<User | null>(null)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [slips, setSlips] = useState<Slip[]>([])
   const [activeBroadcast, setActiveBroadcast] = useState<ActiveBroadcast | null>(null)
@@ -432,43 +434,134 @@ function App() {
         </main>
       </div>
 
-      {/* ── Mobile Tab Navigation Bar ───────────────────────────────────── */}
+      {/* ── Mobile Tab Navigation Bar (5 clean slots + More drawer) ──────── */}
       <nav className="bottom-nav">
-        <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-solid fa-shapes"></i>
+        <NavLink
+          to="/dashboard"
+          onClick={() => setMobileMenuOpen(false)}
+          className={({ isActive }) => (isActive ? 'active' : '')}
+        >
+          <i className="fa-solid fa-shapes text-sm"></i>
           <span>Overview</span>
         </NavLink>
-        <NavLink to="/builder" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-solid fa-wand-magic-sparkles"></i>
+        <NavLink
+          to="/builder"
+          onClick={() => setMobileMenuOpen(false)}
+          className={({ isActive }) => (isActive ? 'active' : '')}
+        >
+          <i className="fa-solid fa-wand-magic-sparkles text-sm"></i>
           <span>Picks</span>
         </NavLink>
-        <NavLink to="/rollover" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-solid fa-repeat"></i>
+        <NavLink
+          to="/rollover"
+          onClick={() => setMobileMenuOpen(false)}
+          className={({ isActive }) => (isActive ? 'active' : '')}
+        >
+          <i className="fa-solid fa-repeat text-sm"></i>
           <span>Rollover</span>
         </NavLink>
-        <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-solid fa-magnifying-glass-chart"></i>
-          <span>Audit</span>
+        <NavLink
+          to="/chat"
+          onClick={() => setMobileMenuOpen(false)}
+          className={({ isActive }) => (isActive ? 'active' : '')}
+        >
+          <i className="fa-solid fa-comments text-sm"></i>
+          <span>AI Chat</span>
         </NavLink>
-        <NavLink to="/chat" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-solid fa-comments"></i>
-          <span>Chat</span>
-        </NavLink>
-        <NavLink to="/history" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-regular fa-clock"></i>
-          <span>History</span>
-        </NavLink>
-        <NavLink to="/profile" className={({ isActive }) => (isActive ? 'active' : '')}>
-          <i className="fa-regular fa-user"></i>
-          <span>Profile</span>
-        </NavLink>
-        {isAdmin && (
-          <NavLink to="/control" className={({ isActive }) => (isActive ? 'active' : '')}>
-            <i className="fa-solid fa-shield-halved text-emerald-600"></i>
-            <span>Admin</span>
-          </NavLink>
-        )}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          className={
+            mobileMenuOpen || ['/audit', '/history', '/profile', '/control'].includes(location.pathname)
+              ? 'active'
+              : ''
+          }
+        >
+          <i className={`fa-solid ${mobileMenuOpen ? 'fa-xmark' : 'fa-bars'} text-sm`}></i>
+          <span>More</span>
+        </button>
       </nav>
+
+      {/* Mobile "More" Quick Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px] sm:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-[62px] left-3 right-3 rounded-2xl bg-white border border-[#dce4de] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+          >
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
+              More Tools &amp; Account
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  navigate('/audit')
+                }}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                  location.pathname === '/audit'
+                    ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
+                    : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
+                }`}
+              >
+                <i className="fa-solid fa-magnifying-glass-chart" />
+                <span>Audit a Slip</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  navigate('/history')
+                }}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                  location.pathname === '/history'
+                    ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
+                    : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
+                }`}
+              >
+                <i className="fa-regular fa-clock" />
+                <span>Saved History</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  navigate('/profile')
+                }}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                  location.pathname === '/profile'
+                    ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
+                    : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
+                }`}
+              >
+                <i className="fa-regular fa-user" />
+                <span>Profile</span>
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false)
+                    navigate('/control')
+                  }}
+                  className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                    location.pathname === '/control'
+                      ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
+                      : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                  }`}
+                >
+                  <i className="fa-solid fa-shield-halved" />
+                  <span>Superadmin</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <UpdatePrompt />
     </div>

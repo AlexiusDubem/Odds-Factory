@@ -14,6 +14,7 @@ import {
 } from './_lib/opta-engine.js'
 import { evaluateBasketballOutcome } from './_lib/basketball-engine.js'
 import { callGemini } from './_lib/gemini-client.js'
+import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -126,9 +127,18 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { legs = [] } = req.body || {}
+  const { legs = [], mode, issuedDate } = req.body || {}
   if (!Array.isArray(legs) || legs.length === 0) {
     return res.status(200).json({ success: true, evals: [] })
+  }
+
+  if (mode === 'rollover_check') {
+    try {
+      const check = await verifyRolloverLegsResults(legs, issuedDate || null)
+      return res.status(200).json({ success: true, ...check })
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err?.message || 'Rollover settlement check failed' })
+    }
   }
 
   try {

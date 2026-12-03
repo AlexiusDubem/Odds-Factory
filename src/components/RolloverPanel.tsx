@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
 import { isMarketFamilyAllowed } from '../engine/fixtureAnalyzer'
-import { MatchIntelligenceModal } from './MatchIntelligenceModal'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 
@@ -45,6 +44,35 @@ interface RolloverRunRecord {
   finalBankroll: number
 }
 
+interface IssuedDaySlip {
+  day: number
+  issuedAt: string
+  bookingCode?: string | null
+  legs: DailySurePick[]
+}
+
+interface LegSettlementStatus {
+  legId: string
+  eventId: string
+  matchLabel: string
+  market: string
+  odds: number
+  status: 'won' | 'lost' | 'void' | 'pending'
+  scoreText: string
+  reason: string
+}
+
+interface RolloverVerificationReport {
+  overallStatus: 'WON' | 'CUT' | 'IN_PROGRESS'
+  effectiveOdds: number
+  wonCount: number
+  lostCount: number
+  voidCount: number
+  pendingCount: number
+  checkedAt: string
+  results: LegSettlementStatus[]
+}
+
 interface ActiveRolloverState {
   id: string
   config: RolloverConfig
@@ -52,6 +80,7 @@ interface ActiveRolloverState {
   currentStake: number
   status: 'active' | 'completed' | 'busted'
   startedAt: string
+  activeDaySlip?: IssuedDaySlip | null
   daysLog: RolloverDayEntry[]
   pastRuns: RolloverRunRecord[]
 }
@@ -69,27 +98,27 @@ const RISK_PROFILES: Record<
 > = {
   conservative: {
     label: 'Conservative (Highest Probability)',
-    minProb: 0.68,
+    minProb: 0.66,
     minOdds: 1.15,
-    maxOdds: 1.58,
-    maxLegs: 4,
-    desc: 'Prioritizes lowest variance lines (~68%+ estimated probability) across 1–4 tight legs.',
+    maxOdds: 1.65,
+    maxLegs: 6,
+    desc: 'Prioritizes lowest variance lines (~66%+ est. probability), scaling leg count automatically to reach your daily target.',
   },
   balanced: {
     label: 'Balanced Copy-Trade',
-    minProb: 0.60,
-    minOdds: 1.20,
-    maxOdds: 1.88,
-    maxLegs: 5,
-    desc: 'Balances solid probability (~60%+) with fewer legs to hit your daily odds target cleanly.',
+    minProb: 0.58,
+    minOdds: 1.22,
+    maxOdds: 1.98,
+    maxLegs: 8,
+    desc: 'Balances strong probability (~58%+) and steady odds across multiple fixtures to reach your daily odds goal cleanly.',
   },
   aggressive: {
     label: 'Higher-Yield Daily Target',
-    minProb: 0.52,
-    minOdds: 1.28,
-    maxOdds: 2.35,
-    maxLegs: 6,
-    desc: 'Allows higher individual leg odds (~52%+ est. prob) for faster 2.5x–5.0x daily targets.',
+    minProb: 0.50,
+    minOdds: 1.30,
+    maxOdds: 2.55,
+    maxLegs: 10,
+    desc: 'Allows higher individual leg odds (~50%+ est. prob) for faster 3x–15x daily compounding.',
   },
 }
 
@@ -114,136 +143,152 @@ function isTopLeague(league = ''): boolean {
 
 function buildRolloverDailySlip(
   allPicks: DailySurePick[],
-  config: RolloverConfig,
-  variantOffset = 0
+  config: RolloverConfig
 ): DailySurePick[] {
   const rp = RISK_PROFILES[config.riskLevel] || RISK_PROFILES.conservative
   const target = Math.max(1.2, config.dailyTargetOdds)
 
-  const eligible = allPicks.filter((p) => {
-    if (config.sport !== 'all' && p.sport !== config.sport) return false
-    if (!config.preferredMarkets.includes('ALL')) {
-      const fam = String(p.marketFamily || '').toLowerCase()
-      const allowed =
-        config.preferredMarkets.some((m) => m.toLowerCase() === fam) ||
-        isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets)
-      if (!allowed) return false
-    }
-    if (p.optaStats?.trapWarning && (p.probability || 0) < 0.56) return false
-    if ((p.probability || 0) < rp.minProb) return false
-    const maxCap = Math.max(rp.maxOdds, Math.min(2.6, target * 1.05))
-    return p.odds >= rp.minOdds && p.odds <= maxCap
-  })
+  // Compute dynamic leg capacity & ceiling so 5x / 10x / 15x targets actually reach their odds cleanly
+  const anchorLegOdds =
+    config.riskLevel === 'conservative' ? 1.36 : config.riskLevel === 'balanced' ? 1.48 : 1.62
+  const estLegsNeeded = Math.max(1, Math.ceil(Math.log(target) / Math.log(anchorLegOdds)))
+  const dynamicMaxLegs = Math.max(rp.maxLegs, Math.min(24, estLegsNeeded + 5))
+  const dynamicMaxOdds =
+    target >= 8 ? Math.max(rp.maxOdds, 2.45) : target >= 4 ? Math.max(rp.maxOdds, 2.05) : Math.max(rp.maxOdds, Math.min(2.6, target * 1.05))
+  const idealLegOdds =
+    target <= 1.65
+      ? target
+      : target <= 3.1
+      ? Math.sqrt(target)
+      : Math.min(dynamicMaxOdds, Math.max(rp.minOdds, Math.pow(target, 1 / Math.min(dynamicMaxLegs, Math.max(3, estLegsNeeded)))))
 
-  if (eligible.length === 0) return []
-
-  // Group all candidate lines by fixture
-  const byEvent = new Map<string, DailySurePick[]>()
-  for (const p of eligible) {
-    if (!byEvent.has(p.eventId)) byEvent.set(p.eventId, [])
-    byEvent.get(p.eventId)!.push(p)
-  }
-
-  // Ideal leg target when spreading across 2 legs vs 1 leg
-  const preferTwoLegs = target >= 1.65 && target <= 3.2
-  const idealLegOdds = preferTwoLegs
-    ? Math.sqrt(target)
-    : target <= 1.55
-    ? target
-    : Math.pow(target, 1 / Math.min(rp.maxLegs, 3))
-
-  const scoreLeg = (p: DailySurePick) => {
-    const prob = p.probability || 0.65
-    const edge = Math.max(-0.03, Math.min(0.14, p.edge || 0))
-    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.05 : 0
-    const leagueBonus = isTopLeague(p.league) ? 0.04 : 0
-    const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealLegOdds)))
-    const fitBonus = Math.max(0, 1 - dist / 0.65) * 0.22
-    return prob * 0.68 + edge * 0.9 + formBonus + leagueBonus + fitBonus
-  }
-
-  // Pick top scored line per fixture, then rank fixtures cleanly
-  const rankedEvents = [...byEvent.values()]
-    .map((list) => {
-      const sorted = [...list].sort((a, b) => scoreLeg(b) - scoreLeg(a))
-      return sorted
+  const tryAssembleWithFloor = (probFloor: number): DailySurePick[] => {
+    const eligible = allPicks.filter((p) => {
+      if (config.sport !== 'all' && p.sport !== config.sport) return false
+      if (!config.preferredMarkets.includes('ALL')) {
+        const fam = String(p.marketFamily || '').toLowerCase()
+        const allowed =
+          config.preferredMarkets.some((m) => m.toLowerCase() === fam) ||
+          isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets)
+        if (!allowed) return false
+      }
+      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.56) return false
+      if ((p.probability || 0) < probFloor) return false
+      return p.odds >= rp.minOdds && p.odds <= dynamicMaxOdds
     })
-    .sort((a, b) => scoreLeg(b[0]) - scoreLeg(a[0]))
 
-  if (rankedEvents.length === 0) return []
+    if (eligible.length === 0) return []
 
-  // Rotate top pool slightly when user clicks "Try Alternative Legs"
-  const poolWindow = rankedEvents.slice(0, Math.min(rankedEvents.length, 18))
-  const shift = poolWindow.length > 3 ? (variantOffset * 2) % Math.max(1, poolWindow.length - 2) : 0
-  const rotatedEvents = [...poolWindow.slice(shift), ...poolWindow.slice(0, shift)]
+    const byEvent = new Map<string, DailySurePick[]>()
+    for (const p of eligible) {
+      if (!byEvent.has(p.eventId)) byEvent.set(p.eventId, [])
+      byEvent.get(p.eventId)!.push(p)
+    }
 
-  // 1) If target <= 1.65 and a single strong line hits cleanly in [0.95*target, 1.15*target], allow 1-leg conservative option
-  if (target <= 1.65) {
-    const single = rotatedEvents
-      .flatMap((l) => l)
-      .filter((p) => p.odds >= target * 0.94 && p.odds <= target * 1.18 && (p.probability || 0) >= rp.minProb)
-      .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
-    if (single) return [single]
-  }
+    const scoreLeg = (p: DailySurePick) => {
+      const prob = p.probability || 0.65
+      const edge = Math.max(-0.03, Math.min(0.14, p.edge || 0))
+      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.05 : 0
+      const leagueBonus = isTopLeague(p.league) ? 0.04 : 0
+      const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealLegOdds)))
+      const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.34 : 0.22)
+      return prob * (target >= 4 ? 0.56 : 0.68) + edge * 0.9 + formBonus + leagueBonus + fitBonus
+    }
 
-  // 2) Search best 2-leg and 3-leg combinations prioritizing highest combined hit probability near target odds
-  const topLines = rotatedEvents.slice(0, 14).flatMap((l) => l.slice(0, 2))
-  let bestCombo: DailySurePick[] | null = null
-  let bestComboScore = -999
+    const rankedEvents = [...byEvent.values()]
+      .map((list) => [...list].sort((a, b) => scoreLeg(b) - scoreLeg(a)))
+      .sort((a, b) => scoreLeg(b[0]) - scoreLeg(a[0]))
 
-  for (let i = 0; i < topLines.length; i++) {
-    for (let j = i + 1; j < topLines.length; j++) {
-      const a = topLines[i]
-      const b = topLines[j]
-      if (a.eventId === b.eventId) continue
-      const prod = a.odds * b.odds
-      if (prod >= target * 0.93 && prod <= target * 1.24) {
-        const hitProb = (a.probability || 0.65) * (b.probability || 0.65)
-        const err = Math.abs(prod - target) / target
-        const s = hitProb * 2.0 - err * 0.45
-        if (s > bestComboScore) {
-          bestComboScore = s
-          bestCombo = [a, b]
+    if (rankedEvents.length === 0) return []
+
+    // 1) For small single-bet targets <= 1.65, pick highest-probability qualifying line
+    if (target <= 1.65) {
+      const single = rankedEvents
+        .flatMap((l) => l)
+        .filter((p) => p.odds >= target * 0.94 && p.odds <= target * 1.18)
+        .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
+      if (single) return [single]
+    }
+
+    // 2) For compact 2-leg targets (<= 3.4x), find highest combined probability 2-leg pair near target
+    if (target <= 3.4) {
+      const topLines = rankedEvents.slice(0, 16).flatMap((l) => l.slice(0, 2))
+      let bestCombo: DailySurePick[] | null = null
+      let bestComboScore = -999
+      for (let i = 0; i < topLines.length; i++) {
+        for (let j = i + 1; j < topLines.length; j++) {
+          const a = topLines[i]
+          const b = topLines[j]
+          if (a.eventId === b.eventId) continue
+          const prod = a.odds * b.odds
+          if (prod >= target * 0.93 && prod <= target * 1.24) {
+            const hitProb = (a.probability || 0.65) * (b.probability || 0.65)
+            const err = Math.abs(prod - target) / target
+            const s = hitProb * 2.0 - err * 0.45
+            if (s > bestComboScore) {
+              bestComboScore = s
+              bestCombo = [a, b]
+            }
+          }
+        }
+      }
+      if (bestCombo) return bestCombo
+    }
+
+    // 3) Multi-leg build (especially for 4x, 5x, 10x+ rollover targets)
+    const picked: DailySurePick[] = []
+    const usedEvents = new Set<string>()
+    let curOdds = 1.0
+
+    for (const list of rankedEvents) {
+      if (picked.length >= dynamicMaxLegs) break
+      if (curOdds >= target * 0.94 && picked.length >= 2) break
+      const cand = list[0]
+      if (!cand || usedEvents.has(cand.eventId)) continue
+      picked.push(cand)
+      usedEvents.add(cand.eventId)
+      curOdds *= cand.odds
+    }
+
+    // Upgrade pass: if curOdds is still below 93% of target, upgrade highest-upside verified lines on same events
+    if (picked.length > 0 && curOdds < target * 0.93) {
+      for (let idx = picked.length - 1; idx >= 0; idx--) {
+        if (curOdds >= target * 0.94) break
+        const cur = picked[idx]
+        const evAlts = byEvent.get(cur.eventId) || []
+        const neededRatio = (target / curOdds) * cur.odds
+        const upgrade = evAlts
+          .filter((x) => x.odds > cur.odds * 1.04 && x.odds <= neededRatio * 1.22)
+          .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
+        if (upgrade) {
+          curOdds = (curOdds / cur.odds) * upgrade.odds
+          picked[idx] = upgrade
         }
       }
     }
+
+    return picked
   }
 
-  if (bestCombo) return bestCombo
+  // Try strict probability floor first; progressively soften only if fixture pool cannot reach 88% of target
+  let bestSlip = tryAssembleWithFloor(rp.minProb)
+  let bestProd = bestSlip.reduce((a, p) => a * p.odds, 1)
 
-  // 3) Greedy build up to maxLegs minimizing leg count while reaching >= 0.94 * target
-  const picked: DailySurePick[] = []
-  const usedEvents = new Set<string>()
-  let curOdds = 1.0
-
-  for (const list of rotatedEvents) {
-    if (picked.length >= rp.maxLegs) break
-    if (curOdds >= target * 0.95) break
-    const cand = list[0]
-    if (!cand || usedEvents.has(cand.eventId)) continue
-    picked.push(cand)
-    usedEvents.add(cand.eventId)
-    curOdds *= cand.odds
-  }
-
-  // Step up last leg slightly if still under target * 0.92
-  if (picked.length > 0 && curOdds < target * 0.92) {
-    for (let idx = picked.length - 1; idx >= 0; idx--) {
-      if (curOdds >= target * 0.94) break
-      const cur = picked[idx]
-      const evAlts = byEvent.get(cur.eventId) || []
-      const neededRatio = (target / curOdds) * cur.odds
-      const upgrade = evAlts
-        .filter((x) => x.odds > cur.odds && x.odds <= neededRatio * 1.18)
-        .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
-      if (upgrade) {
-        curOdds = (curOdds / cur.odds) * upgrade.odds
-        picked[idx] = upgrade
+  if (bestProd < target * 0.88) {
+    const softFloors = [Math.max(0.52, rp.minProb - 0.10), 0.45]
+    for (const fl of softFloors) {
+      if (fl >= rp.minProb) continue
+      const candidate = tryAssembleWithFloor(fl)
+      const prod = candidate.reduce((a, p) => a * p.odds, 1)
+      if (prod > bestProd) {
+        bestSlip = candidate
+        bestProd = prod
       }
+      if (bestProd >= target * 0.92) break
     }
   }
 
-  return picked
+  return bestSlip
 }
 
 export function RolloverPanel({ onSendToAudit }: Props) {
@@ -264,18 +309,20 @@ export function RolloverPanel({ onSendToAudit }: Props) {
   const [acceptedCopyTrade, setAcceptedCopyTrade] = useState(false)
 
   // Live Daily Feed States
-  const [allLivePicks, setAllLivePicks] = useState<DailySurePick[]>([])
   const [dailyPicks, setDailyPicks] = useState<DailySurePick[]>([])
-  const [variantOffset, setVariantOffset] = useState(0)
   const [isLoadingPicks, setIsLoadingPicks] = useState(false)
   const [feedMessage, setFeedMessage] = useState<string | null>(null)
-  const [inspectingPick, setInspectingPick] = useState<DailySurePick | null>(null)
 
   // SportyBet Booking State
   const [isBooking, setIsBooking] = useState(false)
   const [bookingCode, setBookingCode] = useState<string | null>(null)
   const [bookingError, setBookingError] = useState<string | null>(null)
   const [copiedSlip, setCopiedSlip] = useState(false)
+
+  // Live Match Settlement Verification State
+  const [isCheckingResults, setIsCheckingResults] = useState(false)
+  const [verificationReport, setVerificationReport] = useState<RolloverVerificationReport | null>(null)
+  const [autoGreenBanner, setAutoGreenBanner] = useState<string | null>(null)
 
   // Load persisted rollover state from Firestore or localStorage
   useEffect(() => {
@@ -349,12 +396,183 @@ export function RolloverPanel({ onSendToAudit }: Props) {
     }
   }, [])
 
+  const handleRecordDayResult = useCallback(
+    async (result: 'won' | 'lost', overrideOdds?: number, stateOverride?: ActiveRolloverState) => {
+      const targetState = stateOverride || rolloverState
+      if (!targetState || targetState.status !== 'active') return
+      const day = targetState.currentDay
+      if (targetState.daysLog.some((d) => d.day === day)) return
+
+      const sourcePicks = targetState.activeDaySlip?.day === day && targetState.activeDaySlip.legs.length > 0
+        ? targetState.activeDaySlip.legs
+        : dailyPicks
+      const computedOdds = sourcePicks.length > 0
+        ? Number(sourcePicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
+        : targetState.config.dailyTargetOdds
+      const usedOdds = overrideOdds && overrideOdds > 0 ? overrideOdds : computedOdds
+      const stakeBefore = targetState.currentStake
+      const stakeAfter = result === 'won' ? Math.round(stakeBefore * usedOdds) : 0
+
+      const entry: RolloverDayEntry = {
+        day,
+        date: new Date().toISOString(),
+        status: result,
+        odds: usedOdds,
+        stakeBefore,
+        stakeAfter,
+        bookingCode: targetState.activeDaySlip?.bookingCode || bookingCode,
+        legsSummary: sourcePicks.map((p) => `${p.matchLabel}: ${p.market} @${p.odds.toFixed(2)}`),
+      }
+
+      const updatedLog = [...targetState.daysLog, entry]
+
+      if (result === 'won') {
+        const finishedAll = day >= targetState.config.totalDays
+        const wonRuns: RolloverRunRecord[] = finishedAll
+          ? [
+              {
+                id: targetState.id,
+                planName: targetState.config.planName,
+                startedAt: targetState.startedAt,
+                endedAt: new Date().toISOString(),
+                outcome: 'completed' as const,
+                daysCompleted: day,
+                totalDays: targetState.config.totalDays,
+                initialStake: targetState.config.initialStake,
+                finalBankroll: stakeAfter,
+              },
+              ...targetState.pastRuns,
+            ].slice(0, 12)
+          : targetState.pastRuns
+
+        const nextState: ActiveRolloverState = {
+          ...targetState,
+          currentDay: finishedAll ? day : day + 1,
+          currentStake: stakeAfter,
+          status: finishedAll ? 'completed' : 'active',
+          activeDaySlip: null,
+          daysLog: updatedLog,
+          pastRuns: wonRuns,
+        }
+        await persistState(nextState)
+        setVerificationReport(null)
+        if (!finishedAll) {
+          setDailyPicks([])
+          setBookingCode(null)
+          fetchTodayRolloverPicks(nextState.config, nextState)
+        }
+      } else {
+        const lostRuns: RolloverRunRecord[] = [
+          {
+            id: targetState.id,
+            planName: targetState.config.planName,
+            startedAt: targetState.startedAt,
+            endedAt: new Date().toISOString(),
+            outcome: 'lost' as const,
+            daysCompleted: Math.max(0, day - 1),
+            totalDays: targetState.config.totalDays,
+            initialStake: targetState.config.initialStake,
+            finalBankroll: 0,
+          },
+          ...targetState.pastRuns,
+        ].slice(0, 12)
+
+        const nextState: ActiveRolloverState = {
+          ...targetState,
+          currentStake: 0,
+          status: 'busted',
+          activeDaySlip: targetState.activeDaySlip || null,
+          daysLog: updatedLog,
+          pastRuns: lostRuns,
+        }
+        await persistState(nextState)
+      }
+    },
+    [rolloverState, dailyPicks, bookingCode, persistState]
+  )
+
+  const checkActiveDayResults = useCallback(
+    async (picksToCheck: DailySurePick[], stateSnapshot?: ActiveRolloverState) => {
+      const targetState = stateSnapshot || rolloverState
+      if (!targetState || targetState.status !== 'active' || picksToCheck.length === 0) return
+
+      setIsCheckingResults(true)
+      const eps = import.meta.env.PROD
+        ? ['/api/eval-legs']
+        : ['/api/local/eval-legs', '/api/eval-legs', 'http://localhost:3001/eval-legs']
+
+      let data: any = null
+      for (const ep of eps) {
+        try {
+          const res = await fetch(ep, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'rollover_check',
+              issuedDate: targetState.activeDaySlip?.issuedAt || targetState.startedAt,
+              legs: picksToCheck.map((p) => ({
+                id: p.id,
+                eventId: p.eventId,
+                matchLabel: p.matchLabel,
+                homeTeam: p.homeTeam,
+                awayTeam: p.awayTeam,
+                sport: p.sport || 'football',
+                league: p.league,
+                market: p.market,
+                marketName: p.marketName,
+                marketId: p.marketId,
+                specifier: p.specifier,
+                outcomeId: p.outcomeId,
+                odds: p.odds,
+                kickoff: p.kickoff,
+              })),
+            }),
+          })
+          if (res.ok) {
+            const j = await res.json()
+            if (j?.success && Array.isArray(j.results)) {
+              data = j
+              break
+            }
+          }
+        } catch {}
+      }
+
+      setIsCheckingResults(false)
+      if (!data) return
+
+      const report: RolloverVerificationReport = {
+        overallStatus: data.overallStatus,
+        effectiveOdds: data.effectiveOdds,
+        wonCount: data.wonCount,
+        lostCount: data.lostCount,
+        voidCount: data.voidCount,
+        pendingCount: data.pendingCount,
+        checkedAt: new Date().toISOString(),
+        results: data.results,
+      }
+      setVerificationReport(report)
+
+      // Auto-advance & compound when EVERY leg on Day X is verified green!
+      if (report.overallStatus === 'WON') {
+        const msg =
+          targetState.currentDay >= targetState.config.totalDays
+            ? `Day ${targetState.currentDay} verified ALL GREEN (@${report.effectiveOdds.toFixed(2)}x) — Rollover Program Completed!`
+            : `Day ${targetState.currentDay} verified ALL GREEN (@${report.effectiveOdds.toFixed(2)}x) — Compounded automatically to Day ${targetState.currentDay + 1}!`
+        setAutoGreenBanner(msg)
+        await handleRecordDayResult('won', report.effectiveOdds, targetState)
+      }
+    },
+    [rolloverState, handleRecordDayResult]
+  )
+
   const fetchTodayRolloverPicks = useCallback(
-    async (cfg: RolloverConfig, offset = 0) => {
+    async (cfg: RolloverConfig, stateToUpdate?: ActiveRolloverState) => {
       setIsLoadingPicks(true)
       setFeedMessage(null)
       setBookingCode(null)
       setBookingError(null)
+      setVerificationReport(null)
 
       const fetchDuration = async (dur: string) => {
         const eps = import.meta.env.PROD
@@ -376,36 +594,61 @@ export function RolloverPanel({ onSendToAudit }: Props) {
         return []
       }
 
-      let raw = await fetchDuration('today')
-      let built = buildRolloverDailySlip(raw, cfg, offset)
+      let built = buildRolloverDailySlip(await fetchDuration('today'), cfg)
+      let combined = built.reduce((a, p) => a * p.odds, 1)
 
-      // If today alone doesn't contain enough qualifying lines under strict filters to hit target odds, check today_tomorrow
-      const combined = built.reduce((a, p) => a * p.odds, 1)
-      if (built.length === 0 || combined < cfg.dailyTargetOdds * 0.85) {
-        const wider = await fetchDuration('today_tomorrow')
-        const widerBuilt = buildRolloverDailySlip(wider, cfg, offset)
-        if (widerBuilt.length > 0 && widerBuilt.reduce((a, p) => a * p.odds, 1) > combined) {
-          raw = wider
+      // Expand to today_tomorrow, then 3days if today's slate alone cannot hit the configured daily odds (e.g. 5x or 10x)
+      for (const fallbackDur of ['today_tomorrow', '3days']) {
+        if (built.length > 0 && combined >= cfg.dailyTargetOdds * 0.90) break
+        const widerRaw = await fetchDuration(fallbackDur)
+        const widerBuilt = buildRolloverDailySlip(widerRaw, cfg)
+        const widerCombined = widerBuilt.reduce((a, p) => a * p.odds, 1)
+        if (widerBuilt.length > 0 && (built.length === 0 || widerCombined > combined)) {
           built = widerBuilt
+          combined = widerCombined
         }
       }
 
-      setAllLivePicks(raw)
       setDailyPicks(built)
       if (built.length === 0) {
         setFeedMessage(
           'No upcoming fixtures currently meet your exact risk probability floor and preferred markets. Try switching to Optimal Mixed Markets or Balanced risk.'
         )
+      } else {
+        const baseState = stateToUpdate || rolloverState
+        if (baseState && baseState.status === 'active') {
+          const nextState: ActiveRolloverState = {
+            ...baseState,
+            activeDaySlip: {
+              day: baseState.currentDay,
+              issuedAt: new Date().toISOString(),
+              bookingCode: null,
+              legs: built,
+            },
+          }
+          await persistState(nextState)
+        }
       }
       setIsLoadingPicks(false)
     },
-    []
+    [rolloverState, persistState]
   )
 
-  // Automatically fetch Day X picks when an active rollover program loads
+  // Restore saved activeDaySlip for Day X and automatically verify match results,
+  // OR fetch today's fresh picks when starting a new day.
   useEffect(() => {
-    if (rolloverState?.status === 'active' && !showSetupForm && dailyPicks.length === 0 && !isLoadingPicks) {
-      fetchTodayRolloverPicks(rolloverState.config, variantOffset)
+    if (!rolloverState || rolloverState.status !== 'active' || showSetupForm) return
+    const saved = rolloverState.activeDaySlip
+    if (saved && saved.day === rolloverState.currentDay && Array.isArray(saved.legs) && saved.legs.length > 0) {
+      if (dailyPicks.length === 0) {
+        setDailyPicks(saved.legs)
+        if (saved.bookingCode) setBookingCode(saved.bookingCode)
+        checkActiveDayResults(saved.legs, rolloverState)
+      }
+      return
+    }
+    if (dailyPicks.length === 0 && !isLoadingPicks) {
+      fetchTodayRolloverPicks(rolloverState.config, rolloverState)
     }
   }, [rolloverState?.id, rolloverState?.status, rolloverState?.currentDay, showSetupForm])
 
@@ -428,7 +671,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
     e.preventDefault()
     if (!acceptedTerms || !acceptedCopyTrade) return
 
-    const safeDailyOdds = Math.max(1.25, Math.min(10, Number(dailyTargetOdds) || 2.0))
+    const safeDailyOdds = Math.max(1.25, Math.min(25, Number(dailyTargetOdds) || 2.0))
     const safeDays = Math.max(2, Math.min(60, Math.round(Number(totalDays) || 7)))
     const safeStake = Math.max(100, Math.round(Number(initialStake) || 1000))
 
@@ -452,14 +695,17 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       currentStake: safeStake,
       status: 'active',
       startedAt: new Date().toISOString(),
+      activeDaySlip: null,
       daysLog: [],
       pastRuns: rolloverState?.pastRuns || [],
     }
 
     await persistState(nextState)
     setShowSetupForm(false)
-    setVariantOffset(0)
-    fetchTodayRolloverPicks(config, 0)
+    setVerificationReport(null)
+    setAutoGreenBanner(null)
+    setDailyPicks([])
+    fetchTodayRolloverPicks(config, nextState)
   }
 
   const combinedOdds = Number(dailyPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
@@ -504,89 +750,17 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
     setIsBooking(false)
     setBookingCode(code)
-    if (!code) {
-      setBookingError(errMsg || 'SportyBet could not book one of the legs right now. Try rotating variant legs.')
-    }
-  }
-
-  const handleRecordDayResult = async (result: 'won' | 'lost') => {
-    if (!rolloverState || rolloverState.status !== 'active') return
-    const day = rolloverState.currentDay
-    const usedOdds = dailyPicks.length > 0 ? combinedOdds : rolloverState.config.dailyTargetOdds
-    const stakeBefore = rolloverState.currentStake
-    const stakeAfter = result === 'won' ? Math.round(stakeBefore * usedOdds) : 0
-
-    const entry: RolloverDayEntry = {
-      day,
-      date: new Date().toISOString(),
-      status: result,
-      odds: usedOdds,
-      stakeBefore,
-      stakeAfter,
-      bookingCode,
-      legsSummary: dailyPicks.map((p) => `${p.matchLabel}: ${p.market} @${p.odds.toFixed(2)}`),
-    }
-
-    const updatedLog = [...rolloverState.daysLog, entry]
-
-    if (result === 'won') {
-      const finishedAll = day >= rolloverState.config.totalDays
-      const wonRuns: RolloverRunRecord[] = finishedAll
-        ? [
-            {
-              id: rolloverState.id,
-              planName: rolloverState.config.planName,
-              startedAt: rolloverState.startedAt,
-              endedAt: new Date().toISOString(),
-              outcome: 'completed' as const,
-              daysCompleted: day,
-              totalDays: rolloverState.config.totalDays,
-              initialStake: rolloverState.config.initialStake,
-              finalBankroll: stakeAfter,
-            },
-            ...rolloverState.pastRuns,
-          ].slice(0, 12)
-        : rolloverState.pastRuns
-
-      const nextState: ActiveRolloverState = {
+    if (code && rolloverState?.activeDaySlip) {
+      await persistState({
         ...rolloverState,
-        currentDay: finishedAll ? day : day + 1,
-        currentStake: stakeAfter,
-        status: finishedAll ? 'completed' : 'active',
-        daysLog: updatedLog,
-        pastRuns: wonRuns,
-      }
-      await persistState(nextState)
-      if (!finishedAll) {
-        setDailyPicks([])
-        setBookingCode(null)
-        setVariantOffset(0)
-        fetchTodayRolloverPicks(nextState.config, 0)
-      }
-    } else {
-      const lostRuns: RolloverRunRecord[] = [
-        {
-          id: rolloverState.id,
-          planName: rolloverState.config.planName,
-          startedAt: rolloverState.startedAt,
-          endedAt: new Date().toISOString(),
-          outcome: 'lost' as const,
-          daysCompleted: Math.max(0, day - 1),
-          totalDays: rolloverState.config.totalDays,
-          initialStake: rolloverState.config.initialStake,
-          finalBankroll: 0,
+        activeDaySlip: {
+          ...rolloverState.activeDaySlip,
+          bookingCode: code,
         },
-        ...rolloverState.pastRuns,
-      ].slice(0, 12)
-
-      const nextState: ActiveRolloverState = {
-        ...rolloverState,
-        currentStake: 0,
-        status: 'busted',
-        daysLog: updatedLog,
-        pastRuns: lostRuns,
-      }
-      await persistState(nextState)
+      })
+    }
+    if (!code) {
+      setBookingError(errMsg || 'SportyBet could not book one of the legs right now. Tap Sync Live Slate to refresh.')
     }
   }
 
@@ -599,13 +773,15 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       currentStake: rolloverState.config.initialStake,
       status: 'active',
       startedAt: new Date().toISOString(),
+      activeDaySlip: null,
       daysLog: [],
     }
     await persistState(nextState)
+    setVerificationReport(null)
+    setAutoGreenBanner(null)
     setDailyPicks([])
     setBookingCode(null)
-    setVariantOffset(0)
-    fetchTodayRolloverPicks(nextState.config, 0)
+    fetchTodayRolloverPicks(nextState.config, nextState)
   }
 
   const handleSendToAudit = () => {
@@ -682,13 +858,13 @@ export function RolloverPanel({ onSendToAudit }: Props) {
   // ── 1. ONBOARDING / CONFIGURATION + MANDATORY COPY-TRADE T&Cs ────────────
   if (!rolloverState || showSetupForm) {
     return (
-      <div className="max-w-4xl mx-auto space-y-6 pb-20 font-sans animate-in fade-in duration-200">
-        <section className="rounded-[18px] bg-[#183b2d] text-white p-5 sm:p-7 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
+      <div className="w-full max-w-4xl mx-auto min-w-0 overflow-x-hidden space-y-5 pb-24 font-sans animate-in fade-in duration-200">
+        <section className="rounded-[18px] bg-[#183b2d] text-white p-4 sm:p-7 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
             <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dfff46]">
               Disciplined Copy-Trade Compounding
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight m-0">
+            <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight m-0">
               Configure Your Rollover Program
             </h2>
             <p className="text-xs text-[#c7d8cc] max-w-xl m-0 leading-relaxed">
@@ -699,17 +875,17 @@ export function RolloverPanel({ onSendToAudit }: Props) {
             <button
               type="button"
               onClick={() => setShowSetupForm(false)}
-              className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer shrink-0"
+              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer shrink-0"
             >
               ← Back to Active Plan
             </button>
           )}
         </section>
 
-        <form onSubmit={handleStartProgram} className="bg-white border border-[#dce4de] rounded-[20px] p-5 sm:p-7 space-y-6 shadow-xs">
+        <form onSubmit={handleStartProgram} className="bg-white border border-[#dce4de] rounded-[20px] p-4 sm:p-7 space-y-6 shadow-xs">
           {/* Row 1: Plan Name & Initial Stake */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label className="text-xs font-bold text-[#16201c] block">1. Program Title</label>
               <input
                 type="text"
@@ -720,25 +896,25 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2 min-w-0">
               <label className="text-xs font-bold text-[#16201c] block">
                 2. Day 1 Starting Stake (₦)
               </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={100}
-                  step={100}
-                  value={initialStake}
-                  onChange={(e) => setInitialStake(Number(e.target.value))}
-                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#f7faf8] border border-[#dce4de] text-xs font-mono font-bold text-[#16201c] focus:outline-none focus:border-[#183b2d]"
-                />
-                {[1000, 5000, 10000].map((amt) => (
+              <input
+                type="number"
+                min={100}
+                step={100}
+                value={initialStake}
+                onChange={(e) => setInitialStake(Number(e.target.value))}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#f7faf8] border border-[#dce4de] text-xs font-mono font-bold text-[#16201c] focus:outline-none focus:border-[#183b2d]"
+              />
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[1000, 2000, 5000, 10000].map((amt) => (
                   <button
                     key={amt}
                     type="button"
                     onClick={() => setInitialStake(amt)}
-                    className={`px-2.5 py-2 rounded-lg text-[11px] font-mono font-bold border cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border cursor-pointer ${
                       initialStake === amt
                         ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                         : 'bg-[#f7faf8] text-[#33463c] border-[#dce4de]'
@@ -753,12 +929,12 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
           {/* Row 2: Daily Target Odds & Days */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               <label className="text-xs font-bold text-[#16201c] block">
                 3. Daily Target Odds (@{Number(dailyTargetOdds || 2).toFixed(2)}x / day)
               </label>
               <div className="flex items-center gap-1.5 flex-wrap">
-                {[1.5, 1.8, 2.0, 2.5, 3.0].map((od) => (
+                {[1.5, 2.0, 3.0, 5.0, 10.0].map((od) => (
                   <button
                     key={od}
                     type="button"
@@ -775,8 +951,8 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                 <input
                   type="number"
                   min={1.25}
-                  max={10}
-                  step={0.05}
+                  max={25}
+                  step={0.1}
                   value={dailyTargetOdds}
                   onChange={(e) => setDailyTargetOdds(parseFloat(e.target.value) || 2.0)}
                   className="w-24 px-2.5 py-1.5 rounded-xl bg-white border border-[#dce4de] text-xs font-mono font-bold text-[#16201c]"
@@ -784,7 +960,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               <label className="text-xs font-bold text-[#16201c] block">
                 4. Rollover Duration ({totalDays} Days)
               </label>
@@ -834,7 +1010,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
           {/* Row 3: Sport & Risk Level */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-[#16201c] block">5. Sport Focus</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {([
                 { id: 'all', label: 'Football & Basketball', icon: 'fa-layer-group' },
                 { id: 'football', label: 'Football Only', icon: 'fa-futbol' },
@@ -972,11 +1148,11 @@ export function RolloverPanel({ onSendToAudit }: Props) {
   )
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5 pb-20 font-sans animate-in fade-in duration-200">
+    <div className="w-full max-w-4xl mx-auto min-w-0 overflow-x-hidden space-y-5 pb-24 font-sans animate-in fade-in duration-200">
       {/* Top Status Banner */}
-      <section className="rounded-[18px] bg-[#183b2d] text-white p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex items-start justify-between flex-wrap gap-3">
-          <div className="space-y-1">
+      <section className="rounded-[18px] bg-[#183b2d] text-white p-4 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2.5 py-0.5 rounded-full bg-[#dfff46] text-[#16201c] font-mono text-[10px] font-black uppercase">
                 {rolloverState.status === 'completed'
@@ -996,13 +1172,13 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                 Copy-Trade T&amp;Cs Signed ✓
               </button>
             </div>
-            <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight m-0">{cfg.planName}</h2>
+            <h2 className="text-lg sm:text-2xl font-extrabold tracking-tight m-0 break-words">{cfg.planName}</h2>
           </div>
 
           <button
             type="button"
             onClick={() => setShowSetupForm(true)}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
+            className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer shrink-0"
           >
             Reconfigure / New Plan
           </button>
@@ -1124,23 +1300,23 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
       {/* Today's Copy-Trade Daily Slip */}
       {rolloverState.status === 'active' && (
-        <section className="bg-white border border-[#dce4de] rounded-[20px] p-5 space-y-4 shadow-xs">
-          <div className="flex items-start justify-between flex-wrap gap-3 border-b border-[#e3e9e5] pb-3.5">
-            <div>
+        <section className="bg-white border border-[#dce4de] rounded-[20px] p-4 sm:p-5 space-y-4 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[#e3e9e5] pb-3.5">
+            <div className="min-w-0">
               <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4f6458]">
-                Day {rolloverState.currentDay} Analytical Copy-Trade Slip
+                Day {rolloverState.currentDay} Authoritative Copy-Trade Slip
               </div>
-              <h3 className="text-lg font-extrabold text-[#16201c] m-0">
-                Today&apos;s Highest-Probability Model Combination
+              <h3 className="text-base sm:text-lg font-extrabold text-[#16201c] m-0">
+                Today&apos;s Highest-Probability Model Combination ({dailyPicks.length} Legs)
               </h3>
               {dailyPicks.length > 0 && (
-                <div className="text-xs font-mono text-[#4f6458] mt-1 flex items-center gap-2 flex-wrap">
+                <div className="text-xs font-mono text-[#4f6458] mt-1 flex items-center gap-x-2 gap-y-1 flex-wrap">
                   <span>
                     Combined Odds: <strong className="text-[#183b2d]">@{combinedOdds.toFixed(2)}x</strong> (Target {cfg.dailyTargetOdds.toFixed(2)}x)
                   </span>
                   <span>·</span>
                   <span>
-                    Est. Single-Day Hit Chance: <strong className="text-[#183b2d]">{todayHitChancePct}%</strong>
+                    Est. Day Hit Chance: <strong className="text-[#183b2d]">{todayHitChancePct}%</strong>
                   </span>
                   <span>·</span>
                   <span>
@@ -1153,34 +1329,78 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto">
               <button
                 type="button"
-                disabled={isLoadingPicks}
-                onClick={() => {
-                  const nextOffset = variantOffset + 1
-                  setVariantOffset(nextOffset)
-                  if (allLivePicks.length > 0) {
-                    setDailyPicks(buildRolloverDailySlip(allLivePicks, cfg, nextOffset))
-                    setBookingCode(null)
-                  } else {
-                    fetchTodayRolloverPicks(cfg, nextOffset)
-                  }
-                }}
-                className="px-3 py-1.5 rounded-xl bg-[#f4f8f5] hover:bg-[#e5efe8] border border-[#d6e3db] text-[#183b2d] text-xs font-bold cursor-pointer disabled:opacity-50"
+                disabled={isCheckingResults || isLoadingPicks || dailyPicks.length === 0}
+                onClick={() => checkActiveDayResults(dailyPicks, rolloverState)}
+                className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] text-xs font-extrabold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                ↻ Rotate Legs
+                <i className={`fa-solid ${isCheckingResults ? 'fa-circle-notch fa-spin' : 'fa-check-double'}`} />
+                <span>{isCheckingResults ? 'Checking…' : 'Check Results'}</span>
               </button>
               <button
                 type="button"
                 disabled={isLoadingPicks}
-                onClick={() => fetchTodayRolloverPicks(cfg, variantOffset)}
-                className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#f4f8f5] border border-[#dce4de] text-[#33463c] text-xs font-bold cursor-pointer disabled:opacity-50"
+                onClick={() => fetchTodayRolloverPicks(cfg, rolloverState)}
+                className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-[#f4f8f5] border border-[#dce4de] text-[#33463c] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Sync Live Slate
               </button>
             </div>
           </div>
+
+          {autoGreenBanner && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-2">
+              <span>🎉 {autoGreenBanner}</span>
+              <button
+                type="button"
+                onClick={() => setAutoGreenBanner(null)}
+                className="text-emerald-700 hover:underline text-[11px] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {verificationReport && verificationReport.overallStatus === 'CUT' && (
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-950 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-extrabold text-xs sm:text-sm">
+                  ⚠️ Day {rolloverState.currentDay} Slip Cut Due to Match Variance
+                </div>
+                <span className="px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-mono text-[10px] font-bold">
+                  {verificationReport.lostCount} Leg{verificationReport.lostCount > 1 ? 's' : ''} Missed
+                </span>
+              </div>
+              <p className="text-xs text-rose-900 m-0 leading-relaxed">
+                Even high-probability statistical selections carry unavoidable real-match uncertainty.{' '}
+                {verificationReport.results
+                  .filter((r) => r.status === 'lost')
+                  .map((r) => r.reason)
+                  .join(' ')}
+              </p>
+              <div className="flex items-center gap-2 flex-wrap pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleRecordDayResult('lost')
+                    await handleRestartFromDayOne()
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer"
+                >
+                  I Agree — Restart From Day 1 (₦{cfg.initialStake.toLocaleString()})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRecordDayResult('lost')}
+                  className="px-3 py-2 rounded-xl bg-white hover:bg-rose-100 border border-rose-300 text-rose-800 font-bold text-xs cursor-pointer"
+                >
+                  Log Cut &amp; Pause Run
+                </button>
+              </div>
+            </div>
+          )}
 
           {isLoadingPicks ? (
             <div className="py-10 text-center text-xs font-mono text-[#4f6458]">
@@ -1203,15 +1423,45 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               <div className="space-y-2.5">
                 {dailyPicks.map((pick, idx) => {
                   const probPct = Math.round((pick.probability || 0.65) * 100)
+                  const legCheck = verificationReport?.results?.find((r) => r.legId === pick.id)
                   return (
                     <div
                       key={pick.id}
-                      className="p-3.5 rounded-xl border border-[#e3e9e5] bg-[#fafcfa] space-y-1.5"
+                      className={`p-3.5 rounded-xl border space-y-1.5 ${
+                        legCheck?.status === 'won'
+                          ? 'bg-emerald-50/50 border-emerald-300'
+                          : legCheck?.status === 'lost'
+                          ? 'bg-rose-50/60 border-rose-300'
+                          : 'bg-[#fafcfa] border-[#e3e9e5]'
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2 flex-wrap">
                         <div className="min-w-0">
-                          <div className="text-[10px] font-mono uppercase text-zinc-500">
-                            Leg #{idx + 1} · {pick.sport === 'basketball' ? 'Basketball' : 'Football'} · {pick.league} · {pick.kickoff}
+                          <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-2 flex-wrap">
+                            <span>
+                              Leg #{idx + 1} · {pick.sport === 'basketball' ? 'Basketball' : 'Football'} · {pick.league} · {pick.kickoff}
+                            </span>
+                            {legCheck && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-bold ${
+                                  legCheck.status === 'won'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : legCheck.status === 'lost'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : legCheck.status === 'void'
+                                    ? 'bg-zinc-200 text-zinc-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {legCheck.status === 'won'
+                                  ? `✓ GREEN · ${legCheck.scoreText}`
+                                  : legCheck.status === 'lost'
+                                  ? `✕ CUT · ${legCheck.scoreText}`
+                                  : legCheck.status === 'void'
+                                  ? `↩ VOID · ${legCheck.scoreText}`
+                                  : `⏳ ${legCheck.scoreText}`}
+                              </span>
+                            )}
                           </div>
                           <div className="font-extrabold text-sm text-[#16201c]">{pick.matchLabel}</div>
                           <div className="text-xs font-bold text-[#183b2d]">{pick.market}</div>
@@ -1224,28 +1474,15 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                           <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold">
                             {probPct}% Est. Chance
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => setInspectingPick(pick)}
-                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#e8f2ec] border border-[#d6e3db] text-[#183b2d] text-[10px] font-bold cursor-pointer"
-                          >
-                            Swap Market
-                          </button>
-                          {dailyPicks.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDailyPicks((prev) => prev.filter((x) => x.id !== pick.id))
-                                setBookingCode(null)
-                              }}
-                              className="px-2 py-1 rounded-lg bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-bold cursor-pointer"
-                            >
-                              Remove
-                            </button>
-                          )}
                         </div>
                       </div>
-                      <p className="text-[11px] text-[#33463c] leading-relaxed m-0">{pick.modelRationale}</p>
+                      {legCheck ? (
+                        <p className="text-[11px] font-medium text-[#16201c] leading-relaxed m-0">
+                          Result Check: {legCheck.reason}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-[#33463c] leading-relaxed m-0">{pick.modelRationale}</p>
+                      )}
                     </div>
                   )
                 })}
@@ -1395,20 +1632,6 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       <p className="text-[10px] text-[#71807a] text-center m-0 px-3">
         Copy-Trade Reminder: All Rollover selections reflect statistical probabilities and are shared strictly for analytical reference. You voluntarily choose whether to place or copy any bet on third-party platforms at your own risk.
       </p>
-
-      {inspectingPick && (
-        <MatchIntelligenceModal
-          matchPick={inspectingPick}
-          allEventPicks={allLivePicks.filter((p) => p.eventId === inspectingPick.eventId)}
-          initialTab="booming"
-          onSelectOutcome={(newPick) => {
-            setDailyPicks((prev) => prev.map((p) => (p.id === inspectingPick.id ? newPick : p)))
-            setBookingCode(null)
-            setInspectingPick(null)
-          }}
-          onClose={() => setInspectingPick(null)}
-        />
-      )}
     </div>
   )
 }
