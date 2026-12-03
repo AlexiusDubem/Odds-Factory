@@ -98,27 +98,27 @@ const RISK_PROFILES: Record<
 > = {
   conservative: {
     label: 'Conservative (Highest Probability)',
-    minProb: 0.66,
-    minOdds: 1.15,
-    maxOdds: 1.65,
+    minProb: 0.72,
+    minOdds: 1.12,
+    maxOdds: 1.55,
     maxLegs: 6,
-    desc: 'Prioritizes lowest variance lines (~66%+ est. probability), scaling leg count automatically to reach your daily target.',
+    desc: 'Targets the lowest-variance lines (~72%+ est. probability: 1X/X2 favorites, 1UP, Over 1.5, Team Over 0.5).',
   },
   balanced: {
     label: 'Balanced Copy-Trade',
-    minProb: 0.58,
-    minOdds: 1.22,
-    maxOdds: 1.98,
+    minProb: 0.62,
+    minOdds: 1.18,
+    maxOdds: 1.95,
     maxLegs: 8,
-    desc: 'Balances strong probability (~58%+) and steady odds across multiple fixtures to reach your daily odds goal cleanly.',
+    desc: 'Balances strong probability (~62%+) and steady odds across multiple fixtures to hit your daily odds goal cleanly.',
   },
   aggressive: {
     label: 'Higher-Yield Daily Target',
-    minProb: 0.50,
-    minOdds: 1.30,
+    minProb: 0.52,
+    minOdds: 1.28,
     maxOdds: 2.55,
     maxLegs: 10,
-    desc: 'Allows higher individual leg odds (~50%+ est. prob) for faster 3x–15x daily compounding.',
+    desc: 'Allows higher individual leg odds (~52%+ est. prob) for faster 3x–15x daily compounding.',
   },
 }
 
@@ -139,6 +139,38 @@ function isTopLeague(league = ''): boolean {
   return /(premier league|laliga|la liga|serie a|bundesliga|ligue 1|champions league|europa league|conference league|eredivisie|primeira liga|nba|euroleague|fa cup)/i.test(
     league
   )
+}
+
+function getRolloverStabilityBonus(p: DailySurePick, preferredMarkets: string[]): number {
+  const m = String(p.market || '').toLowerCase()
+  const fam = String(p.marketFamily || '').toLowerCase()
+  const userExplicitlyPickedFam = !preferredMarkets.includes('ALL') && preferredMarkets.some((x) => x.toLowerCase() === fam)
+
+  // Highest structural protection: 1X/X2 double chance, 1UP early payout, Team Over 0.5, Over 1.5 high-xG, refund lines
+  if (fam === 'double_chance' && (m.includes('home or draw') || m.includes('draw or away') || m.includes('1x') || m.includes('x2'))) {
+    return 0.14
+  }
+  if (fam === 'early_payout' && m.includes('1up')) {
+    return 0.13
+  }
+  if (m.includes('over 0.5 goals') || m.includes('over 1.5 goals') || m.includes('asian over 2.0')) {
+    return 0.11
+  }
+  if (fam === 'handicap' && (m.includes('+1.5') || m.includes('+2.0') || m.includes('dnb'))) {
+    return 0.09
+  }
+  if (p.sport === 'basketball' && fam === 'basketball_winner' && p.odds <= 1.42) {
+    return 0.10
+  }
+  if (fam === 'early_payout' && m.includes('2up')) {
+    return 0.05
+  }
+
+  // Higher-variance props penalized unless explicitly chosen by the user
+  if (!userExplicitlyPickedFam && (fam === 'corners' || fam === 'btts' || fam === 'combos' || m.includes('over 2.5'))) {
+    return -0.10
+  }
+  return 0
 }
 
 function buildRolloverDailySlip(
@@ -190,9 +222,10 @@ function buildRolloverDailySlip(
       const edge = Math.max(-0.03, Math.min(0.14, p.edge || 0))
       const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.05 : 0
       const leagueBonus = isTopLeague(p.league) ? 0.04 : 0
+      const stability = getRolloverStabilityBonus(p, config.preferredMarkets)
       const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealLegOdds)))
-      const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.34 : 0.22)
-      return prob * (target >= 4 ? 0.56 : 0.68) + edge * 0.9 + formBonus + leagueBonus + fitBonus
+      const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.30 : 0.18)
+      return prob * (target >= 4 ? 0.56 : 0.72) + edge * 0.9 + formBonus + leagueBonus + stability + fitBonus
     }
 
     const rankedEvents = [...byEvent.values()]

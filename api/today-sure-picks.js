@@ -340,18 +340,19 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline, extraParams = '') => {
-      // Gentle paced waves with compact ~14-market payloads (<=2s each, fast response)
+      // Two fast waves covering up to 240 events (pages 1-4 CORE + specials/combos) cleanly under SportyBet & Vercel timeout limits
       const [p1Core, p2Core] = await Promise.all([
         fetchChunk(CHUNK_CORE, queryTimeline, 1, extraParams),
         fetchChunk(CHUNK_CORE, queryTimeline, 2, extraParams),
       ])
-      await new Promise((r) => setTimeout(r, 250))
-      const [p1Mid, p1Tail, p3Core] = await Promise.all([
+      await new Promise((r) => setTimeout(r, 220))
+      const [p1Mid, p1Tail, p3Core, p4Core] = await Promise.all([
         fetchChunk(CHUNK_MID, queryTimeline, 1, extraParams),
         fetchChunk(CHUNK_TAIL, queryTimeline, 1, extraParams),
         fetchChunk(CHUNK_CORE, queryTimeline, 3, extraParams),
+        fetchChunk(CHUNK_CORE, queryTimeline, 4, extraParams),
       ])
-      return mergeTournamentLists([p1Core, p2Core, p1Mid, p1Tail, p3Core])
+      return mergeTournamentLists([p1Core, p2Core, p1Mid, p1Tail, p3Core, p4Core])
     }
 
     let tournaments = []
