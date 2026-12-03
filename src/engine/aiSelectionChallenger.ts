@@ -252,8 +252,8 @@ export function getBoomingAlternatives(
 
   if (ultraSafe.length > 0) {
     tiers.push({
-      tierName: 'Safest Bankers (75%+ Win Chance)',
-      tierTag: 'ULTRA SAFE',
+      tierName: 'Conservative Options (75%+ Est. Win Chance)',
+      tierTag: 'HIGH PROBABILITY',
       icon: 'fa-solid fa-shield-halved',
       color: 'text-emerald-700',
       badgeBg: 'bg-emerald-50',

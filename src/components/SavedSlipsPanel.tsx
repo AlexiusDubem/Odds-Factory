@@ -102,7 +102,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
   const getModeBadge = (mode?: string) => {
     switch (mode) {
       case 'single_acca':
-        return { label: 'SURE ACCA', color: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+        return { label: 'MODEL ACCA', color: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
       case 'bank_pool':
         return { label: 'BANK POOL', color: 'bg-teal-50 text-teal-800 border-teal-200' }
       case 'night_midnight':

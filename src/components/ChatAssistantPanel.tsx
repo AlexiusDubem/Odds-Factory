@@ -111,19 +111,19 @@ interface Props {
 const STARTER_PROMPTS = [
   {
     label: '🔥 100 Odds Over 1.5 Today',
-    text: 'Odds Factory pls give me sure booming 100 odds over 1.5 games for the day',
+    text: 'Odds Factory pls build a 100 odds Over 1.5 analytical slip for today',
   },
   {
     label: '🚀 2k Odds Weekend Acca',
     text: 'Build a 2k odds accumulator for the weekend',
   },
   {
-    label: '🛡️ 10x Safe Double Chance & 1UP',
-    text: 'Give me 10 odds safe Double Chance and 1UP games across football & basketball today',
+    label: '🛡️ 10x Conservative 1X & 1UP',
+    text: 'Give me 10 odds conservative Double Chance and 1UP games across football & basketball today',
   },
   {
     label: '🎯 5 Games 1X2 & Corners',
-    text: 'Give me 5 sure games with 1X2 and Corners today',
+    text: 'Build 5 analytical games with 1X2 and Corners today',
   },
   {
     label: '📋 Check Games & Get Code',
@@ -689,6 +689,11 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
           </button>
         </form>
       </div>
+
+      {/* Disclaimer */}
+      <p className="text-[10px] text-[#71807a] text-center m-0 px-2">
+        Copy-Trade Notice: Odds Factory provides probability analytics only — no outcome is guaranteed or “sure”. Copying any ticket on a third-party sportsbook is strictly your voluntary choice at your own financial risk.
+      </p>
 
       {inspectingTarget && (
         <MatchIntelligenceModal

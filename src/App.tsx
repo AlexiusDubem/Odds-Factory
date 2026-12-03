@@ -11,6 +11,7 @@ import { ProfilePanel } from './components/ProfilePanel'
 import { ControlPanel } from './components/ControlPanel'
 import { AccaBuilderPanel } from './components/AccaBuilderPanel'
 import { ChatAssistantPanel } from './components/ChatAssistantPanel'
+import { RolloverPanel } from './components/RolloverPanel'
 import { auth, db, isFirebaseConfigured } from './config/firebase'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import type { User } from 'firebase/auth'
@@ -309,6 +310,10 @@ function App() {
               <span className="icon-slot"><i className="fa-solid fa-wand-magic-sparkles"></i></span>
               Model picks
             </NavLink>
+            <NavLink to="/rollover" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span className="icon-slot"><i className="fa-solid fa-repeat text-emerald-700"></i></span>
+              Rollover
+            </NavLink>
             <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
               <span className="icon-slot"><i className="fa-solid fa-magnifying-glass-chart"></i></span>
               Audit a slip
@@ -394,6 +399,7 @@ function App() {
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPanel />} />
             <Route path="/builder" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
+            <Route path="/rollover" element={<RolloverPanel onSendToAudit={handleSendToAudit} />} />
             <Route path="/chat" element={<ChatAssistantPanel onSendToAudit={handleSendToAudit} />} />
             <Route
               path="/audit"
@@ -435,6 +441,10 @@ function App() {
         <NavLink to="/builder" className={({ isActive }) => (isActive ? 'active' : '')}>
           <i className="fa-solid fa-wand-magic-sparkles"></i>
           <span>Picks</span>
+        </NavLink>
+        <NavLink to="/rollover" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <i className="fa-solid fa-repeat"></i>
+          <span>Rollover</span>
         </NavLink>
         <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
           <i className="fa-solid fa-magnifying-glass-chart"></i>

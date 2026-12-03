@@ -45,8 +45,8 @@ export interface RiskConfig {
 
 export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
   1: {
-    label: 'Safe Bankers',
-    tag: 'BANKER ACCA',
+    label: 'Conservative',
+    tag: 'CORE MODEL',
     icon: 'fa-solid fa-shield-halved',
     color: 'text-emerald-700',
     badgeBg: 'bg-emerald-50',
@@ -56,7 +56,7 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.15,
     maxOdds: 1.55,
     minProb: 0.61,
-    desc: 'Highest probability locks: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites, Basketball Winners.',
+    desc: 'Higher-probability analytical options: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites, Basketball Winners.',
   },
   2: {
     label: 'Balanced Play',
@@ -960,7 +960,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             onClick={handleSurpriseMe}
             disabled={isAnalyzing}
             className="px-4 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center gap-1.5"
-            title="Instant 1-Click mixed banker ticket"
+            title="1-Click Balanced Copy-Trade Slip"
           >
             <i className="fa-solid fa-dice" />
             <span>Surprise Me</span>
@@ -1278,7 +1278,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               <div className="flex items-center gap-1.5 flex-wrap">
                 {[
                   { val: 2, label: '2x Double' },
-                  { val: 3, label: '3x Banker' },
+                  { val: 3, label: '3x Core' },
                   { val: 5, label: '5x Solid' },
                   { val: 10, label: '10x Standard' },
                   { val: 20, label: '20x Boom' },
@@ -1480,7 +1480,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               onClick={handleSurpriseMe}
               disabled={isAnalyzing}
               className="px-4 py-3.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-              title="Instant 1-Click Banker Acca"
+              title="1-Click Balanced Copy-Trade Slip"
             >
               <i className="fa-solid fa-dice text-sm" />
               <span>Surprise Me</span>

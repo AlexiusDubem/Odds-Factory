@@ -100,7 +100,7 @@ function auditOtherSportLeg(leg, home, away, odds, sportName) {
   if (trapWarning) {
     rationale = `${trapWarning} ${rationale} Use "Change Market" to inspect safer spreads or handicaps.`
   } else if (fairImplied >= 0.65) {
-    rationale += ' Solid market favorite/banker price with low upset exposure.'
+    rationale += ' Strong market favorite pricing with lower implied variance.'
   } else {
     rationale += ' Balanced odds range — keep ticket leg count moderate.'
   }

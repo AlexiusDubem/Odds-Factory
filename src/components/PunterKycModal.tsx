@@ -71,8 +71,8 @@ export function PunterKycModal({ isOpen, currentDna, onSave, onClose }: Props) {
             {[
               {
                 id: 'banker',
-                title: '🛡️ The Safe Banker',
-                desc: 'Double Chance (1X/X2), 2UP Early Payout, Over 1.5 Goals. Maximum survival.',
+                title: '🛡️ Conservative Copy-Trade',
+                desc: 'Double Chance (1X/X2), 2UP Early Payout, Over 1.5 Goals. Higher probability priority.',
               },
               {
                 id: 'goals',

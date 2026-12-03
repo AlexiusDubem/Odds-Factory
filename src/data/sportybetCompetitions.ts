@@ -1071,7 +1071,7 @@ export function enrichPickWithStats(p: DailySurePick): DailySurePick {
   const ev = Number((modelProb * p.odds - 1).toFixed(4))
   const uncertainty = p.probability >= 0.82 ? 'LOW' : p.probability >= 0.70 ? 'MODERATE' : 'HIGH'
   const varianceCat = p.probability >= 0.78 ? 'lower_variance' : 'positive_edge'
-  const badge = p.probability >= 0.78 ? 'High-Confidence Banker' : 'Strong Value Pick'
+  const badge = p.probability >= 0.78 ? 'High-Confidence Pick' : 'Strong Value Pick'
 
   return {
     ...p,
@@ -1109,7 +1109,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 95,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Arsenal are undefeated in 8 consecutive home derbies with a dominant +1.4 xG differential. Chelsea away conversion is below 1.1.',
   },
   {
@@ -1248,7 +1248,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 96,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Enugu Rangers boast the highest clean-sheet percentage in the NPFL (62%) when playing at the Nnamdi Azikiwe Stadium.',
   },
   {
@@ -1412,7 +1412,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 95,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Newcastle hold an 82% unbeaten rate at St. James Park over the past 14 months with top-quartile defensive set-piece suppression.',
   },
   {
@@ -1435,7 +1435,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 96,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Simeone has conceded only 0.65 goals per game at Metropolitano; Sevilla have 1 win in their last 9 away fixtures.',
   },
   {
@@ -1482,7 +1482,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 97,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Xabi Alonso system remains remarkably dominant at BayArena with 67% average possession and +1.6 expected goal difference.',
   },
   {
@@ -1529,7 +1529,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 95,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Juventus are unbeaten in 18 consecutive Turin derbies with 11 clean sheets recorded in the Derby della Mole.',
   },
   {
@@ -1576,7 +1576,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 91,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Monaco maintain an unbeaten run in 6 home matches, creating 14 big chances while allowing under 0.9 xG against top half sides.',
   },
   {
@@ -1623,7 +1623,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 96,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'SportyBet verified data: Sporting are 100% win-rate at Jose Alvalade, conceding just 4 goals across all competitions.',
   },
   {
@@ -1646,7 +1646,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 92,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Porto have won 14 of their last 15 home clashes with Guimaraes, with a goal ratio of 38-7 in that sample.',
   },
   {
@@ -1693,7 +1693,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 96,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'PSV hold a +28 goal differential at Philips Stadion, scoring at a 3.2 goals per game clip across all domestic fixtures.',
   },
   {
@@ -1716,7 +1716,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 94,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Celtic have won 11 consecutive home matches with +2.8 average goal margin, dominating possession at 71%.',
   },
   {
@@ -1739,7 +1739,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 97,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Ibrox fortress: Rangers have lost just 1 home game in 20 matches, conceding only 0.55 xG per 90.',
   },
   {
@@ -1762,7 +1762,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 94,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Galatasaray boast an undefeated home record across 22 straight league fixtures with Osimhen and Icardi generating 2.8 big chances/match.',
   },
   {
@@ -1833,7 +1833,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 93,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Midnight odds pick: Galaxy are unbeaten in 16 home matches with Puig generating league-leading progressive passing numbers.',
   },
   {
@@ -1856,7 +1856,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 94,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Midnight fixture: Maracana stronghold where Flamengo concede an average of just 0.52 goals per 90 in domestic cup and league.',
   },
   {
@@ -1903,7 +1903,7 @@ export const DAILY_SURE_PICKS: DailySurePick[] = [
     confidenceScore: 92,
     confidenceTier: 1,
     modelType: 'banker',
-    badgeLabel: '🛡️ Tier 1 Banker',
+    badgeLabel: '🛡️ Tier 1 Model',
     modelRationale: 'Superclasico at Monumental: River Plate possess a 79% win rate when playing at home with 84,000 spectators backing them.',
   },
 ]

@@ -41,12 +41,12 @@ export function buildFootballPunditRationale(
       return `${awayTeam} holds superior tactical depth and away resilience; Double Chance (Draw or Away) provides ironclad insurance.`
     }
     if (mLower.includes('home or draw') || mLower.includes('1x') || mLower.includes('draw or home')) {
-      return `${homeTeam} is undefeated and structurally resolute on home turf; Double Chance (Home or Draw) secures maximum safety against a draw.`
+      return `${homeTeam} is undefeated and structurally resolute on home turf; Double Chance (Home or Draw) reduces exposure against a draw.`
     }
-    return `Both ${homeTeam} and ${awayTeam} play high-tempo attacking football with low draw propensity; Double Chance (12) guarantees a win if either side takes all three points.`
+    return `Both ${homeTeam} and ${awayTeam} play high-tempo attacking football with low draw propensity; Double Chance (12) covers either side taking all three points.`
   }
   if (mLower.includes('over 1.5') || (nameLower.includes('over') && mLower.includes('1.5'))) {
-    return `Both sides average strong chance-creation with high transitional pace; Over 1.5 goals is an elite accumulator banker.`
+    return `Both sides average strong chance-creation with high transitional pace; Over 1.5 goals is a high-probability analytical option.`
   }
   if (mLower.includes('over 2.5') || (nameLower.includes('over') && mLower.includes('2.5'))) {
     return `High-intensity offensive clash between productive forward lines; high goal frequency and open spaces favor Over 2.5.`

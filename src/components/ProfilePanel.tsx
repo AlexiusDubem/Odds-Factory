@@ -167,7 +167,7 @@ export const ProfilePanel = () => {
 
           <div className="grid grid-cols-3 gap-2">
             {([
-              { key: 'banker', label: 'Safe Bankers', hint: 'Highest hit rate' },
+              { key: 'banker', label: 'Conservative', hint: 'Higher est. hit rate' },
               { key: 'balanced', label: 'Balanced', hint: 'Value + safety' },
               { key: 'high_yield', label: 'Big Payout', hint: 'Higher odds' },
             ] as const).map((opt) => (

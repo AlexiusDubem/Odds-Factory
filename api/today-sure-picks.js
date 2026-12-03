@@ -589,6 +589,6 @@ export default async function handler(req, res) {
     return res.status(200).json(payload)
   } catch (error) {
     console.error('Error fetching today sure picks:', error)
-    return res.status(500).json({ error: 'Failed to fetch sure picks' })
+    return res.status(500).json({ error: 'Failed to fetch live model picks' })
   }
 }

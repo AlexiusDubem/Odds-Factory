@@ -270,7 +270,7 @@ export const DashboardPanel = ({ }: Props) => {
                             : 'bg-[#f0f4f1] text-[#3d5248]'
                         }`}
                       >
-                        {isSafeBanker ? 'SAFE BANKER' : 'VALUE PLAY'}
+                        {isSafeBanker ? 'HIGH PROBABILITY' : 'VALUE PLAY'}
                       </span>
                     </div>
                   </article>
@@ -279,7 +279,7 @@ export const DashboardPanel = ({ }: Props) => {
             )}
 
             <div className="p-3 bg-[#f7f8f4] text-[10px] text-[#71807a] leading-relaxed">
-              <strong className="text-[#16201c]">Data Integrity Standard:</strong> Recommendations combine live league standings, team form, and vig-free SportyBet odds calibration{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} unverified matches were excluded)` : ''}. Always stake responsibly.
+              <strong className="text-[#16201c]">Copy-Trade Disclaimer:</strong> Analytical estimates combine live standings, form, and market-implied pricing{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} unverified matches were excluded)` : ''}. No outcome is guaranteed; copying any model selection is strictly voluntary and at your own risk.
             </div>
           </div>
         </div>

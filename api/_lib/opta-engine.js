@@ -1893,7 +1893,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
     const refundNote = specifier === 'total=2' ? ' Stakes refund on exactly 2 goals.' : specifier === 'total=3' ? ' Stakes refund on exactly 3 goals.' : ''
 
     if (mLower.includes('1up')) {
-      return `Market Consensus: ${favSummary}. With ~${opta.projectedTotalXg} implied match goals, going 1 goal ahead settles 1UP as an instant win.`
+      return `Market Consensus: ${favSummary}. With ~${opta.projectedTotalXg} implied match goals, going 1 goal ahead settles 1UP under Early Payout rules.`
     }
     if (mLower.includes('2up')) {
       return `Market Consensus: ${favSummary}. Early-payout 2UP cashes automatically if your team opens a 2-goal lead.`
@@ -1977,7 +1977,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
     const atk = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
     const oppDef = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
     parts.push(
-      `Early Lead Edge: ${backed}${backedRank}${det} scores ${atk} GF/g against a defense conceding ${oppDef} GA/g. Scoring first at any point settles 1UP as an instant win.`
+      `Early Lead Edge: ${backed}${backedRank}${det} scores ${atk} GF/g against a defense conceding ${oppDef} GA/g. Scoring first settles 1UP under Early Payout rules.`
     )
   } else if (mLower.includes('2up')) {
     const backed = picksAway ? awayTeam : homeTeam

@@ -804,7 +804,7 @@ export const ControlPanel = () => {
                 type="text"
                 value={notifTitle}
                 onChange={(e) => setNotifTitle(e.target.value)}
-                placeholder="e.g. Weekend Banker Update or Maintenance Notice"
+                placeholder="e.g. Weekend Model Update or Maintenance Notice"
                 required
                 className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-zinc-400"
               />
