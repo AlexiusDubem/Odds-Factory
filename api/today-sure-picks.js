@@ -13,8 +13,8 @@ import {
   EXPANDED_SPORTYBET_MARKET_IDS,
   getFotMobMatchesWindow,
   scoreSportyOutcomeWithOpta,
-} from './opta-engine.js'
-import { fetchBasketballSurePicks } from './basketball-engine.js'
+} from './_lib/opta-engine.js'
+import { fetchBasketballSurePicks } from './_lib/basketball-engine.js'
 
 const MARKET_FAMILY_LABELS = {
   early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals up' },

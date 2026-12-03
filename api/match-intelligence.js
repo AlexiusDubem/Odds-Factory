@@ -4,8 +4,8 @@
  * Implements verified live sports data integration & evidence-driven analysis.
  */
 
-import { getLiveMatchStats } from './real-sports-stats.js'
-import { callGemini } from './gemini-client.js'
+import { getLiveMatchStats } from './_lib/real-sports-stats.js'
+import { callGemini } from './_lib/gemini-client.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {

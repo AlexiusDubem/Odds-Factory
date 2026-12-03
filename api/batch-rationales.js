@@ -4,8 +4,8 @@
  * plain, human-understandable, factual reasoning and clear risk alerts per pick.
  */
 
-import { getLiveMatchStats } from './real-sports-stats.js'
-import { callGemini } from './gemini-client.js'
+import { getLiveMatchStats } from './_lib/real-sports-stats.js'
+import { callGemini } from './_lib/gemini-client.js'
 
 function isPickRisky(pick, oStats) {
   const odds = Number(pick.odds) || 1.5

@@ -11,9 +11,9 @@ import {
   enrichEventsWithOpta,
   evaluateMarketWithOpta,
   buildOptaPunditRationale,
-} from './opta-engine.js'
-import { evaluateBasketballOutcome } from './basketball-engine.js'
-import { callGemini } from './gemini-client.js'
+} from './_lib/opta-engine.js'
+import { evaluateBasketballOutcome } from './_lib/basketball-engine.js'
+import { callGemini } from './_lib/gemini-client.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()

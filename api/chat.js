@@ -8,7 +8,7 @@
  * 3. "qa": Grounded conversational Q&A & analysis on matches, odds, and risk.
  */
 
-import { callGemini } from './gemini-client.js'
+import { callGemini } from './_lib/gemini-client.js'
 import picksHandler from './today-sure-picks.js'
 import {
   buildFixtureOptaProfile,
@@ -17,8 +17,8 @@ import {
   buildMarketDerivedFootballProfile,
   getEspnMatchesWindow,
   teamsMatch,
-} from './opta-engine.js'
-import { evaluateBasketballOutcome, getBasketballMarketFamily } from './basketball-engine.js'
+} from './_lib/opta-engine.js'
+import { evaluateBasketballOutcome, getBasketballMarketFamily } from './_lib/basketball-engine.js'
 
 const SB_HEADERS = {
   'Accept': 'application/json, text/plain, */*',

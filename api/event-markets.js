@@ -12,8 +12,8 @@ import {
   scoreSportyOutcomeWithOpta,
   getSportyMarketFamily,
   isExcludedTriviaMarket,
-} from './opta-engine.js'
-import { evaluateBasketballOutcome, getBasketballMarketFamily } from './basketball-engine.js'
+} from './_lib/opta-engine.js'
+import { evaluateBasketballOutcome, getBasketballMarketFamily } from './_lib/basketball-engine.js'
 
 function extract1x2FromMarkets(markets = []) {
   const m1 = markets.find((m) => String(m.id) === '1' || String(m.id) === '219')

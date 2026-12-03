@@ -13,7 +13,7 @@
 import 'dotenv/config'
 import http from 'http'
 import { chromium } from 'playwright'
-import { getLiveMatchStats } from './api/real-sports-stats.js'
+import { getLiveMatchStats } from './api/_lib/real-sports-stats.js'
 
 const IS_DEBUG = process.env.DEBUG === 'true' || process.env.NODE_ENV !== 'production'
 const debug = (...args) => { if (IS_DEBUG) console.log(...args) }
