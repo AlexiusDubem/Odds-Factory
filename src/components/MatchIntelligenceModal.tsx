@@ -130,9 +130,6 @@ export function MatchIntelligenceModal({
     return generateEvidenceRationale(effectivePick, fullEventPicks)
   }, [liveIntel, effectivePick, fullEventPicks])
 
-  const isBasketball =
-    (matchPick.sport || '').toLowerCase() === 'basketball' ||
-    String(matchPick.marketFamily || '').startsWith('basketball_')
   const opta = fetchedOpta || effectivePick.optaStats
   const effectiveXG = opta?.projectedTotalXg ?? liveIntel?.expectedGoals ?? physics.expectedGoals
   const effectiveCorners = opta?.projectedCorners ?? liveIntel?.cornersPerGame ?? physics.expectedCorners
@@ -281,32 +278,7 @@ export function MatchIntelligenceModal({
               {/* Match Metrics Grid */}
               {hasOptaData && (
                 <>
-                  {isBasketball ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Projected Total</div>
-                        <div className="font-mono font-black text-2xl text-[#16201c]">
-                          {effectiveXG ?? '—'}
-                        </div>
-                        <div className="text-[10px] text-[#53625b]">Combined pts</div>
-                      </div>
-                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">{home} PPG</div>
-                        <div className="font-mono font-black text-2xl text-[#16201c]">
-                          {opta?.homeXgPerGame ?? '—'}
-                        </div>
-                        <div className="text-[10px] text-[#53625b]">Scoring avg</div>
-                      </div>
-                      <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
-                        <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">{away} PPG</div>
-                        <div className="font-mono font-black text-2xl text-[#16201c]">
-                          {opta?.awayXgPerGame ?? '—'}
-                        </div>
-                        <div className="text-[10px] text-[#53625b]">Scoring avg</div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       <div className="p-3.5 rounded-xl bg-[#fbfcf9] border border-[#e3e9e5] text-center space-y-1">
                         <div className="text-[10px] font-mono uppercase text-[#71807a] font-bold">Expected Goals</div>
                         <div className="font-mono font-black text-2xl text-[#16201c]">
@@ -345,7 +317,6 @@ export function MatchIntelligenceModal({
                         <div className="text-[10px] text-[#53625b]">Shutout rate</div>
                       </div>
                     </div>
-                  )}
 
                   {/* Team Comparison Cards */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -362,9 +333,7 @@ export function MatchIntelligenceModal({
                       </div>
                       <p className="text-xs text-[#53625b] leading-relaxed m-0">
                         {liveIntel?.homeFormSummary || (opta && opta.homeXgPerGame != null && opta.homeXgaPerGame != null
-                          ? (isBasketball
-                              ? `Averages ${opta.homeXgPerGame} points scored and allows ${opta.homeXgaPerGame} points per game.`
-                              : `Averages ${opta.homeXgPerGame} expected goals for and ${opta.homeXgaPerGame} conceded per game.`)
+                          ? `Averages ${opta.homeXgPerGame} expected goals for and ${opta.homeXgaPerGame} conceded per game.`
                           : 'Team profile derived from live match pricing.')}
                       </p>
                     </div>
@@ -382,9 +351,7 @@ export function MatchIntelligenceModal({
                       </div>
                       <p className="text-xs text-[#53625b] leading-relaxed m-0">
                         {liveIntel?.awayFormSummary || (opta && opta.awayXgPerGame != null && opta.awayXgaPerGame != null
-                          ? (isBasketball
-                              ? `Averages ${opta.awayXgPerGame} points scored and allows ${opta.awayXgaPerGame} points per game.`
-                              : `Averages ${opta.awayXgPerGame} expected goals for and ${opta.awayXgaPerGame} conceded per game.`)
+                          ? `Averages ${opta.awayXgPerGame} expected goals for and ${opta.awayXgaPerGame} conceded per game.`
                           : 'Team profile derived from live match pricing.')}
                       </p>
                     </div>
@@ -466,11 +433,9 @@ export function MatchIntelligenceModal({
                       halves: 'Halves',
                       btts: 'Both Score (GG)',
                       corners: 'Corners',
+                      cards: 'Cards & Bookings',
+                      shots: 'Shots & SoT',
                       handicap: 'Handicap',
-                      basketball_winner: 'Moneyline / Winner',
-                      basketball_totals: 'Total Points O/U',
-                      basketball_spread: 'Point Spread',
-                      basketball_team_totals: 'Team Points',
                     }
                     return (
                       <button

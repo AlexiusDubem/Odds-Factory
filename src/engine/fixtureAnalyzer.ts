@@ -308,10 +308,9 @@ export function analyzeFixtureIndependently(
       : calibrated!.edge
     const ev = Number((trueProb * odds - 1).toFixed(4))
 
-    // Strict Punter Market Rules: Disqualify Under outcomes, traps & obscure trivia (allows Basketball Totals/Handicap)
-    const isBasketball = pick.sport === 'basketball' || (pick.marketFamily || '').startsWith('basketball')
-    const isUnder = !isBasketball && (outcomeLower.includes('under') || outcomeLower === 'u')
-    const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('sending off') || nameLower.includes('booking') || nameLower.includes('interval') || nameLower.includes('minute')
+    // Strict Punter Market Rules: Disqualify Under outcomes, traps & obscure trivia
+    const isUnder = outcomeLower.includes('under') || outcomeLower === 'u'
+    const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('interval') || nameLower.includes('minute')
     const isModelTrap = Boolean(pick.optaStats?.trapWarning && edge < -0.02) || (hasOpta && edge < -0.06)
 
     let disqualification: string | undefined
@@ -355,9 +354,6 @@ export function analyzeFixtureIndependently(
     const isWeirdCombo = pick.marketId === '860' || pick.marketId === '862' || pick.marketId === '1179' || nameLower.includes(' or gg') || nameLower.includes('1st half result or')
     const isHalfProp = pick.marketFamily === 'halves' || nameLower.includes('1st half') || nameLower.includes('2nd half') || mLower.includes('1h ') || mLower.includes('2h ')
     const isAsianHandicap = (pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')
-    const isBasketballWinner = isBasketball && ((pick.marketFamily as string) === 'basketball_winner' || nameLower.includes('winner'))
-    const isBasketballTotals = isBasketball && ((pick.marketFamily as string) === 'basketball_totals' || nameLower.includes('total') || mLower.includes('over') || mLower.includes('under'))
-    const isBasketballSpread = isBasketball && ((pick.marketFamily as string) === 'basketball_spread' || nameLower.includes('handicap'))
 
     // Base score: Calibrated Probability (0-100) + Edge bonus
     let score = (trueProb * 85) + Math.max(0, edge) * 40 + Math.max(0, ev) * 28
@@ -371,13 +367,8 @@ export function analyzeFixtureIndependently(
       score -= 10
     }
 
-    // ── Boost for High-Confidence Core & Smart Punter Markets ──────────────────
-    if (isBasketball) {
-      if (isBasketballWinner && trueProb >= 0.58) score += 28
-      if (isBasketballSpread && trueProb >= 0.56) score += 25
-      if (isBasketballTotals && trueProb >= 0.56) score += 25
-      if ((pick.marketFamily as string) === 'basketball_team_totals' && trueProb >= 0.56) score += 20
-    } else {
+    // ── Boost for High-Confidence Core & Smart Football Markets ────────────────
+    if (trueProb >= 0.45) {
       if (is1UP && trueProb >= 0.64) {
         score += 30 // 1UP Early Payout (highest conviction early cashout edge)
       }
@@ -524,16 +515,11 @@ export function analyzeFixtureIndependently(
   ]
   if (best.pick.optaStats) {
     const o = best.pick.optaStats
-    if (best.pick.sport === 'basketball') {
-      const formPart = (o.homeFormStr && o.awayFormStr) ? `, Form ${o.homeFormStr} vs ${o.awayFormStr}` : ''
-      evidence.push(`Match Facts: Projected Total ${o.projectedTotalXg ?? '—'} pts${formPart}.`)
-    } else {
-      const parts: string[] = []
-      if (o.projectedTotalXg != null) parts.push(`Expected Goals ${o.projectedTotalXg}`)
-      if (o.projectedCorners != null) parts.push(`Projected Corners ${o.projectedCorners}`)
-      if (o.homeFormStr && o.awayFormStr) parts.push(`Form ${o.homeFormStr} vs ${o.awayFormStr}`)
-      evidence.push(parts.length > 0 ? `Match Facts: ${parts.join(', ')}.` : `Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`)
-    }
+    const parts: string[] = []
+    if (o.projectedTotalXg != null) parts.push(`Expected Goals ${o.projectedTotalXg}`)
+    if (o.projectedCorners != null) parts.push(`Projected Corners ${o.projectedCorners}`)
+    if (o.homeFormStr && o.awayFormStr) parts.push(`Form ${o.homeFormStr} vs ${o.awayFormStr}`)
+    evidence.push(parts.length > 0 ? `Match Facts: ${parts.join(', ')}.` : `Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`)
     if (o.h2hSummary) evidence.push(`H2H Record: ${o.h2hSummary}.`)
   } else {
     evidence.push(`Selected as the highest-conviction play among ${candidateMarkets.length} evaluated SportyBet lines.`)
@@ -719,7 +705,7 @@ export function assembleTargetOddsTicket(
 
   // ── Balanced Diversity Filter: Scale core families naturally, cap niche props at <= 2 ──
   if (bestCombination.length > 2) {
-    const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'basketball_winner', 'basketball_totals', 'basketball_spread'])
+    const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result'])
     const maxCore = Math.max(4, Math.ceil(bestCombination.length * 0.42))
     const maxNiche = 2
     const familyCounts: Record<string, number> = {}

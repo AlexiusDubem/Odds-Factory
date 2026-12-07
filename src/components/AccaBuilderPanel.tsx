@@ -57,7 +57,7 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.15,
     maxOdds: 1.55,
     minProb: 0.61,
-    desc: 'Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites & Basketball Winners.',
+    desc: 'Max Safety: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites & Team Over 0.5.',
   },
   2: {
     label: 'Balanced Play',
@@ -71,7 +71,7 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.28,
     maxOdds: 1.95,
     minProb: 0.52,
-    desc: '1X2 Wins, Over 2.5 Goals, BTTS (GG), Team Goals & NBA Spreads.',
+    desc: '1X2 Wins, Over 2.5 Goals, BTTS (GG), Corners, Cards & Team Goals.',
   },
   3: {
     label: 'High Reward',
@@ -121,7 +121,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   // ── User Selection Criteria ───────────────────────────────────────────────
   const [duration, setDuration] = useState<MatchDuration>('today_tomorrow')
-  const [sportFilter, setSportFilter] = useState<'all' | 'football' | 'basketball'>('all')
+  const [leagueScopeMode, setLeagueScopeMode] = useState<'top10' | 'all'>('top10')
   const [selectedCompetitions, setSelectedCompetitions] = useState<string[]>(['ALL'])
   const [selectedMarketFamilies, setSelectedMarketFamilies] = useState<string[]>(['ALL'])
   const [riskLevel, setRiskLevel] = useState<RiskLevel>(1)
@@ -268,7 +268,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             setAutoExpandNote(`Today's remaining slate had few upcoming matches — automatically loaded the next 48h schedule (${data.optaVerifiedFixtures || 0} verified games).`)
           }
           if (data.picks.length === 0) {
-            setFeedError('No qualifying upcoming Football or Basketball matches are currently available across the 72h schedule. Please check back soon.')
+            setFeedError('No qualifying upcoming Football matches are currently available across the 72h schedule. Please check back soon.')
           }
           setIsLoadingLive(false)
           return
@@ -336,26 +336,30 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setShareUrl(null)
 
     const fixtureMap = new Map<string, DailySurePick[]>()
+    const top10Only = leagueScopeMode === 'top10' && selectedCompetitions.includes('ALL')
     for (const p of allLivePicks) {
-      const pSport = (p.sport || 'football').toLowerCase()
-      if (sportFilter !== 'all' && pSport !== sportFilter) continue
+      if (top10Only && !p.isTop10League) continue
       if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
       if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies)) continue
       if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
       fixtureMap.get(p.eventId)!.push(p)
     }
 
+    // If Top 10 alone didn't have enough games and user is on Max Safety (or empty), widen cleanly
+    if (fixtureMap.size < 4 && top10Only) {
+      for (const p of allLivePicks) {
+        if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
+        if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies)) continue
+        if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
+        fixtureMap.get(p.eventId)!.push(p)
+      }
+    }
+
     const getCompPriority = (p?: DailySurePick) => {
       if (!p) return 0
-      const l = (p.league || '').toLowerCase()
       const dataBonus = p.optaStats ? 150 : 0
-      if (l.includes('champions league') || l.includes('ucl')) return 1000 + dataBonus
-      if (l.includes('nba')) return 950 + dataBonus
-      if (l.includes('europa league')) return 900 + dataBonus
-      if (l.includes('conference league')) return 850 + dataBonus
-      if (l.includes('premier league') || l.includes('euroleague')) return 800 + dataBonus
-      if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750 + dataBonus
-      return 100 + dataBonus
+      if (p.isTop10League) return 950 + (p.leaguePriority || 0) * 0.1 + dataBonus
+      return (p.leaguePriority || 250) + dataBonus
     }
 
     const sortedGroups = [...fixtureMap.values()].sort((a, b) => {
@@ -431,13 +435,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setAnalysisProgress({ current: 0, total: 0 })
 
     try {
-      // Step 1: Filter and group live SportyBet markets by fixture
+      // Step 1: Filter live Football markets (Top 10 Leagues prioritized by default)
       const fixtureMap = new Map<string, DailySurePick[]>()
+      const applyTop10 = leagueScopeMode === 'top10' && selectedCompetitions.includes('ALL')
 
       for (const pick of allLivePicks) {
-        const pSport = (pick.sport || 'football').toLowerCase()
-        if (sportFilter !== 'all' && pSport !== sportFilter) continue
-        // Strict competition & user market family filter enforcement
+        if (applyTop10 && !pick.isTop10League) continue
         if (!isMatchInSelectedCompetitions(pick.league, pick.tournamentId)) continue
         if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies)) continue
 
@@ -447,18 +450,22 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         fixtureMap.get(pick.eventId)!.push(pick)
       }
 
-      // Sort fixture groups: Champions League, NBA & Elite Leagues First
+      // If Max Safety (riskLevel === 1) or empty Top 10 cannot satisfy games/odds, expand cleanly to verified global leagues
+      if (applyTop10 && (fixtureMap.size === 0 || (riskLevel === 1 && fixtureMap.size < Math.max(4, useTargetOdds ? 6 : numGames)))) {
+        for (const pick of allLivePicks) {
+          if (!isMatchInSelectedCompetitions(pick.league, pick.tournamentId)) continue
+          if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies)) continue
+          if (!fixtureMap.has(pick.eventId)) fixtureMap.set(pick.eventId, [])
+          fixtureMap.get(pick.eventId)!.push(pick)
+        }
+      }
+
       const getCompPriority = (picks: DailySurePick[]) => {
         if (!picks || picks.length === 0) return 0
-        const l = (picks[0].league || '').toLowerCase()
-        const dataBonus = picks[0].optaStats ? 150 : 0
-        if (l.includes('champions league') || l.includes('ucl')) return 1000 + dataBonus
-        if (l.includes('nba')) return 950 + dataBonus
-        if (l.includes('europa league')) return 900 + dataBonus
-        if (l.includes('conference league')) return 850 + dataBonus
-        if (l.includes('premier league') || l.includes('euroleague')) return 800 + dataBonus
-        if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga')) return 750 + dataBonus
-        return 100 + dataBonus
+        const first = picks[0]
+        const dataBonus = first.optaStats ? 150 : 0
+        if (first.isTop10League) return 950 + (first.leaguePriority || 0) * 0.1 + dataBonus
+        return (first.leaguePriority || 250) + dataBonus
       }
 
       const fixturePool = Array.from(fixtureMap.values()).sort((a, b) => {
@@ -585,7 +592,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           }
           finalPicks = mixed
         } else if (explicitFamilies.length === 0) {
-          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'basketball_winner', 'basketball_totals', 'basketball_spread'])
+          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result'])
           const maxCore = Math.max(3, Math.ceil(finalPicks.length * 0.36))
           const maxNiche = 2
           const familyCounts: Record<string, number> = {}
@@ -941,7 +948,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             Odds Factory <span className="text-[#dfff46]">Punter Engine</span>
           </>
         }
-        subtitle="Football & Basketball picks ranked by form, H2H, and market pricing with SportyBet booking."
+        subtitle="OFI-trained Football picks backed by Club Elo, live xG, Firecrawl news & SportyBet booking."
         actions={
           <>
             <button
@@ -987,33 +994,31 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </span>
         </div>
 
-        {/* 0. Sport Selector */}
+        {/* 0. League Focus Selector (Top 10 Leagues First vs Global Discovery) */}
         <div className="space-y-1.5">
           <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
-              <UiIcon name="football" size={14} className="text-[#183b2d]" />
-              <span>Sport</span>
+              <UiIcon name="trophy" size={14} className="text-[#183b2d]" />
+              <span>League Priority</span>
             </span>
-            <span className="font-mono text-[10px] text-zinc-400 font-normal">Football &amp; Basketball</span>
+            <span className="font-mono text-[10px] text-zinc-400 font-normal">Football only · Disambiguated by country</span>
           </label>
           <div className="flex items-center gap-1.5 flex-wrap">
             {([
-              { id: 'all', label: 'All Sports', icon: 'all_sports' as SemanticIconName },
-              { id: 'football', label: 'Football', icon: 'football' as SemanticIconName },
-              { id: 'basketball', label: 'Basketball', icon: 'basketball' as SemanticIconName },
-            ] as const).map((sp) => {
-              const count = sp.id === 'all'
-                ? new Set(allLivePicks.map(p => p.eventId)).size
-                : new Set(allLivePicks.filter(p => (p.sport || 'football').toLowerCase() === sp.id).map(p => p.eventId)).size
-              const active = sportFilter === sp.id
+              { id: 'top10', label: 'Top 10 Leagues First', icon: 'crown' as SemanticIconName },
+              { id: 'all', label: 'All Leagues Worldwide', icon: 'globe' as SemanticIconName },
+            ] as const).map((mode) => {
+              const count = mode.id === 'top10'
+                ? new Set(allLivePicks.filter(p => p.isTop10League).map(p => p.eventId)).size
+                : new Set(allLivePicks.map(p => p.eventId)).size
+              const active = leagueScopeMode === mode.id
               return (
                 <button
-                  key={sp.id}
+                  key={mode.id}
                   type="button"
                   onClick={() => {
-                    setSportFilter(sp.id)
+                    setLeagueScopeMode(mode.id)
                     setSelectedCompetitions(['ALL'])
-                    setSelectedMarketFamilies(['ALL'])
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                     active
@@ -1021,8 +1026,8 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
                   }`}
                 >
-                  <UiIcon name={sp.icon} size={14} />
-                  <span>{sp.label}</span>
+                  <UiIcon name={mode.icon} size={14} />
+                  <span>{mode.label}</span>
                   <span className={`text-[10px] font-mono px-1.5 rounded ${active ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-700'}`}>
                     {count}
                   </span>
@@ -1092,24 +1097,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </div>
         </div>
 
-        {/* 2. Dynamic SportyBet Markets Discovered (100% Live From Feed) */}
+        {/* 2. Dynamic SportyBet Football Markets Discovered */}
         {(() => {
-          const visibleSportPicks = sportFilter === 'all'
-            ? allLivePicks
-            : allLivePicks.filter(p => (p.sport || 'football').toLowerCase() === sportFilter)
-          const visibleMarkets = sportFilter === 'all'
-            ? discoveredMarkets
-            : discoveredMarkets.filter(m =>
-                sportFilter === 'basketball'
-                  ? String(m.id).startsWith('basketball')
-                  : !String(m.id).startsWith('basketball')
-              )
-          const visibleComps = sportFilter === 'all'
-            ? discoveredCompetitions
-            : discoveredCompetitions.filter(c => {
-                if (c.sport) return c.sport.toLowerCase() === sportFilter
-                return visibleSportPicks.some(p => p.league === c.name || (p.tournamentId && p.tournamentId === c.id))
-              })
+          const visibleSportPicks = leagueScopeMode === 'top10' && selectedCompetitions.includes('ALL')
+            ? allLivePicks.filter(p => p.isTop10League)
+            : allLivePicks
+          const visibleMarkets = discoveredMarkets
+          const visibleComps = leagueScopeMode === 'top10'
+            ? discoveredCompetitions.filter(c => c.isTop10League || !selectedCompetitions.includes('ALL'))
+            : discoveredCompetitions
 
           return (
             <>
@@ -1418,11 +1414,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               <UiIcon name="sliders" size={13} className="text-emerald-700" />
               <span>Active Filters</span>
             </span>
-            {(sportFilter !== 'all' || !selectedMarketFamilies.includes('ALL') || !selectedCompetitions.includes('ALL')) && (
+            {(leagueScopeMode !== 'top10' || !selectedMarketFamilies.includes('ALL') || !selectedCompetitions.includes('ALL')) && (
               <button
                 type="button"
                 onClick={() => {
-                  setSportFilter('all')
+                  setLeagueScopeMode('top10')
                   setSelectedMarketFamilies(['ALL'])
                   setSelectedCompetitions(['ALL'])
                 }}
@@ -1434,7 +1430,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </div>
           <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
             <span className="px-2 py-0.5 rounded-lg bg-[#183b2d] text-[#dfff46] font-bold">
-              {sportFilter === 'all' ? 'Football + Basketball' : sportFilter === 'football' ? 'Football' : 'Basketball'}
+              {leagueScopeMode === 'top10' ? 'Top 10 Leagues' : 'All Global Leagues'}
             </span>
             <span className="px-2 py-0.5 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
               {dateOptions.find((d) => d.id === duration)?.label || duration}
@@ -1721,19 +1717,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     </div>
                     {opta && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
-                        {(pick.sport || 'football').toLowerCase() === 'basketball' ? (
-                          opta.projectedTotalXg != null && (
-                            <span>Proj. Total: <strong>{opta.projectedTotalXg} pts</strong></span>
-                          )
-                        ) : (
-                          <>
-                            {opta.projectedTotalXg != null && (
-                              <span>xG: <strong>{opta.projectedTotalXg}</strong></span>
-                            )}
-                            {opta.projectedCorners != null && (
-                              <span>Corners: <strong>{opta.projectedCorners}</strong></span>
-                            )}
-                          </>
+                        {opta.projectedTotalXg != null && (
+                          <span>xG: <strong>{opta.projectedTotalXg}</strong></span>
+                        )}
+                        {opta.projectedCorners != null && (
+                          <span>Corners: <strong>{opta.projectedCorners}</strong></span>
                         )}
                         {opta.homeFormStr && opta.awayFormStr && (
                           <span>Form: <strong>{opta.homeFormStr}</strong> vs <strong>{opta.awayFormStr}</strong></span>

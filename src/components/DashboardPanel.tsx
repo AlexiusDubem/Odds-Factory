@@ -97,7 +97,7 @@ export const DashboardPanel = ({ }: Props) => {
   // Format the feed timestamp for the live badge
   const feedLabel = feedFetchedAt
     ? `Synced ${new Date(feedFetchedAt).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })} · ${optaTelemetry.fixtures} matches`
-    : 'LIVE FOOTBALL & BASKETBALL FEED'
+    : 'LIVE OFI FOOTBALL FEED'
 
   return (
     <div className="space-y-4 pb-16 animate-in fade-in duration-200">
@@ -109,7 +109,7 @@ export const DashboardPanel = ({ }: Props) => {
           </>
         }
         title="Smart analytics. Cleaner slips."
-        subtitle="Calibrated Football & Basketball selections + multi-sport code auditing."
+        subtitle="Calibrated OFI Football predictions, live news checks, and instant ticket auditing."
         actions={
           <>
             <Link
@@ -180,7 +180,7 @@ export const DashboardPanel = ({ }: Props) => {
             {loading ? (
               <div className="p-6 text-center text-xs font-mono text-[#71807a] flex items-center justify-center gap-2">
                 <UiIcon name="refresh" size={14} className="animate-spin text-[#183b2d]" />
-                <span>Syncing Football &amp; Basketball markets…</span>
+                <span>Syncing OFI Football markets…</span>
               </div>
             ) : feedError || livePicks.length === 0 ? (
               <div className="p-6 text-center space-y-2.5">
@@ -212,7 +212,7 @@ export const DashboardPanel = ({ }: Props) => {
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="font-mono text-[10px] uppercase text-[#85918b]">
-                        {pick.sport === 'basketball' ? 'Basketball' : (pick.country || 'Football')} · {pick.league || 'League'} · {pick.kickoff || 'Today'}
+                        {pick.country || 'Football'} · {pick.league || 'League'} · {pick.kickoff || 'Today'}
                       </div>
                       <div className="font-extrabold text-[14px] tracking-[-0.25px] text-[#16201c] truncate">
                         {pick.homeTeam} <span className="text-[#a2aca6] font-normal text-xs">vs</span> {pick.awayTeam}

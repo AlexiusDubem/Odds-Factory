@@ -104,10 +104,8 @@ export function deriveMatchPhysics(
   const bttsProb = bttsPick ? Math.round((bttsPick.optaStats?.optaProb || bttsPick.probability) * 100) : null
 
   let primaryGameDynamic = 'Balanced Tactical Matchup'
-  if (xG !== null && xG >= 2.7 && (matchPick.sport || 'football') !== 'basketball') {
+  if (xG !== null && xG >= 2.7) {
     primaryGameDynamic = `Open High-Scoring Match (${xG} Projected Goals)`
-  } else if ((matchPick.sport || 'football') === 'basketball' && xG !== null) {
-    primaryGameDynamic = `Projected Combined Total: ~${xG} pts`
   } else if (homeProb !== null && homeProb >= 60) {
     primaryGameDynamic = `Strong Home Dominance (${matchPick.homeTeam})`
   } else if (awayProb !== null && awayProb >= 55) {
@@ -172,7 +170,6 @@ function getBoomQualityWeight(p: DailySurePick): number {
   if (fam === 'early_payout' || m.includes('1up') || m.includes('2up')) q += 0.14
   else if (fam === 'double_chance' || m.includes('double chance')) q += 0.12
   else if (fam === 'goals' && (m.includes('over 1.5') || m.includes('asian over 2.0') || m.includes('over 2.5'))) q += 0.11
-  else if (fam === 'basketball_winner' || fam === 'basketball_spread' || fam === 'basketball_totals') q += 0.12
   else if (fam === 'match_result') q += 0.08
   else if (fam === 'team_goals' && !m.includes('2.5') && !m.includes('3.5') && !m.includes('1h') && !m.includes('2h')) q += 0.07
   else if (fam === 'btts') q += 0.06
@@ -194,7 +191,6 @@ export function getBoomingAlternatives(
   currentPick: DailySurePick,
   allEventPicks: DailySurePick[]
 ): BoomingPickTier[] {
-  const isBasket = (currentPick.sport || '').toLowerCase() === 'basketball' || String(currentPick.marketFamily || '').startsWith('basketball_')
   const matchMarkets = allEventPicks.filter(
     (p) => p.eventId === currentPick.eventId && !(p.marketId === currentPick.marketId && p.outcomeId === currentPick.outcomeId && (p.specifier || '') === (currentPick.specifier || ''))
   )
@@ -214,13 +210,13 @@ export function getBoomingAlternatives(
     })
     .filter((p) => {
       const mLower = p.market.toLowerCase()
-      if (!isBasket && (mLower.includes('under') && !mLower.includes('over/under'))) return false
-      if (p.optaStats?.trapWarning && p.probability < 0.55) return false
+      if (mLower.includes('under') && !mLower.includes('over/under')) return false
+      if (p.optaStats?.trapWarning && p.probability < 0.58) return false
       if (mLower.includes('1h ') && (mLower.includes('corner') || mLower.includes('1x2'))) return false
-      return p.odds >= 1.12 && p.odds <= 3.60 && p.probability >= 0.44
+      return p.odds >= 1.12 && p.odds <= 2.40 && p.probability >= 0.54
     })
 
-  // Deduplicate by market label so users don't see duplicates
+  // Deduplicate by market label and prioritize closest reliable swaps (NEVER dump 25 choices)
   const seenLabels = new Set<string>()
   const uniquePicks: DailySurePick[] = []
   for (const p of scoredPicks) {
@@ -230,76 +226,44 @@ export function getBoomingAlternatives(
     }
   }
 
-  const rankScore = (p: DailySurePick) =>
-    p.probability * 0.65 + Math.max(-0.04, p.edge || 0) * 0.45 + getBoomQualityWeight(p)
+  const rankScore = (p: DailySurePick) => {
+    const oddsDist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, currentPick.odds)))
+    return p.probability * 0.72 + Math.max(-0.04, p.edge || 0) * 0.45 + getBoomQualityWeight(p) - oddsDist * 0.14
+  }
 
-  const ultraSafe = uniquePicks
-    .filter((p) => p.probability >= 0.72 && p.odds <= 1.52 && getBoomQualityWeight(p) >= 0)
+  const closestSafe = uniquePicks
+    .filter((p) => p.probability >= 0.68 && p.odds <= 1.75 && getBoomQualityWeight(p) >= 0)
     .sort((a, b) => rankScore(b) - rankScore(a))
 
-  const safeValue = uniquePicks
-    .filter((p) => p.probability >= 0.58 && p.probability < 0.72 && p.odds <= 2.10 && getBoomQualityWeight(p) >= -0.02)
-    .sort((a, b) => rankScore(b) - rankScore(a))
-
-  const smartCombos = uniquePicks
-    .filter((p) => !ultraSafe.includes(p) && !safeValue.includes(p) && p.probability >= 0.50 && p.odds <= 2.40)
-    .sort((a, b) => rankScore(b) - rankScore(a))
-
-  const highOddsBoom = uniquePicks
-    .filter((p) => !ultraSafe.includes(p) && !safeValue.includes(p) && !smartCombos.includes(p) && p.probability >= 0.44 && p.odds >= 1.85)
+  const balancedAlt = uniquePicks
+    .filter((p) => !closestSafe.includes(p) && p.probability >= 0.56 && p.odds <= 2.25)
     .sort((a, b) => rankScore(b) - rankScore(a))
 
   const tiers: BoomingPickTier[] = []
 
-  if (ultraSafe.length > 0) {
+  if (closestSafe.length > 0) {
     tiers.push({
-      tierName: 'Conservative Options (75%+ Est. Win Chance)',
+      tierName: 'Closest Reliable Swaps',
       tierTag: 'HIGH PROBABILITY',
       icon: 'shield_check',
       color: 'text-emerald-700',
       badgeBg: 'bg-emerald-50',
       badgeBorder: 'border-emerald-200',
-      oddsRange: '1.12–1.45x',
-      picks: ultraSafe.slice(0, 6),
+      oddsRange: 'Top 2 Safest',
+      picks: closestSafe.slice(0, 2),
     })
   }
 
-  if (safeValue.length > 0) {
+  if (balancedAlt.length > 0) {
     tiers.push({
-      tierName: 'Strong Value Plays (62–74% Win Chance)',
-      tierTag: 'SOLID VALUE',
+      tierName: 'Closest Balanced Alternatives',
+      tierTag: 'VALUE FIT',
       icon: 'check_circle',
-      color: 'text-teal-700',
-      badgeBg: 'bg-teal-50',
-      badgeBorder: 'border-teal-200',
-      oddsRange: '1.30–1.75x',
-      picks: safeValue.slice(0, 6),
-    })
-  }
-
-  if (smartCombos.length > 0) {
-    tiers.push({
-      tierName: 'Smart Combos & Multi-Goals (50–61%)',
-      tierTag: 'BALANCED',
-      icon: 'stack',
       color: 'text-blue-700',
       badgeBg: 'bg-blue-50',
       badgeBorder: 'border-blue-200',
-      oddsRange: '1.50–2.20x',
-      picks: smartCombos.slice(0, 6),
-    })
-  }
-
-  if (highOddsBoom.length > 0) {
-    tiers.push({
-      tierName: 'High-Multiplier Boom Picks',
-      tierTag: 'BIG ODDS',
-      icon: 'lightning',
-      color: 'text-amber-700',
-      badgeBg: 'bg-amber-50',
-      badgeBorder: 'border-amber-200',
-      oddsRange: '1.85–4.00x',
-      picks: highOddsBoom.slice(0, 5),
+      oddsRange: 'Next Best 2',
+      picks: balancedAlt.slice(0, 2),
     })
   }
 

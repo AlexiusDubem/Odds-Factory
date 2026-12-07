@@ -6,7 +6,7 @@ import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { CompactBanner, MetricTile, StatusPill, UiIcon } from './ui/PremiumPrimitives'
 
-type RolloverSport = 'all' | 'football' | 'basketball'
+type RolloverSport = 'football'
 type RolloverRisk = 'conservative' | 'balanced' | 'aggressive'
 
 interface RolloverConfig {
@@ -124,21 +124,29 @@ const RISK_PROFILES: Record<
 }
 
 const MARKET_OPTIONS = [
-  { id: 'ALL', label: 'Optimal Mixed Markets' },
+  { id: 'ALL', label: 'Optimal Mixed Football' },
   { id: 'double_chance', label: 'Double Chance (1X / X2)' },
   { id: 'early_payout', label: '1UP / 2UP Early Payout' },
   { id: 'goals', label: 'Over / Under Goals' },
   { id: 'team_goals', label: 'Team Goals' },
   { id: 'corners', label: 'Corners' },
+  { id: 'cards', label: 'Cards & Bookings' },
   { id: 'handicap', label: 'Asian Handicap' },
   { id: 'match_result', label: 'Match Result (1X2)' },
-  { id: 'basketball_winner', label: 'Basketball Winner' },
-  { id: 'basketball_totals', label: 'Basketball Totals' },
 ]
 
-function isTopLeague(league = ''): boolean {
-  return /(premier league|laliga|la liga|serie a|bundesliga|ligue 1|champions league|europa league|conference league|eredivisie|primeira liga|nba|euroleague|fa cup)/i.test(
-    league
+function isTopLeague(p: DailySurePick): boolean {
+  if (p.isTop10League) return true
+  const l = String(p.league || '').toLowerCase()
+  return (
+    (l.includes('england') && l.includes('premier league')) ||
+    (l.includes('spain') && /laliga|la liga/i.test(l)) ||
+    (l.includes('italy') && l.includes('serie a')) ||
+    (l.includes('germany') && l.includes('bundesliga') && !l.includes('2.')) ||
+    (l.includes('france') && l.includes('ligue 1')) ||
+    (/champions league|europa league|conference league/i.test(l) && !/afc|caf|concacaf/i.test(l)) ||
+    l.includes('eredivisie') ||
+    l.includes('primeira liga')
   )
 }
 
@@ -149,27 +157,24 @@ function getRolloverStabilityBonus(p: DailySurePick, preferredMarkets: string[])
 
   // Highest structural protection: 1X/X2 double chance, 1UP early payout, Team Over 0.5, Over 1.5 high-xG, refund lines
   if (fam === 'double_chance' && (m.includes('home or draw') || m.includes('draw or away') || m.includes('1x') || m.includes('x2'))) {
-    return 0.14
+    return 0.16
   }
   if (fam === 'early_payout' && m.includes('1up')) {
-    return 0.13
+    return 0.14
   }
   if (m.includes('over 0.5 goals') || m.includes('over 1.5 goals') || m.includes('asian over 2.0')) {
-    return 0.11
+    return 0.12
   }
   if (fam === 'handicap' && (m.includes('+1.5') || m.includes('+2.0') || m.includes('dnb'))) {
-    return 0.09
-  }
-  if (p.sport === 'basketball' && fam === 'basketball_winner' && p.odds <= 1.42) {
     return 0.10
   }
   if (fam === 'early_payout' && m.includes('2up')) {
-    return 0.05
+    return 0.04
   }
 
   // Higher-variance props penalized unless explicitly chosen by the user
-  if (!userExplicitlyPickedFam && (fam === 'corners' || fam === 'btts' || fam === 'combos' || m.includes('over 2.5'))) {
-    return -0.10
+  if (!userExplicitlyPickedFam && (fam === 'corners' || fam === 'cards' || fam === 'btts' || fam === 'combos' || m.includes('over 2.5'))) {
+    return -0.14
   }
   return 0
 }
@@ -197,7 +202,7 @@ function buildRolloverDailySlip(
 
   const tryAssembleWithFloor = (probFloor: number): DailySurePick[] => {
     const eligible = allPicks.filter((p) => {
-      if (config.sport !== 'all' && p.sport !== config.sport) return false
+      if ((p.sport || 'football').toLowerCase() !== 'football') return false
       if (!config.preferredMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
         const allowed =
@@ -205,7 +210,9 @@ function buildRolloverDailySlip(
           isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets)
         if (!allowed) return false
       }
-      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.56) return false
+      // Strict OFI protection: never allow flagged traps or negative-EV junk into Rollover
+      if (p.optaStats?.trapWarning) return false
+      if (typeof p.edge === 'number' && p.edge < -0.025) return false
       if ((p.probability || 0) < probFloor) return false
       return p.odds >= rp.minOdds && p.odds <= dynamicMaxOdds
     })
@@ -220,13 +227,13 @@ function buildRolloverDailySlip(
 
     const scoreLeg = (p: DailySurePick) => {
       const prob = p.probability || 0.65
-      const edge = Math.max(-0.03, Math.min(0.14, p.edge || 0))
-      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.05 : 0
-      const leagueBonus = isTopLeague(p.league) ? 0.04 : 0
+      const edge = Math.max(-0.02, Math.min(0.14, p.edge || 0))
+      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.06 : 0
+      const leagueBonus = isTopLeague(p) ? 0.12 : 0
       const stability = getRolloverStabilityBonus(p, config.preferredMarkets)
       const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealLegOdds)))
-      const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.30 : 0.18)
-      return prob * (target >= 4 ? 0.56 : 0.72) + edge * 0.9 + formBonus + leagueBonus + stability + fitBonus
+      const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.22 : 0.14)
+      return prob * 0.76 + edge * 0.9 + formBonus + leagueBonus + stability + fitBonus
     }
 
     const rankedEvents = [...byEvent.values()]
@@ -304,21 +311,19 @@ function buildRolloverDailySlip(
     return picked
   }
 
-  // Try strict probability floor first; progressively soften only if fixture pool cannot reach 88% of target
+  // Strict OFI Safety Guard: NEVER dip into coin-flip (45%) junk just to force high odds
   let bestSlip = tryAssembleWithFloor(rp.minProb)
   let bestProd = bestSlip.reduce((a, p) => a * p.odds, 1)
 
   if (bestProd < target * 0.88) {
-    const softFloors = [Math.max(0.52, rp.minProb - 0.10), 0.45]
-    for (const fl of softFloors) {
-      if (fl >= rp.minProb) continue
-      const candidate = tryAssembleWithFloor(fl)
+    const hardSafeFloor = config.riskLevel === 'conservative' ? 0.68 : config.riskLevel === 'balanced' ? 0.61 : 0.56
+    if (hardSafeFloor < rp.minProb) {
+      const candidate = tryAssembleWithFloor(hardSafeFloor)
       const prod = candidate.reduce((a, p) => a * p.odds, 1)
       if (prod > bestProd) {
         bestSlip = candidate
         bestProd = prod
       }
-      if (bestProd >= target * 0.92) break
     }
   }
 
@@ -336,7 +341,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
   const [dailyTargetOdds, setDailyTargetOdds] = useState<number>(2.0)
   const [totalDays, setTotalDays] = useState<number>(7)
   const [initialStake, setInitialStake] = useState<number>(5000)
-  const [sport, setSport] = useState<RolloverSport>('all')
+  const [sport] = useState<RolloverSport>('football')
   const [riskLevel, setRiskLevel] = useState<RolloverRisk>('conservative')
   const [preferredMarkets, setPreferredMarkets] = useState<string[]>(['ALL'])
   const [acceptedTerms, setAcceptedTerms] = useState(false)
@@ -587,6 +592,21 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       }
       setVerificationReport(report)
 
+      // Persist settled outcomes to OFI continuous-learning telemetry log
+      if (isFirebaseConfigured && Array.isArray(data.learningLogs) && data.learningLogs.length > 0) {
+        for (const ll of data.learningLogs) {
+          setDoc(
+            doc(db, 'ofi_learning_logs', String(ll.predictionId || `${ll.eventId}-${ll.market}`).replace(/[^\w-]/g, '_')),
+            {
+              ...ll,
+              userId: auth.currentUser?.uid || 'anonymous',
+              recordedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ).catch(() => {})
+        }
+      }
+
       // Auto-advance & compound when EVERY leg on Day X is verified green!
       if (report.overallStatus === 'WON') {
         const msg =
@@ -610,11 +630,11 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
       const fetchDuration = async (dur: string) => {
         const eps = import.meta.env.PROD
-          ? [`/api/today-sure-picks?duration=${dur}&sport=${cfg.sport}`]
+          ? [`/api/today-sure-picks?duration=${dur}`]
           : [
-              `/api/local/today-sure-picks?duration=${dur}&sport=${cfg.sport}`,
-              `/api/today-sure-picks?duration=${dur}&sport=${cfg.sport}`,
-              `http://localhost:3001/today-sure-picks?duration=${dur}&sport=${cfg.sport}`,
+              `/api/local/today-sure-picks?duration=${dur}`,
+              `/api/today-sure-picks?duration=${dur}`,
+              `http://localhost:3001/today-sure-picks?duration=${dur}`,
             ]
         for (const ep of eps) {
           try {
@@ -830,7 +850,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       odds: p.odds,
       probability: Math.round((p.probability || 0.65) * 100),
       ev: p.ev || 0,
-      hasOptaData: Boolean(p.optaStats || p.sport === 'basketball'),
+      hasOptaData: Boolean(p.optaStats),
       tier: (p.probability >= 0.72 ? 1 : p.probability >= 0.56 ? 2 : 3) as 1 | 2 | 3,
       rationale: p.modelRationale || '',
       isOriginal: true,
@@ -1034,34 +1054,8 @@ export function RolloverPanel({ onSendToAudit }: Props) {
             </div>
           </div>
 
-          {/* Row 3: Sport & Risk Level */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-[#16201c] block">5. Sport Focus</label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {([
-                { id: 'all', label: 'Football & Basketball', icon: 'all_sports' },
-                { id: 'football', label: 'Football Only', icon: 'football' },
-                { id: 'basketball', label: 'Basketball Only', icon: 'basketball' },
-              ] as const).map((sp) => (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => setSport(sp.id)}
-                  className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                    sport === sp.id
-                      ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
-                      : 'bg-[#f7faf8] text-[#33463c] border-[#dce4de] hover:bg-[#eef4f0]'
-                  }`}
-                >
-                  <UiIcon name={sp.icon} size={15} />
-                  <span>{sp.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-[#16201c] block">6. Risk Profile</label>
+            <label className="text-xs font-bold text-[#16201c] block">5. Risk Profile</label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {(['conservative', 'balanced', 'aggressive'] as RolloverRisk[]).map((rk) => {
                 const info = RISK_PROFILES[rk]
@@ -1448,7 +1442,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                         <div className="min-w-0">
                           <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-2 flex-wrap">
                             <span>
-                              Leg #{idx + 1} · {pick.sport === 'basketball' ? 'Basketball' : 'Football'} · {pick.league} · {pick.kickoff}
+                              Leg #{idx + 1} · Football · {pick.league} · {pick.kickoff}
                             </span>
                             {legCheck && (
                               <span

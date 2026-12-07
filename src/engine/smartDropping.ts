@@ -83,7 +83,7 @@ function buildNoOptaNotice(
 
 // ─── Gemini Direct API Evaluator ─────────────────────────────────────────────
 
-interface OptaLegEval {
+export interface OptaLegEval {
   legId: string
   hasOptaData?: boolean
   status?: 'VERIFIED' | 'RISKY' | 'NO_DATA'
@@ -93,6 +93,15 @@ interface OptaLegEval {
   volatility: number
   shouldDrop: boolean
   trapWarning?: string | null
+  suggestedAlternative?: string | null
+  closestSwap?: {
+    market: string
+    marketId: string
+    outcomeId: string
+    specifier?: string
+    probability: number
+    odds: number
+  } | null
   rationale: string
   optaStats?: any
 }
@@ -262,13 +271,10 @@ export async function analyzeSmartDrops(slip: Slip, goal: OptimizationGoal): Pro
     .filter(l => !legsToDrop.includes(l.id))
     .map(l => {
       const metric = droppingMetrics.find(m => m.legId === l.id)
-      const isBsk = (l.sport || '').toLowerCase() === 'basketball'
       const optaSummary = metric?.optaStats
-        ? isBsk
-          ? `${Math.round((metric.trueProbability || 0.5) * 100)}% chance`
-          : metric.optaStats.homeXG != null && metric.optaStats.awayXG != null
-            ? `${Math.round((metric.trueProbability || 0.5) * 100)}% chance · Expected goals ${metric.optaStats.homeXG.toFixed(1)}–${metric.optaStats.awayXG.toFixed(1)}`
-            : `${Math.round((metric.trueProbability || 0.5) * 100)}% chance`
+        ? metric.optaStats.homeXG != null && metric.optaStats.awayXG != null
+          ? `${Math.round((metric.trueProbability || 0.5) * 100)}% chance · Expected goals ${metric.optaStats.homeXG.toFixed(1)}–${metric.optaStats.awayXG.toFixed(1)}`
+          : `${Math.round((metric.trueProbability || 0.5) * 100)}% chance`
         : l.optaSummary
       return {
         ...l,

@@ -82,6 +82,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
   const [goalMode, setGoalMode] = useState<OptimizationMode>('balanced')
   const [targetOdds, setTargetOdds] = useState<number | ''>(20)
   const [targetSurvival, setTargetSurvival] = useState<number | ''>(60)
+  const [aggressiveAutoSwap, setAggressiveAutoSwap] = useState<boolean>(false)
 
   // Auto-booking state
   const [isGenerating, setIsGenerating] = useState(false)
@@ -111,7 +112,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     setIsAuditing(true)
     try {
       const evals = await evaluateLegsWithOpta(slipToAudit.legs, { mode: goalMode })
-      const updatedLegs: SlipLeg[] = slipToAudit.legs.map((leg) => {
+      let updatedLegs: SlipLeg[] = slipToAudit.legs.map((leg) => {
         const evItem = evals.find((e) => e.legId === leg.id)
         if (!evItem) return leg
         const hasOpta = evItem.hasOptaData === true && typeof evItem.trueProbability === 'number'
@@ -119,11 +120,9 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
           ? Math.max(1, Math.min(99, Math.round((evItem.trueProbability || 0.5) * 100)))
           : leg.probability
         const optaSummary = hasOpta && evItem.optaStats
-          ? leg.sport === 'basketball'
-            ? `${probPct}% chance`
-            : evItem.optaStats.homeXG != null && evItem.optaStats.awayXG != null
-              ? `${probPct}% chance · xG ${evItem.optaStats.homeXG.toFixed(1)}–${evItem.optaStats.awayXG.toFixed(1)}`
-              : `${probPct}% chance`
+          ? evItem.optaStats.homeXG != null && evItem.optaStats.awayXG != null
+            ? `${probPct}% chance · xG ${evItem.optaStats.homeXG.toFixed(1)}–${evItem.optaStats.awayXG.toFixed(1)}`
+            : `${probPct}% chance`
           : undefined
         return {
           ...leg,
@@ -131,11 +130,43 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
           ev: hasOpta && typeof evItem.ev === 'number' ? evItem.ev : leg.ev,
           hasOptaData: hasOpta,
           trapWarning: evItem.trapWarning ?? null,
+          closestSwap: evItem.closestSwap ?? null,
           optaSummary,
           tier: (probPct >= 75 ? 1 : probPct >= 58 ? 2 : 3) as 1 | 2 | 3,
-          rationale: evItem.rationale || `Audited against SportyBet odds @${leg.odds.toFixed(2)} for ${leg.matchLabel}.`,
+          rationale: evItem.rationale || `Audited against OFI & SportyBet odds @${leg.odds.toFixed(2)} for ${leg.matchLabel}.`,
         }
       })
+
+      let autoSwappedCount = 0
+      if (aggressiveAutoSwap) {
+        updatedLegs = updatedLegs.map((leg) => {
+          const isWeak = leg.probability < 58 || Boolean(leg.trapWarning)
+          if (isWeak && leg.closestSwap) {
+            autoSwappedCount++
+            const cs = leg.closestSwap
+            const nextProb = Math.round(cs.probability * 100)
+            return {
+              ...leg,
+              previousMarket: leg.market,
+              wasSwapped: true,
+              market: cs.market,
+              odds: cs.odds,
+              probability: nextProb,
+              tier: (nextProb >= 75 ? 1 : nextProb >= 58 ? 2 : 3) as 1 | 2 | 3,
+              trapWarning: null,
+              closestSwap: null,
+              rationale: `Auto-swapped from ${leg.market} to OFI's closest reliable option (${nextProb}% win chance @${cs.odds.toFixed(2)}).`,
+              rawSelection: {
+                ...leg.rawSelection,
+                marketId: cs.marketId,
+                outcomeId: cs.outcomeId,
+                specifier: cs.specifier || '',
+              },
+            }
+          }
+          return leg
+        })
+      }
 
       const auditedSlip: Slip = {
         ...slipToAudit,
@@ -148,10 +179,12 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
       const verifiedCount = updatedLegs.filter((l) => l.hasOptaData).length
       const noDataCount = updatedLegs.length - verifiedCount
       if (!silent) {
-        if (noDataCount > 0) {
+        if (autoSwappedCount > 0) {
+          toast('success', 'Aggressive Auto-Swap Applied', `Automatically upgraded ${autoSwappedCount} risky leg${autoSwappedCount > 1 ? 's' : ''} to OFI's closest reliable picks.`)
+        } else if (noDataCount > 0) {
           toast('info', 'Ticket Audit Complete', `${verifiedCount} leg${verifiedCount !== 1 ? 's' : ''} audited cleanly; ${noDataCount} could not be resolved.`)
         } else {
-          toast('success', 'All Games Audited', `Every leg (${verifiedCount}/${updatedLegs.length}) has been analyzed across live sports data and odds.`)
+          toast('success', 'All Games Audited', `Every leg (${verifiedCount}/${updatedLegs.length}) analyzed via OFI Model & live data.`)
         }
       }
       return auditedSlip
@@ -161,7 +194,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     } finally {
       setIsAuditing(false)
     }
-  }, [goalMode, onSlipUpdated, toast])
+  }, [goalMode, aggressiveAutoSwap, onSlipUpdated, toast])
 
   useEffect(() => {
     if (!selectedSlip || selectedSlip.legs.length === 0) return
@@ -729,6 +762,59 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
           </div>
           <div className="flex items-center gap-1.5 flex-wrap sm:justify-end">
             <button
+              type="button"
+              onClick={() => {
+                const next = !aggressiveAutoSwap
+                setAggressiveAutoSwap(next)
+                if (next && selectedSlip) {
+                  const weakSwappable = selectedSlip.legs.filter((l) => l.closestSwap && (l.probability < 58 || Boolean(l.trapWarning)))
+                  if (weakSwappable.length > 0) {
+                    const nextLegs = selectedSlip.legs.map((l) => {
+                      if (l.closestSwap && (l.probability < 58 || Boolean(l.trapWarning))) {
+                        const cs = l.closestSwap
+                        const nextProb = Math.round(cs.probability * 100)
+                        return {
+                          ...l,
+                          previousMarket: l.market,
+                          wasSwapped: true,
+                          market: cs.market,
+                          odds: cs.odds,
+                          probability: nextProb,
+                          tier: (nextProb >= 75 ? 1 : nextProb >= 58 ? 2 : 3) as 1 | 2 | 3,
+                          trapWarning: null,
+                          closestSwap: null,
+                          rationale: `Auto-swapped from ${l.market} to OFI's closest reliable option (${nextProb}% win chance @${cs.odds.toFixed(2)}).`,
+                          rawSelection: {
+                            ...l.rawSelection,
+                            marketId: cs.marketId,
+                            outcomeId: cs.outcomeId,
+                            specifier: cs.specifier || '',
+                          },
+                        }
+                      }
+                      return l
+                    })
+                    onSlipUpdated({
+                      ...selectedSlip,
+                      legs: nextLegs,
+                      combinedOdds: calcCombinedOdds(nextLegs),
+                      survivalProbability: calcSurvival(nextLegs),
+                    })
+                    toast('success', 'Aggressive Swap Applied', `Upgraded ${weakSwappable.length} weak leg${weakSwappable.length > 1 ? 's' : ''} automatically.`)
+                  }
+                }
+              }}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1 border transition-colors ${
+                aggressiveAutoSwap
+                  ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
+                  : 'bg-[#f4f7f5] hover:bg-[#e8f0eb] text-[#183b2d] border-[#dce4de]'
+              }`}
+              title="Automatically replace weak/risky legs with OFI's closest reliable pick"
+            >
+              <UiIcon name="lightning" size={13} />
+              <span>Auto-Swap: {aggressiveAutoSwap ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
               onClick={() => runOptaAudit(selectedSlip, false)}
               disabled={isAuditing}
               className="chip font-bold text-xs cursor-pointer disabled:opacity-50"
@@ -952,6 +1038,39 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
                   setInspectInitialTab('booming')
                   setInspectingPick(buildModalPick())
                 }}
+                onQuickSwap={(cs) => {
+                  if (!selectedSlip) return
+                  const nextProb = Math.round(cs.probability * 100)
+                  const nextLegs = selectedSlip.legs.map((l) =>
+                    l.id === leg.id
+                      ? {
+                          ...l,
+                          previousMarket: l.market,
+                          wasSwapped: true,
+                          market: cs.market,
+                          odds: cs.odds,
+                          probability: nextProb,
+                          tier: (nextProb >= 75 ? 1 : nextProb >= 58 ? 2 : 3) as 1 | 2 | 3,
+                          trapWarning: null,
+                          closestSwap: null,
+                          rationale: `Swapped from ${l.market} to OFI's closest reliable option (${nextProb}% win chance @${cs.odds.toFixed(2)}).`,
+                          rawSelection: {
+                            ...l.rawSelection,
+                            marketId: cs.marketId,
+                            outcomeId: cs.outcomeId,
+                            specifier: cs.specifier || '',
+                          },
+                        }
+                      : l
+                  )
+                  onSlipUpdated({
+                    ...selectedSlip,
+                    legs: nextLegs,
+                    combinedOdds: calcCombinedOdds(nextLegs),
+                    survivalProbability: calcSurvival(nextLegs),
+                  })
+                  toast('success', 'Swapped to Reliable Pick', `${leg.matchLabel}: ${cs.market} (@${cs.odds.toFixed(2)})`)
+                }}
                 onRemove={() => handleRemoveLeg(leg.id)}
               />
             )
@@ -995,13 +1114,10 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
             if (!selectedSlip) return
             const newProbPct = Math.max(1, Math.min(99, Math.round(newPick.probability * 100)))
             const hasNewOpta = Boolean(newPick.optaStats) || newPick.badgeLabel === 'Data Audited' || newPick.badgeLabel === 'Opta Audited'
-            const isBsk = (inspectingPick.sport || '').toLowerCase() === 'basketball'
             const optaSummary = newPick.optaStats
-              ? isBsk
-                ? `${newProbPct}% chance`
-                : newPick.optaStats.homeXgPerGame != null && newPick.optaStats.awayXgPerGame != null
-                  ? `${newProbPct}% chance · xG ${newPick.optaStats.homeXgPerGame.toFixed(1)}–${newPick.optaStats.awayXgPerGame.toFixed(1)}`
-                  : `${newProbPct}% chance`
+              ? newPick.optaStats.homeXgPerGame != null && newPick.optaStats.awayXgPerGame != null
+                ? `${newProbPct}% chance · xG ${newPick.optaStats.homeXgPerGame.toFixed(1)}–${newPick.optaStats.awayXgPerGame.toFixed(1)}`
+                : `${newProbPct}% chance`
               : inspectingPick.id === newPick.id
                 ? undefined
                 : `${newProbPct}% chance`

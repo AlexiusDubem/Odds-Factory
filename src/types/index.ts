@@ -1,4 +1,4 @@
-export type Sport = 'football' | 'tennis' | 'ice_hockey' | 'table_tennis' | 'volleyball' | 'baseball' | 'cricket' | 'badminton' | 'darts' | 'futsal' | string
+export type Sport = 'football' | string
 
 /** How the user wants the optimizer to approach this slip */
 export type OptimizationMode =
@@ -145,8 +145,17 @@ export interface SlipLeg {
   hasOptaData?: boolean
   /** Summary of live Opta xG, form, corners, or trap alert */
   optaSummary?: string
-  /** Warning if Opta flags this line as a trap or regression candidate */
+  /** Warning if OFI flags this line as a trap or high-risk pick */
   trapWarning?: string | null
+  /** Closest high-reliability replacement computed by OFI audit */
+  closestSwap?: {
+    market: string
+    marketId: string
+    outcomeId: string
+    specifier?: string
+    probability: number
+    odds: number
+  } | null
   rawSelection?: {
     eventId?: string
     marketId?: string

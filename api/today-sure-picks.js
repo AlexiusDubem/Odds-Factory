@@ -1,12 +1,11 @@
 /**
  * Vercel Serverless Function: GET /api/today-sure-picks
  *
- * Multi-Page Football (200+ matches) + Basketball Discovery & Probability Engine.
- * - Scrapes pages 1..3 (up to 300 SportyBet upcoming football fixtures) across chunked market batches
- *   PLUS SportyBet Basketball (sr:sport:2) enriched with ESPN Basketball standings.
- * - Calibrates probabilities with a vig-free Bayesian blend against live FotMob/Opta/ESPN team stats.
- * - Enforces Underdog Straight-Win Protection so weaker teams aren't blindly picked to win.
- * - Automatically widens empty short windows (`today` -> `today_tomorrow` -> `3days`).
+ * Pure Football Discovery & OFI (Odds Factory Intelligence) Evaluation Engine:
+ * - Multi-page SportyBet discovery (pages 1..6 across Core + Specials/Combos/Cards/Corners/Halves/Team markets).
+ * - Country-Disambiguated Leagues ("England · Premier League" vs "Nigeria · Premier League" vs "Russia · Premier League").
+ * - Accurate Top 10 Global Leagues detection & prioritization.
+ * - Evaluates fixtures using trained OFI ML weights + Club Elo + FotMob/ESPN live stats (zero Gemini dependency).
  */
 import {
   enrichEventsWithOpta,
@@ -14,45 +13,99 @@ import {
   getFotMobMatchesWindow,
   scoreSportyOutcomeWithOpta,
 } from './_lib/opta-engine.js'
-import { fetchBasketballSurePicks } from './_lib/basketball-engine.js'
 
 const MARKET_FAMILY_LABELS = {
-  early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals up' },
-  specials: { label: 'Match Specials', desc: 'Never Down, GG 2+, Early Goals, Score Both Halves, Lead 1/2 Goals, 1st Goal' },
-  combos: { label: 'Combo Match', desc: 'Home/Away or Over 2.5, Home/Away or GG, DC + Over 1.5, 1X2 + O1.5, GG + O2.5, 1H or FT' },
-  team_goals: { label: 'Team Categories', desc: 'Team Goals O/U, Team Lead Anytime, Team Clean Sheet, Win Either Half, Team Shots & SOT' },
-  match_result: { label: '1X2, DNB & HT/FT', desc: 'Straight Wins, Draw No Bet, Half Time / Full Time' },
-  double_chance: { label: 'Double Chance', desc: 'Home/Draw (1X), Away/Draw (X2), Home/Away (12)' },
-  goals: { label: 'Goals & Multigoals', desc: 'Over 0.5/1.5/2.5, Asian Over 2 & 3, Multigoals 1-3 / 2-4' },
-  halves: { label: 'Halves', desc: '1st Half & 2nd Half Over 0.5, DC, 1X2, Half Multigoals' },
-  btts: { label: 'Both Teams Score (GG)', desc: 'Both teams to score in the match' },
-  corners: { label: 'Corners', desc: 'Match Corners, 1st Half Corners & Home/Away Team Corners' },
-  handicap: { label: 'Asian & Match Handicap', desc: 'Goal cushion & split Asian handicap lines' },
-  // Basketball market families
-  basketball_winner: { label: 'Basketball Winner (incl. OT)', desc: 'Moneyline winner including overtime (no draw)' },
-  basketball_totals: { label: 'Basketball Total Points', desc: 'Over/Under full-game and half point totals' },
-  basketball_spread: { label: 'Basketball Point Spread', desc: 'Cushioned basketball handicaps & spreads' },
-  basketball_team_totals: { label: 'Basketball Team Points', desc: 'Individual team Over/Under point lines' },
+  early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals ahead' },
+  match_result: { label: 'Match Result, DNB & HT/FT', desc: '1X2, Home/Away Draw No Bet, Half-Time/Full-Time' },
+  double_chance: { label: 'Double Chance', desc: '1X (Home or Draw), X2 (Away or Draw), 12 (Home or Away)' },
+  goals: { label: 'Total Goals & Multigoals', desc: 'Over/Under 0.5–3.5, Asian Over 2/3, Multigoals' },
+  btts: { label: 'Both Teams to Score (GG)', desc: 'BTTS Yes / No full-time & halves' },
+  halves: { label: '1st & 2nd Half Markets', desc: '1H/2H Over 0.5 & 1.5, 1H/2H 1X2 & Double Chance' },
+  team_goals: { label: 'Team Goals & Clean Sheets', desc: 'Home/Away Over 0.5/1.5/2.5, Clean Sheet, Win Either Half' },
+  corners: { label: 'Corners', desc: 'Match Corners, 1H Corners & Home/Away Team Corners' },
+  cards: { label: 'Cards & Bookings', desc: 'Over/Under Bookings & Match Card Markets' },
+  handicap: { label: 'Asian & Match Handicaps', desc: 'Goal cushions and split Asian handicap lines' },
+  combos: { label: 'Combos & Correct Combos', desc: 'Result & Over/Under, Result & BTTS, DC + Goals' },
+  specials: { label: 'Specials & Score First/Both Halves', desc: 'First Goal, Never Down, Early Goals, Goal Both Halves' },
+  shots: { label: 'Shots & Shots on Target', desc: 'Total Shots and Team Shots on Target' },
 }
 
 const responseCache = new Map()
 const RESPONSE_CACHE_TTL_MS = 4 * 60 * 1000
 
-const MAJOR_KEYWORDS = [
-  'premier league', 'champions league', 'europa league', 'conference league',
-  'la liga', 'laliga', 'serie a', 'bundesliga', 'ligue 1', 'copa del rey',
-  'fa cup', 'efl cup', 'carabao cup', 'dfb pokal', 'coppa italia', 'coupe de france',
-  'supercopa', 'super cup', 'world cup', 'euro', 'nations league',
+const AMBIGUOUS_LEAGUE_TERMS = [
+  'premier league',
+  'premiership',
+  'premier division',
+  'serie a',
+  'serie b',
+  'primera division',
+  'primera a',
+  'liga 1',
+  'ligue 1',
+  'championship',
+  'super league',
+  'division 1',
+  'first division',
+  'second division',
+  'national league',
+  'fa cup',
+  'super cup',
+  'league cup',
 ]
 
-const SECONDARY_KEYWORDS = [
-  'championship', 'segunda', 'serie b', '2. bundesliga', 'ligue 2',
-  'eredivisie', 'primeira liga', 'pro league', 'super lig', 'premiership',
-  'super league', 'league one', 'league two', 'mls', 'saudi pro league',
-  'brasileiro', 'copa libertadores', 'copa sudamericana', 'npfl', 'a-league',
-  'ekstraklasa', 'veikkausliiga', 'allsvenskan', 'eliteserien', 'superliga',
-  'liga 1', 'primera a', 'liga profesional', 'j1 league', 'k league 1',
-]
+export function disambiguateLeagueName(tournamentName = '', categoryName = '') {
+  const t = String(tournamentName || '').trim()
+  const c = String(categoryName || '').trim()
+  if (!t) return c || 'International Football'
+  if (!c) return t
+
+  const tLow = t.toLowerCase()
+  const cLow = c.toLowerCase()
+  // Skip prefixing if country is already embedded or continental/international header is redundant
+  if (tLow.includes(cLow) || cLow === 'international' || cLow === 'international clubs') {
+    return t
+  }
+  const isAmbiguous = AMBIGUOUS_LEAGUE_TERMS.some((term) => tLow.includes(term))
+  if (isAmbiguous) {
+    return `${c} · ${t}`
+  }
+  // Also prefix lesser-known domestic leagues cleanly so country origin is always crystal clear
+  if (!tLow.includes('uefa') && !tLow.includes('champions') && !tLow.includes('europa') && !tLow.includes('conference') && !tLow.includes('copa') && !tLow.includes('world cup')) {
+    return `${c} · ${t}`
+  }
+  return t
+}
+
+export function isTop10FootballLeague(name = '', cat = '') {
+  const n = String(name || '').toLowerCase()
+  const c = String(cat || '').toLowerCase()
+  if (n.includes('women') || n.includes('u21') || n.includes('u19') || n.includes('reserves')) return false
+
+  // 1. UEFA Champions League
+  if ((n.includes('champions league') || n.includes('ucl')) && !n.includes('afc') && !n.includes('caf') && !n.includes('concacaf') && !n.includes('ofc')) return true
+  // 2. England Premier League (strictly England)
+  if (n.includes('premier league') && (c.includes('england') || (!c && !n.includes('nigeria') && !n.includes('russia') && !n.includes('egypt') && !n.includes('ghana') && !n.includes('kenya') && !n.includes('scot')))) return true
+  // 3. Spain LaLiga (strictly Spain, top flight)
+  if ((n === 'laliga' || n === 'la liga' || (n.includes('laliga') && !n.includes('2') && !n.includes('hypermotion'))) && (c.includes('spain') || !c)) return true
+  // 4. Italy Serie A (strictly Italy, NOT Brazil Serie A)
+  if (n === 'serie a' && (c.includes('italy') || !c)) return true
+  if (n.includes('serie a') && c.includes('italy') && !n.includes('serie b') && !n.includes('serie c')) return true
+  // 5. Germany Bundesliga (top flight only)
+  if ((n === 'bundesliga' || (n.includes('bundesliga') && !n.includes('2.') && !n.includes('3.') && !c.includes('austria'))) && (c.includes('germany') || !c)) return true
+  // 6. France Ligue 1 (strictly France, not Ivory Coast)
+  if (n.includes('ligue 1') && (c.includes('france') || !c)) return true
+  // 7. UEFA Europa League
+  if (n.includes('europa league') && !n.includes('conference')) return true
+  // 8. UEFA Conference League
+  if (n.includes('conference league')) return true
+  // 9. Netherlands Eredivisie
+  if (n.includes('eredivisie') && (c.includes('netherlands') || !c)) return true
+  // 10. Portugal Primeira Liga / Liga Portugal
+  if ((n.includes('primeira liga') || n.includes('liga portugal')) && !n.includes('2') && (c.includes('portugal') || !c)) return true
+
+  return false
+}
 
 function isAmateurOrRubbishLeague(text) {
   if (!text) return false
@@ -80,23 +133,34 @@ function isAmateurOrRubbishLeague(text) {
 }
 
 function getTournamentPriority(name = '', cat = '') {
-  const lower = `${name} ${cat}`.toLowerCase()
-  if (lower.includes('champions league') || lower.includes('ucl')) return 1000
-  if (lower.includes('nba')) return 960
-  if (lower.includes('europa league')) return 920
-  if (lower.includes('conference league')) return 880
-  if (lower.includes('euroleague')) return 860
-  if (lower.includes('premier league') && !lower.includes('northern') && !lower.includes('southern')) return 850
-  if (lower.includes('la liga') || lower.includes('laliga')) return 820
-  if (lower.includes('serie a')) return 800
-  if (lower.includes('bundesliga') && !lower.includes('2.')) return 800
-  if (lower.includes('ligue 1')) return 780
-  if (lower.includes('championship')) return 720
-  if (lower.includes('copa del rey') || lower.includes('fa cup') || lower.includes('dfb pokal') || lower.includes('coppa italia')) return 680
-  if (lower.includes('eredivisie') || lower.includes('primeira liga') || lower.includes('super lig')) return 650
-  if (lower.includes('copa libertadores') || lower.includes('copa sudamericana')) return 620
-  if (lower.includes('saudi pro') || lower.includes('mls') || lower.includes('brasileiro')) return 550
-  return 100
+  const n = String(name || '').toLowerCase()
+  const c = String(cat || '').toLowerCase()
+
+  if (isTop10FootballLeague(name, cat)) {
+    if (n.includes('champions league') || n.includes('ucl')) return 1000
+    if (n.includes('premier league') && c.includes('england')) return 980
+    if (n.includes('laliga') || n.includes('la liga')) return 960
+    if (n.includes('serie a') && c.includes('italy')) return 940
+    if (n.includes('bundesliga') && c.includes('germany')) return 930
+    if (n.includes('ligue 1') && c.includes('france')) return 910
+    if (n.includes('europa league')) return 900
+    if (n.includes('conference league')) return 880
+    if (n.includes('eredivisie')) return 860
+    return 850
+  }
+
+  // Tier 2 Pro Leagues worldwide (clean country-aware priority)
+  if (n.includes('championship') && c.includes('england')) return 760
+  if (n.includes('fa cup') || n.includes('copa del rey') || n.includes('dfb pokal') || n.includes('coppa italia') || n.includes('coupe de france') || n.includes('efl cup')) return 740
+  if (n.includes('super lig') && c.includes('turkey')) return 710
+  if (n.includes('pro league') && c.includes('belgium')) return 700
+  if (n.includes('premiership') && c.includes('scotland')) return 690
+  if (n.includes('segunda') || n.includes('serie b') || n.includes('2. bundesliga') || n.includes('ligue 2')) return 680
+  if (n.includes('copa libertadores') || n.includes('copa sudamericana') || n.includes('caf champions')) return 660
+  if (n.includes('npfl') || (n.includes('premier league') && c.includes('nigeria'))) return 645
+  if ((n.includes('serie a') && c.includes('brazil')) || n.includes('liga profesional') || n.includes('saudi pro') || n === 'mls' || n.includes('major league soccer')) return 630
+  if (n.includes('premier league') || n.includes('super league') || n.includes('eliteserien') || n.includes('allsvenskan') || n.includes('ekstraklasa') || n.includes('liga mx') || n.includes('j1 league')) return 560
+  return 250
 }
 
 const WAT_OFFSET_MS = 3600000
@@ -170,16 +234,16 @@ function collectValidJobs(tournaments, durationParam, maxHours) {
   const tmrWAT = getWATDateParts(now + 86400000)
 
   for (const t of tournaments) {
-    const tournamentName = t.name || ''
-    const categoryName = t.categoryName || ''
-    if (isAmateurOrRubbishLeague(tournamentName) || isAmateurOrRubbishLeague(categoryName)) continue
+    const rawTournamentName = t.name || ''
+    const categoryName = t.categoryName || t.events?.[0]?.sport?.category?.name || ''
+    if (isAmateurOrRubbishLeague(rawTournamentName) || isAmateurOrRubbishLeague(categoryName)) continue
 
-    const tournId = t.tournamentId || `tourn-${tournamentName}`
-    const lowerT = tournamentName.toLowerCase()
-    const isMajor = MAJOR_KEYWORDS.some((k) => lowerT.includes(k))
-    const leagueScope = isMajor ? 'major' : SECONDARY_KEYWORDS.some((k) => lowerT.includes(k)) ? 'small' : 'other'
+    const displayLeague = disambiguateLeagueName(rawTournamentName, categoryName)
+    const tournId = t.tournamentId || `tourn-${displayLeague}`
+    const top10 = isTop10FootballLeague(rawTournamentName, categoryName)
+    const priority = getTournamentPriority(rawTournamentName, categoryName)
+    const leagueScope = top10 ? 'top10' : priority >= 620 ? 'major' : 'global'
 
-    // Keep ALL non-amateur pro leagues — let live FotMob/Opta/ESPN verification decide which fixtures qualify!
     for (const e of (t.events || [])) {
       if (!e.eventId || seenEvents.has(e.eventId)) continue
       const home = e.homeTeamName || ''
@@ -214,12 +278,15 @@ function collectValidJobs(tournaments, durationParam, maxHours) {
       validEventJobs.push({
         eventId: e.eventId,
         tournId,
-        tournamentName,
+        tournamentName: displayLeague,
+        rawTournamentName,
         categoryName,
+        isTop10League: top10,
+        leaguePriority: priority,
         leagueScope,
         homeTeam: home,
         awayTeam: away,
-        leagueName: tournamentName,
+        leagueName: rawTournamentName,
         matchLabel,
         eventObj: e,
       })
@@ -251,10 +318,9 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { duration = 'today', force = '', sport = 'all' } = req.query || {}
+  const { duration = 'today', force = '' } = req.query || {}
   const requestedDuration = String(duration).toLowerCase()
-  const requestedSport = String(sport).toLowerCase() // 'all' | 'football' | 'basketball'
-  const cacheKey = `${requestedDuration}:${requestedSport}`
+  const cacheKey = `${requestedDuration}:football`
 
   const cached = responseCache.get(cacheKey)
   if (!force && cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
@@ -265,28 +331,26 @@ export default async function handler(req, res) {
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
 
   try {
-    // Keep every request compact (<=16 market IDs & pageSize=60 -> ~1–2s per call, zero SportyBet timeout)
-    // Wave 1 grabs core + popular markets across pages 1-2; Wave 2 adds specials/combos/team props + page 3
-    const CHUNK_CORE = [1, 10, 11, 18, 19, 20, 29, 166, 548, 60100, 60110, 60200, 16, 14].join('%2C')
+    const CHUNK_CORE = [1, 10, 11, 18, 19, 20, 29, 136, 166, 548, 60100, 60110, 60200, 16, 14].join('%2C')
     const CHUNK_EXPANDED = EXPANDED_SPORTYBET_MARKET_IDS.filter(
-      (id) => ![1, 10, 11, 18, 19, 20, 29, 166, 548, 60100, 60110, 60200, 16, 14].includes(id)
+      (id) => ![1, 10, 11, 18, 19, 20, 29, 136, 166, 548, 60100, 60110, 60200, 16, 14].includes(id)
     )
     const CHUNK_MID = CHUNK_EXPANDED.slice(0, 18).join('%2C')
     const CHUNK_TAIL = CHUNK_EXPANDED.slice(18).join('%2C')
 
-    const fetchChunk = async (marketParam, queryTimeline, pageNum = 1, extraParams = '') => {
+    const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
       if (!marketParam) return []
       const attempt = async () => {
         try {
           const resp = await fetch(
-            `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=60&pageNum=${pageNum}&timeline=${queryTimeline}${extraParams}&_t=${Date.now()}`,
+            `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=60&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
             {
               headers: {
                 'Accept': 'application/json, text/plain, */*',
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
                 'Referer': 'https://www.sportybet.com/ng/',
               },
-              signal: AbortSignal.timeout(5800),
+              signal: AbortSignal.timeout(5500),
             }
           )
           const text = await resp.text()
@@ -299,7 +363,7 @@ export default async function handler(req, res) {
       }
       const first = await attempt()
       if (first !== null) return first
-      await new Promise((r) => setTimeout(r, 400))
+      await new Promise((r) => setTimeout(r, 350))
       return (await attempt()) || []
     }
 
@@ -307,7 +371,7 @@ export default async function handler(req, res) {
       const mergedTournaments = new Map()
       for (const list of lists) {
         for (const t of list) {
-          const tKey = t.tournamentId || t.name
+          const tKey = t.tournamentId || `${t.categoryName || ''}:${t.name || ''}`
           if (!mergedTournaments.has(tKey)) {
             mergedTournaments.set(tKey, {
               ...t,
@@ -339,75 +403,72 @@ export default async function handler(req, res) {
       return [...mergedTournaments.values()]
     }
 
-    const fetchFootballTournamentsMultiPage = async (queryTimeline, extraParams = '') => {
-      // Two fast waves covering up to 240 events (pages 1-4 CORE + specials/combos) cleanly under SportyBet & Vercel timeout limits
-      const [p1Core, p2Core] = await Promise.all([
-        fetchChunk(CHUNK_CORE, queryTimeline, 1, extraParams),
-        fetchChunk(CHUNK_CORE, queryTimeline, 2, extraParams),
+    const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
+      // Expand discovery across pages 1..6 (360+ events) + specials/combos cleanly
+      const [p1Core, p2Core, p3Core] = await Promise.all([
+        fetchChunk(CHUNK_CORE, queryTimeline, 1),
+        fetchChunk(CHUNK_CORE, queryTimeline, 2),
+        fetchChunk(CHUNK_CORE, queryTimeline, 3),
       ])
-      await new Promise((r) => setTimeout(r, 220))
-      const [p1Mid, p1Tail, p3Core, p4Core] = await Promise.all([
-        fetchChunk(CHUNK_MID, queryTimeline, 1, extraParams),
-        fetchChunk(CHUNK_TAIL, queryTimeline, 1, extraParams),
-        fetchChunk(CHUNK_CORE, queryTimeline, 3, extraParams),
-        fetchChunk(CHUNK_CORE, queryTimeline, 4, extraParams),
+      await new Promise((r) => setTimeout(r, 200))
+      const [p4Core, p5Core, p6Core, p1Mid, p1Tail] = await Promise.all([
+        fetchChunk(CHUNK_CORE, queryTimeline, 4),
+        fetchChunk(CHUNK_CORE, queryTimeline, 5),
+        fetchChunk(CHUNK_CORE, queryTimeline, 6),
+        fetchChunk(CHUNK_MID, queryTimeline, 1),
+        fetchChunk(CHUNK_TAIL, queryTimeline, 1),
       ])
-      return mergeTournamentLists([p1Core, p2Core, p1Mid, p1Tail, p3Core, p4Core])
+      return mergeTournamentLists([p1Core, p2Core, p3Core, p4Core, p5Core, p6Core, p1Mid, p1Tail])
     }
 
-    let tournaments = []
-    let basketResult = { picks: [], competitions: [], eventsCount: 0 }
+    const effectiveQueryTimeline = requestedDuration === 'today' ? '24' : timeline
+    let [tournaments] = await Promise.all([
+      fetchFootballTournamentsMultiPage(effectiveQueryTimeline),
+      getFotMobMatchesWindow(Math.min(5, Math.max(2, Math.ceil(maxHours / 24)))).catch(() => []),
+    ])
 
-    const includeFootball = requestedSport === 'all' || requestedSport === 'football'
-    const includeBasketball = requestedSport === 'all' || requestedSport === 'basketball'
-    const effectiveBasketTimeline = requestedDuration === 'today' ? '48' : timeline
-
-    if (includeFootball) {
-      // Query '24' for today-only so pages 1-3 contain ALL today's matches without tomorrow diluting page 1-3
-      const effectiveQueryTimeline = requestedDuration === 'today' ? '24' : timeline
-      const [mainT] = await Promise.all([
-        fetchFootballTournamentsMultiPage(effectiveQueryTimeline),
-        getFotMobMatchesWindow(Math.min(5, Math.max(2, Math.ceil(maxHours / 24)))).catch(() => []),
-      ])
-      tournaments = mainT
-    }
-
-    // Fetch Basketball sequentially after Football's multi-page waves (brief cooldown avoids SportyBet WAF throttle)
-    if (includeBasketball) {
-      if (includeFootball) await new Promise((r) => setTimeout(r, 650))
-      basketResult = await fetchBasketballSurePicks(effectiveBasketTimeline, maxHours).catch(() => ({ picks: [], competitions: [], eventsCount: 0 }))
-    }
-
-    tournaments.sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
+    tournaments.sort(
+      (a, b) =>
+        getTournamentPriority(b.name, b.categoryName) -
+        getTournamentPriority(a.name, a.categoryName)
+    )
 
     let effectiveDuration = requestedDuration
     let effectiveMaxHours = maxHours
     let autoExpandedFrom = null
-    let validEventJobs = includeFootball ? collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours) : []
+    let validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
 
-    if (includeFootball && validEventJobs.length < 18 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
+    if (validEventJobs.length < 24 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
       autoExpandedFrom = requestedDuration
       effectiveDuration = 'today_tomorrow'
       effectiveMaxHours = 48
       tournaments = await fetchFootballTournamentsMultiPage('48')
-      tournaments.sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
+      tournaments.sort(
+        (a, b) =>
+          getTournamentPriority(b.name, b.categoryName) -
+          getTournamentPriority(a.name, a.categoryName)
+      )
       validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
 
-      if (validEventJobs.length < 18) {
+      if (validEventJobs.length < 24) {
         effectiveDuration = '3days'
         effectiveMaxHours = 72
         tournaments = await fetchFootballTournamentsMultiPage('72')
-        tournaments.sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
+        tournaments.sort(
+          (a, b) =>
+            getTournamentPriority(b.name, b.categoryName) -
+            getTournamentPriority(a.name, a.categoryName)
+        )
         validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
       }
     }
 
     const scoreJobs = async (jobs) => {
-      if (!includeFootball || jobs.length === 0) {
+      if (jobs.length === 0) {
         return { extractedPicks: [], verifiedCompCounts: new Map(), dynamicMarketMap: new Map(), verifiedCount: 0, skippedNoDataFixtures: 0 }
       }
       const daysAhead = Math.min(5, Math.max(2, Math.ceil(effectiveMaxHours / 24)))
-      const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 24)
+      const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 36)
 
       const extractedPicks = []
       const verifiedCompCounts = new Map()
@@ -416,9 +477,22 @@ export default async function handler(req, res) {
       let skippedNoDataFixtures = 0
 
       for (const job of jobs) {
-        const { eventId, tournId, tournamentName, categoryName, leagueScope, homeTeam: home, awayTeam: away, matchLabel, eventObj: e } = job
-        const opta = optaMap.get(eventId) || null
+        const {
+          eventId,
+          tournId,
+          tournamentName: displayLeague,
+          rawTournamentName,
+          categoryName,
+          isTop10League,
+          leaguePriority,
+          leagueScope,
+          homeTeam: home,
+          awayTeam: away,
+          matchLabel,
+          eventObj: e,
+        } = job
 
+        const opta = optaMap.get(eventId) || null
         if (!opta) {
           skippedNoDataFixtures++
           continue
@@ -446,8 +520,8 @@ export default async function handler(req, res) {
               opta,
               home,
               away,
-              tournamentName,
-              { minOdds: 1.12, maxOdds: 3.10, requirePositiveOpta: true, matchContext }
+              displayLeague,
+              { minOdds: 1.12, maxOdds: 3.25, requirePositiveOpta: true, matchContext }
             )
             if (!scored) continue
 
@@ -455,7 +529,7 @@ export default async function handler(req, res) {
 
             const fam = scored.marketFamily
             if (!dynamicMarketMap.has(fam)) {
-              const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'Live data-verified markets' }
+              const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'OFI verified markets' }
               dynamicMarketMap.set(fam, {
                 id: fam,
                 label: meta.label,
@@ -477,14 +551,20 @@ export default async function handler(req, res) {
               matchLabel,
               homeTeam: home,
               awayTeam: away,
-              league: tournamentName,
-              country: categoryName,
+              league: displayLeague,
+              rawLeague: rawTournamentName,
+              country: categoryName || 'International',
+              isTop10League,
+              leaguePriority,
               sport: 'football',
               leagueScope,
               kickoff: ko.text,
               kickoffTag: ko.tag,
               estimateStartTime: e.estimateStartTime || null,
               hoursFromNow: ko.diffHours,
+              ofiVersion: opta.ofiProfile?.version || null,
+              homeElo: opta.ofiProfile?.homeElo || null,
+              awayElo: opta.ofiProfile?.awayElo || null,
               ...scored,
             })
           }
@@ -492,18 +572,15 @@ export default async function handler(req, res) {
 
         if (matchHadQualifiedPick) {
           if (!verifiedCompCounts.has(tournId)) {
-            const lowerName = tournamentName.toLowerCase()
-            const tier = MAJOR_KEYWORDS.some((k) => lowerName.includes(k))
-              ? 'major'
-              : SECONDARY_KEYWORDS.some((k) => lowerName.includes(k))
-              ? 'secondary'
-              : 'other'
             verifiedCompCounts.set(tournId, {
               id: tournId,
-              name: tournamentName,
-              categoryName,
+              name: displayLeague,
+              rawName: rawTournamentName,
+              categoryName: categoryName || 'International',
+              isTop10League,
+              priority: leaguePriority,
               eventCount: 0,
-              tier,
+              tier: isTop10League ? 'major' : leaguePriority >= 620 ? 'secondary' : 'other',
               sport: 'football',
             })
           }
@@ -516,7 +593,7 @@ export default async function handler(req, res) {
 
     let result = await scoreJobs(validEventJobs)
 
-    if (includeFootball && result.extractedPicks.length === 0 && effectiveDuration === 'today') {
+    if (result.extractedPicks.length === 0 && effectiveDuration === 'today') {
       autoExpandedFrom = 'today'
       effectiveDuration = 'today_tomorrow'
       effectiveMaxHours = 48
@@ -526,31 +603,10 @@ export default async function handler(req, res) {
       }
     }
 
-    // Merge Basketball picks, competitions, and market discovery cleanly
-    const allPicks = [...result.extractedPicks, ...basketResult.picks]
-    for (const bp of basketResult.picks) {
-      const fam = bp.marketFamily || 'basketball_winner'
-      if (!result.dynamicMarketMap.has(fam)) {
-        const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'Basketball live markets' }
-        result.dynamicMarketMap.set(fam, {
-          id: fam,
-          label: meta.label,
-          desc: meta.desc,
-          pickCount: 0,
-          eventIds: new Set(),
-          sampleBadges: new Set(),
-        })
-      }
-      const dm = result.dynamicMarketMap.get(fam)
-      dm.pickCount++
-      dm.eventIds.add(bp.eventId)
-      if (dm.sampleBadges.size < 4) dm.sampleBadges.add(bp.badgeLabel)
-    }
-
-    const discoveredCompetitions = [
-      ...result.verifiedCompCounts.values(),
-      ...basketResult.competitions,
-    ].sort((a, b) => getTournamentPriority(b.name, b.categoryName) - getTournamentPriority(a.name, a.categoryName))
+    const allPicks = result.extractedPicks
+    const discoveredCompetitions = [...result.verifiedCompCounts.values()].sort(
+      (a, b) => (b.priority || 0) - (a.priority || 0)
+    )
 
     const discoveredMarkets = [...result.dynamicMarketMap.values()]
       .map((m) => ({
@@ -567,13 +623,12 @@ export default async function handler(req, res) {
       success: true,
       duration: effectiveDuration,
       requestedDuration,
-      sport: requestedSport,
+      sport: 'football',
       autoExpandedFrom,
       maxHours: effectiveMaxHours,
-      totalScannedFixtures: validEventJobs.length + basketResult.eventsCount,
+      totalScannedFixtures: validEventJobs.length,
       count: allPicks.length,
-      optaVerifiedFixtures: result.verifiedCount + basketResult.eventsCount,
-      basketballFixtures: basketResult.eventsCount,
+      optaVerifiedFixtures: result.verifiedCount,
       skippedNoDataFixtures: result.skippedNoDataFixtures,
       competitionsCount: discoveredCompetitions.length,
       competitions: discoveredCompetitions,
@@ -590,6 +645,6 @@ export default async function handler(req, res) {
     return res.status(200).json(payload)
   } catch (error) {
     console.error('Error fetching today sure picks:', error)
-    return res.status(500).json({ error: 'Failed to fetch live model picks' })
+    return res.status(500).json({ error: 'Failed to fetch live OFI football picks' })
   }
 }

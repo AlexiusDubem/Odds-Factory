@@ -123,17 +123,17 @@ const STARTER_PROMPTS: Array<{ label: string; icon: SemanticIconName; text: stri
   {
     label: '10x Conservative',
     icon: 'shield_check',
-    text: 'Give me 10 odds conservative Double Chance and 1UP games across football & basketball today',
+    text: 'Give me 10 odds conservative Double Chance and 1UP football games today',
   },
   {
-    label: '5x 1X2 & Corners',
+    label: '5x Strict 1X2',
     icon: 'target',
-    text: 'Build 5 analytical games with 1X2 and Corners today',
+    text: 'Give me 5 odds only 1*2 straight wins across top leagues today',
   },
   {
     label: 'Audit & Book Code',
     icon: 'ticket',
-    text: 'Arsenal vs Chelsea Over 1.5, Barcelona vs Atletico Madrid 1X, Lakers vs Celtics Lakers Win — check risk and give me SportyBet code',
+    text: 'Arsenal vs Chelsea Over 1.5, Barcelona vs Atletico Madrid 1X — check risk and give me SportyBet code',
   },
 ]
 
@@ -370,7 +370,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
       odds: p.odds,
       probability: Math.round((p.probability || 0.65) * 100),
       ev: p.ev || 0,
-      hasOptaData: Boolean(p.optaStats || p.sport === 'basketball'),
+      hasOptaData: Boolean(p.optaStats),
       tier: (p.probability >= 0.72 ? 1 : p.probability >= 0.56 ? 2 : 3) as 1 | 2 | 3,
       rationale: p.modelRationale || '',
       isOriginal: true,
@@ -674,12 +674,12 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault()
                 callChatApi(input)
               }
             }}
-            placeholder='Ask e.g. "Build 2k weekend acca" or paste matches...'
+            placeholder='Ask e.g. "Build 10x only 1*2" or paste matches (Enter = new line, Ctrl+Enter = send)'
             className="flex-1 bg-[#f7faf8] border border-[#e3e9e5] focus:border-[#183b2d] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#16201c] placeholder:text-zinc-400 focus:outline-none resize-none transition-colors"
           />
           <button

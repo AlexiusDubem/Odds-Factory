@@ -1,6 +1,10 @@
 /**
- * Shared Google Gemini Pro Client for Odds Factory serverless functions.
- * Reads GEMINI_API_KEY strictly from environment variables.
+ * Shared Gemini Translator & Intent Client for Odds Factory.
+ *
+ * Strictly scoped to:
+ *   1) Translating OFI ML model JSON predictions + Firecrawl context into clear human explanations.
+ *   2) Parsing natural-language chat instructions into strict structured filter JSON.
+ *   Gemini NEVER invents picks, odds, or match probabilities.
  */
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-flash-latest']
@@ -38,56 +42,57 @@ export async function callGemini({
   prompt,
   systemInstruction = '',
   json = true,
-  temperature = 0.25,
-  maxOutputTokens = 2500,
-  timeoutMs = 11000,
+  temperature = 0.2,
+  maxOutputTokens = 2200,
+  timeoutMs = 10000,
   models = GEMINI_MODELS,
 }) {
   const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) return null
-
-  for (const model of models) {
-    try {
-      const body = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature,
-          maxOutputTokens,
-          ...(json ? { response_mime_type: 'application/json' } : {}),
-        },
-      }
-      if (systemInstruction) {
-        body.systemInstruction = { parts: [{ text: systemInstruction }] }
-      }
-
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-goog-api-key': apiKey,
+  if (apiKey) {
+    for (const model of models) {
+      try {
+        const body = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature,
+            maxOutputTokens,
+            ...(json ? { response_mime_type: 'application/json' } : {}),
           },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(timeoutMs),
         }
-      )
-      if (!resp.ok) continue
-      const data = await resp.json()
-      const text = data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p?.text || '')
-        .join('')
-        .trim()
-      if (!text) continue
-      if (json) {
-        const parsed = parseGeminiJson(text)
-        if (parsed !== null) return parsed
-      } else {
-        return text
+        if (systemInstruction) {
+          body.systemInstruction = { parts: [{ text: systemInstruction }] }
+        }
+
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-goog-api-key': apiKey,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(timeoutMs),
+          }
+        )
+        if (!resp.ok) continue
+        const data = await resp.json()
+        const text = data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p?.text || '')
+          .join('')
+          .trim()
+        if (!text) continue
+        if (json) {
+          const parsed = parseGeminiJson(text)
+          if (parsed !== null) return parsed
+        } else {
+          return text
+        }
+      } catch {
+        // Try next Gemini model cleanly
       }
-    } catch {
-      // Try next Gemini model cleanly
     }
   }
+
   return null
 }

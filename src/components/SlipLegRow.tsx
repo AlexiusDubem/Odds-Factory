@@ -6,10 +6,11 @@ interface Props {
   index: number
   onInspect?: () => void
   onChangeMarket?: () => void
+  onQuickSwap?: (swap: NonNullable<SlipLeg['closestSwap']>) => void
   onRemove?: () => void
 }
 
-export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: Props) {
+export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onQuickSwap, onRemove }: Props) {
   const parts = leg.matchLabel.split(' vs ')
   const home = parts[0] || leg.matchLabel
   const away = parts[1] || ''
@@ -65,6 +66,20 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
           <p className="text-[11px] text-[#53625b] leading-snug pt-0.5 m-0">
             {leg.rationale}
           </p>
+        )}
+        {leg.closestSwap && onQuickSwap && (leg.probability < 62 || Boolean(leg.trapWarning)) && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => onQuickSwap(leg.closestSwap!)}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+            >
+              <UiIcon name="swap" size={12} />
+              <span>
+                Closest Reliable Swap: {leg.closestSwap.market} (@{leg.closestSwap.odds.toFixed(2)} · {Math.round(leg.closestSwap.probability * 100)}%)
+              </span>
+            </button>
+          </div>
         )}
       </div>
 

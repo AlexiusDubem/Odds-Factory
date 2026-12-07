@@ -12,6 +12,8 @@
  * Opta xG, Home/Away splits, Last-5 form, and injury adjustments — NEVER echoing bookmaker odds!
  */
 
+import { predictFixtureWithOFI } from './ofi-runtime.js'
+
 const HDRS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   'Accept': 'application/json, text/plain, */*',
@@ -1148,9 +1150,17 @@ export function buildMarketDerivedFootballProfile(eventInfo) {
     lambdaTotalShots: 17.0 + totalLambda * 2.5,
   }
 
+  const ofiPred = predictFixtureWithOFI(
+    eventInfo?.homeTeam || '',
+    eventInfo?.awayTeam || '',
+    eventInfo?.leagueName || '',
+    { homeXgPerGame: Number(lambdaHome.toFixed(2)), awayXgPerGame: Number(lambdaAway.toFixed(2)) }
+  )
+
   return {
-    source: 'SPORTYBET_MARKET_CONSENSUS',
+    source: ofiPred?.knownHome || ofiPred?.knownAway ? 'OFI_ELO_MARKET_MODEL' : 'SPORTYBET_MARKET_CONSENSUS',
     isMarketConsensus: true,
+    ofiProfile: ofiPred,
     homeOdds: hOdds,
     awayOdds: aOdds,
     homeRank: null,
@@ -1376,8 +1386,16 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
   const awayOverperf = (awayLeague?.xPointsDiff || 0) >= 4.5
   const lowScoringGrind = (lambdaHome + lambdaAway) < 2.05 && empOver1_5 < 0.55
 
+  const ofiPred = predictFixtureWithOFI(homeTeam, awayTeam, leagueName, {
+    homeXgPerGame: Number((homeLeague?.xgPerGame ?? homeAttack).toFixed(2)),
+    awayXgPerGame: Number((awayLeague?.xgPerGame ?? awayAttack).toFixed(2)),
+    homeXgaPerGame: Number((homeLeague?.xgaPerGame ?? homeDefenseVuln).toFixed(2)),
+    awayXgaPerGame: Number((awayLeague?.xgaPerGame ?? awayDefenseVuln).toFixed(2)),
+  })
+
   return {
     source: fmMatch ? 'OPTA_FOTMOB_LIVE' : 'ESPN_LIVE',
+    ofiProfile: ofiPred,
     fotmobMatchId: fmMatch?.matchId || null,
     homeRank: homeLeague?.rank || null,
     awayRank: awayLeague?.rank || null,
@@ -1744,10 +1762,16 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : 0.5
     optaProb = line <= 0.5 ? p.fhHomeCornersOver0_5 : p.fhHomeCornersOver1_5
-  } else if (mId === '900303') {
+    } else if (mId === '900303') {
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : 0.5
     optaProb = line <= 0.5 ? p.fhAwayCornersOver0_5 : p.fhAwayCornersOver1_5
+  } else if (mId === '136' || mId === '137' || mLower.includes('booking') || mLower.includes('card')) {
+    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 3.5
+    const expCards = opta?.ofiProfile?.projectedCards ?? 4.1
+    const baseOver = poissonOverCorners(expCards, line)
+    optaProb = oLower.includes('under') ? Math.max(0.05, 1 - baseOver) : baseOver
   } else if (mId === '900546' || mId === '900547' || mId === '900393' || mId === '900552' || mId === '900553' || mId === '900394') {
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : null
@@ -1775,6 +1799,34 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   }
 
   optaProb = Math.max(0.05, Math.min(0.95, optaProb))
+
+  // Blend trained Python OFI ML calibrated probability when matching core markets
+  const ofiProbs = opta?.ofiProfile?.probs
+  if (ofiProbs) {
+    let ofiProb = null
+    if (mId === '1') {
+      if (oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase())) ofiProb = ofiProbs.homeWin
+      else if (oLower === 'away' || oLower === '2' || oLower.includes(awayTeam.toLowerCase())) ofiProb = ofiProbs.awayWin
+      else if (oLower === 'draw' || oLower === 'x') ofiProb = ofiProbs.draw
+    } else if (mId === '10') {
+      if (oLower.includes('home or draw') || oLower === '1x') ofiProb = ofiProbs.dc1X
+      else if (oLower.includes('draw or away') || oLower === 'x2') ofiProb = ofiProbs.dcX2
+      else if (oLower.includes('home or away') || oLower === '12') ofiProb = ofiProbs.dc12
+    } else if (mId === '18') {
+      if (spec === 'total=0.5' || oLower.includes('0.5')) ofiProb = ofiProbs.over05
+      else if (spec === 'total=1.5' || oLower.includes('1.5')) ofiProb = ofiProbs.over15
+      else if (spec === 'total=2.5' || oLower.includes('2.5')) ofiProb = ofiProbs.over25
+      else if (spec === 'total=3.5' || oLower.includes('3.5')) ofiProb = ofiProbs.over35
+    } else if ((mId === '29' || mId === '30') && (oLower === 'yes' || oLower.includes('gg'))) {
+      ofiProb = ofiProbs.bttsYes
+    } else if (mId === '68' && (spec.includes('0.5') || oLower.includes('0.5'))) {
+      ofiProb = ofiProbs.htOver05
+    }
+    if (ofiProb != null && !isNaN(ofiProb)) {
+      const ofiWeight = opta?.ofiProfile?.knownHome || opta?.ofiProfile?.knownAway ? 0.38 : 0.22
+      optaProb = (1 - ofiWeight) * optaProb + ofiWeight * Math.max(0.05, Math.min(0.95, ofiProb))
+    }
+  }
 
   // Underdog Straight-Win Guard: never suggest backing an underdog to beat a stronger favorite outright
   // unless BOTH table/xG/form strongly corroborate AND price isn't a longshot!
@@ -2159,8 +2211,8 @@ export const EXPANDED_SPORTYBET_MARKET_IDS = [
   19, 20, 50, 51, 69, 70, 76, 77, 91, 92, 96, 97, 549, 550,
   60303, 60304, 60306, 60307, 900300, 900301, 900302, 900303,
   900393, 900394, 900546, 900547, 900552, 900553,
-  // Goals, Halves & Match Corners
-  60, 63, 68, 83, 85, 90, 166, 177, 548, 552, 553,
+  // Goals, Halves, Cards & Match Corners
+  60, 63, 68, 83, 85, 90, 136, 166, 177, 548, 552, 553,
 ]
 
 export function getSportyMarketFamily(marketId, desc = '') {
@@ -2179,15 +2231,19 @@ export function getSportyMarketFamily(marketId, desc = '') {
   if (
     idNum === 8 || idNum === 56 || idNum === 57 || idNum === 58 ||
     idNum === 60000 || idNum === 60180 || idNum === 60210 ||
-    idNum === 60300 || idNum === 60301 || idNum === 900984 ||
-    idNum === 900393 || idNum === 900394
+    idNum === 60300 || idNum === 60301 || idNum === 900984
   ) return 'specials'
+  if (
+    idNum === 900393 || idNum === 900394 || idNum === 900546 ||
+    idNum === 900547 || idNum === 900552 || idNum === 900553 ||
+    d.includes('shot')
+  ) return 'shots'
+  if (idNum === 136 || idNum === 137 || d.includes('booking') || d.includes('card')) return 'cards'
   if (
     idNum === 19 || idNum === 20 || idNum === 31 || idNum === 32 || idNum === 33 || idNum === 34 ||
     idNum === 50 || idNum === 51 || idNum === 69 || idNum === 70 || idNum === 76 || idNum === 77 ||
     idNum === 91 || idNum === 92 || idNum === 96 || idNum === 97 || idNum === 549 || idNum === 550 ||
     idNum === 60303 || idNum === 60304 || idNum === 60306 || idNum === 60307 ||
-    idNum === 900546 || idNum === 900547 || idNum === 900552 || idNum === 900553 ||
     (d.includes('team') && d.includes('over/under'))
   ) return 'team_goals'
   if (idNum === 60 || idNum === 63 || idNum === 68 || idNum === 83 || idNum === 85 || idNum === 90 || idNum === 552 || idNum === 553) return 'halves'
@@ -2205,9 +2261,6 @@ export function isExcludedTriviaMarket(mDesc = '') {
     mLower.includes('last corner') ||
     mLower.includes('exact corner') ||
     mLower.includes('corner range') ||
-    mLower.includes('booking') ||
-    mLower.includes('card') ||
-    mLower.includes('sending off') ||
     mLower.includes('minute') ||
     mLower.includes('interval')
   )

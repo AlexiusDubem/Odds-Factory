@@ -972,22 +972,23 @@ export type MarketFamily =
   | 'btts'
   | 'handicap'
   | 'corners'
+  | 'cards'
   | 'cards_bookings'
+  | 'shots'
   | 'intervals_halves'
   | 'cleansheet'
   | 'asian_goals'
-  | 'basketball_winner'
-  | 'basketball_totals'
-  | 'basketball_spread'
-  | 'basketball_team_totals'
   | 'other'
 
 export interface DiscoveredCompetition {
   id: string
   name: string
+  rawName?: string
   categoryName: string
   eventCount: number
-  sport?: 'football' | 'basketball' | string
+  isTop10League?: boolean
+  priority?: number
+  sport?: 'football' | string
   tier: 'major' | 'secondary' | 'other'
 }
 
@@ -1030,14 +1031,20 @@ export interface DailySurePick {
   homeTeam: string
   awayTeam: string
   league: string
+  rawLeague?: string
   country: string
+  isTop10League?: boolean
+  leaguePriority?: number
   sport?: 'football' | string
   category?: string
   kickoff: string
   kickoffTag?: string
   estimateStartTime?: number | null
   hoursFromNow?: number
-  leagueScope?: 'major' | 'small' | 'other'
+  ofiVersion?: string | null
+  homeElo?: number | null
+  awayElo?: number | null
+  leagueScope?: 'top10' | 'major' | 'small' | 'other' | 'global'
   market: string
   marketName: string
   marketFamily?: MarketFamily

@@ -1,7 +1,31 @@
 /**
  * Vercel Serverless Function: POST /api/fixture-analysis
- * Independent Fixture-Level Market Analyst (Production Parity)
+ *
+ * Proprietary OFI (Odds Factory Intelligence) Fixture Analyst:
+ * - Evaluates every market using trained OFI ML weights + Dixon-Coles Poisson + live stats + Firecrawl news.
+ * - Gemini's ONLY role is optionally translating OFI's structured JSON output into crisp human reasoning.
  */
+
+import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
+import { researchFixtureContext } from './_lib/firecrawl-researcher.js'
+import { callGemini } from './_lib/gemini-client.js'
+
+function marketFamilyMatch(marketName = '', selection = '', allowed = ['ALL']) {
+  if (!Array.isArray(allowed) || allowed.length === 0 || allowed.includes('ALL')) return true
+  const text = `${marketName} ${selection}`.toLowerCase()
+  return allowed.some((f) => {
+    const k = String(f || '').toLowerCase()
+    if (k === 'match_result') return /1x2|draw no bet|dnb|ht\/ft/.test(text)
+    if (k === 'double_chance') return /double chance|1x|x2|12/.test(text)
+    if (k === 'goals') return /over|under|multigoals|exact/.test(text) && !/corner|card|shot/.test(text)
+    if (k === 'btts') return /btts|both teams|gg/.test(text)
+    if (k === 'corners') return /corner/.test(text)
+    if (k === 'cards') return /card|booking/.test(text)
+    if (k === 'handicap') return /handicap/.test(text)
+    if (k === 'early_payout') return /1up|2up/.test(text)
+    return text.includes(k.replace(/_/g, ' '))
+  })
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -9,117 +33,133 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { fixture, allowedMarketFamilies = ['ALL'], availableMarkets = [], stats = {} } = req.body || {}
+    const { fixture = {}, allowedMarketFamilies = ['ALL'], availableMarkets = [], stats = {} } = req.body || {}
+    const homeTeam = fixture.homeTeam || fixture.home || ''
+    const awayTeam = fixture.awayTeam || fixture.away || ''
+    const league = fixture.league || fixture.leagueName || 'Football'
 
-    const GEMINI_FIXTURE_SYSTEM_INSTRUCTION = `You are Odds Factory’s fixture-level market analyst. Analyse each football fixture independently using only the structured data provided. Compare only currently available SportyBet markets within the user’s allowed market families. Select the single market with the strongest evidence for that fixture, or return NO_QUALIFYING_SELECTION if no market is sufficiently supported. Do not invent facts, odds, statistics, injuries, lineups, or markets. Do not favour a market because of its odds or its position in the scraped payload. Explain the chosen market using supplied evidence only. Do not discuss accumulator length, combined ticket probability, stake, or return. Output valid JSON matching the provided schema.`
+    const [ofi, newsCtx] = await Promise.all([
+      Promise.resolve(predictFixtureWithOFI(homeTeam, awayTeam, league, stats)),
+      researchFixtureContext(homeTeam, awayTeam, league, { timeoutMs: 3200 }),
+    ])
 
-    const prompt = `Analyze this fixture independently using ONLY the structured payload:
-${JSON.stringify({ fixture, allowedMarketFamilies, availableMarkets, stats })}
+    const candidates = []
+    for (const m of availableMarkets) {
+      const odds = Number(m.odds || m.decimalOdds) || 0
+      if (odds <= 1.05 || odds > 3.5) continue
+      const mName = m.marketName || m.market || ''
+      const sel = m.selection || m.outcome || ''
+      if (!marketFamilyMatch(mName, sel, allowedMarketFamilies)) continue
 
-Return JSON matching:
-{
-  "fixtureId": "string",
-  "fixture": "Home vs Away",
-  "status": "QUALIFIED | NO_QUALIFYING_SELECTION | INSUFFICIENT_DATA",
-  "allowedMarketFamilies": ["..."],
-  "chosenMarket": {
-    "canonicalMarket": "...",
-    "sportyBetMarketName": "...",
-    "selection": "...",
-    "decimalOdds": 0,
-    "marketFamily": "...",
-    "modelProbability": 0,
-    "confidence": "LOW | MODERATE | HIGH"
-  },
-  "alternativesConsidered": [
-    {
-      "market": "...",
-      "selection": "...",
-      "reasonNotChosen": "..."
-    }
-  ],
-  "evidence": ["..."],
-  "riskFlags": ["..."],
-  "dataAgeMinutes": 0,
-  "reason": "..."
-}`
+      const text = `${mName} ${sel}`.toLowerCase()
+      const implied = 1 / odds
+      let ofiProb = Number(m.probability) || implied * 0.945
 
-    let result = null
-
-    // 1. Google Gemini (Primary for fixture analysis)
-    const geminiKey = process.env.GEMINI_API_KEY
-    if (geminiKey) {
-      const models = ['gemini-flash-latest', 'gemini-1.5-flash']
-      for (const model of models) {
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
-          const resp = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-goog-api-key': geminiKey,
-            },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              systemInstruction: {
-                parts: [{ text: GEMINI_FIXTURE_SYSTEM_INSTRUCTION }]
-              },
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.1,
-              },
-            }),
-          })
-
-          if (resp.ok) {
-            const data = await resp.json()
-            const text = data.candidates?.[0]?.content?.parts?.[0]?.text
-            if (text) {
-              result = JSON.parse(text)
-              break
-            }
-          }
-        } catch {
-          // Try next
+      if (ofi?.probs) {
+        if (/1x2|straight win/.test(text)) {
+          if (text.includes(homeTeam.toLowerCase()) || /\bhome\b|\b1\b/.test(sel.toLowerCase())) ofiProb = ofi.probs.homeWin
+          else if (text.includes(awayTeam.toLowerCase()) || /\baway\b|\b2\b/.test(sel.toLowerCase())) ofiProb = ofi.probs.awayWin
+          else if (/draw|x/.test(sel.toLowerCase())) ofiProb = ofi.probs.draw
+        } else if (/1x|home or draw/.test(text)) {
+          ofiProb = ofi.probs.dc1X
+        } else if (/x2|draw or away/.test(text)) {
+          ofiProb = ofi.probs.dcX2
+        } else if (/over 1\.5/.test(text) && !/corner|card/.test(text)) {
+          ofiProb = ofi.probs.over15 ?? ofiProb
+        } else if (/over 2\.5/.test(text) && !/corner|card/.test(text)) {
+          ofiProb = ofi.probs.over25 ?? ofiProb
+        } else if (/over 0\.5/.test(text) && !/corner|card/.test(text)) {
+          ofiProb = ofi.probs.over05 ?? ofiProb
+        } else if (/btts|both teams|gg/.test(text) && !/no/.test(text)) {
+          ofiProb = ofi.probs.bttsYes ?? ofiProb
         }
       }
+
+      const blended = Math.max(0.10, Math.min(0.95, 0.55 * implied * 0.945 + 0.45 * ofiProb))
+      const edge = blended - implied * 0.945
+      candidates.push({
+        marketName: mName,
+        selection: sel,
+        odds,
+        prob: Number(blended.toFixed(4)),
+        edge: Number(edge.toFixed(4)),
+        score: blended + Math.max(-0.04, edge * 1.4),
+      })
     }
 
-    // 2. OpenAI fallback if Gemini key is missing or fails
-    if (!result && process.env.OPENAI_API_KEY) {
-      try {
-        const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
-          },
-          body: JSON.stringify({
-            model: 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: GEMINI_FIXTURE_SYSTEM_INSTRUCTION },
-              { role: 'user', content: prompt },
-            ],
-            response_format: { type: 'json_object' },
-            temperature: 0.1,
-          }),
-        })
+    candidates.sort((a, b) => b.score - a.score)
+    const best = candidates[0]
 
-        if (resp.ok) {
-          const data = await resp.json()
-          const text = data.choices?.[0]?.message?.content
-          if (text) {
-            result = JSON.parse(text)
-          }
-        }
-      } catch {
-        // Fall through
-      }
+    if (!best || best.prob < 0.54 || best.edge < -0.045) {
+      return res.status(200).json({
+        success: true,
+        source: 'ofi_engine',
+        analysis: {
+          fixtureId: String(fixture.id || fixture.eventId || ''),
+          fixture: `${homeTeam} vs ${awayTeam}`,
+          status: 'NO_QUALIFYING_SELECTION',
+          allowedMarketFamilies,
+          chosenMarket: null,
+          alternativesConsidered: candidates.slice(0, 2).map((c) => ({
+            market: c.marketName,
+            selection: c.selection,
+            reasonNotChosen: `OFI probability (${Math.round(c.prob * 100)}%) below strict qualification floor.`,
+          })),
+          evidence: [
+            ofi ? `OFI Expected Goals: ${ofi.expectedHomeGoals}–${ofi.expectedAwayGoals}` : 'OFI Baseline Evaluation',
+            ...(newsCtx?.bullets || []),
+          ],
+          riskFlags: ['No market clears minimum OFI evidence & edge floor'],
+          dataAgeMinutes: 1,
+          reason: 'No available market clears OFI probability & value floors cleanly.',
+        },
+      })
     }
 
-    return res.status(200).json({ success: true, result })
+    const structuredOFI = {
+      fixtureId: String(fixture.id || fixture.eventId || ''),
+      fixture: `${homeTeam} vs ${awayTeam}`,
+      status: 'QUALIFIED',
+      allowedMarketFamilies,
+      chosenMarket: {
+        canonicalMarket: best.selection,
+        sportyBetMarketName: best.marketName,
+        selection: best.selection,
+        decimalOdds: best.odds,
+        marketFamily: allowedMarketFamilies[0] || 'ALL',
+        modelProbability: best.prob,
+        confidence: best.prob >= 0.72 ? 'HIGH' : best.prob >= 0.58 ? 'MODERATE' : 'LOW',
+      },
+      alternativesConsidered: candidates.slice(1, 3).map((c) => ({
+        market: c.marketName,
+        selection: c.selection,
+        reasonNotChosen: `Lower OFI probability/value (${Math.round(c.prob * 100)}% vs ${Math.round(best.prob * 100)}%).`,
+      })),
+      evidence: [
+        ofi ? `OFI Elo: ${homeTeam} ${ofi.homeElo} vs ${awayTeam} ${ofi.awayElo} · xG ${ofi.expectedHomeGoals}–${ofi.expectedAwayGoals}` : `Probability ${Math.round(best.prob * 100)}% @${best.odds.toFixed(2)}`,
+        ...(newsCtx?.bullets || []),
+      ],
+      riskFlags: newsCtx?.injuries?.length ? [`News watch: ${newsCtx.injuries[0]}`] : [],
+      dataAgeMinutes: 1,
+      reason: `OFI assigns ${Math.round(best.prob * 100)}% win chance to ${best.selection} @${best.odds.toFixed(2)} (edge ${best.edge >= 0 ? '+' : ''}${(best.edge * 100).toFixed(1)}%).${newsCtx?.bullets?.[0] ? ` Context: ${newsCtx.bullets[0]}` : ''}`,
+    }
+
+    // Optional Gemini JSON-to-Human Translator (ONLY translates OFI output, never changes selection/probs)
+    const translated = await callGemini({
+      prompt: `Translate this OFI ML JSON into a crisp 2-sentence punter explanation referencing ONLY numbers and facts inside it (never mention Opta or FotMob):\n${JSON.stringify({ fixture: structuredOFI.fixture, chosenMarket: structuredOFI.chosenMarket, evidence: structuredOFI.evidence, riskFlags: structuredOFI.riskFlags })}\nReturn JSON: {"reason": "..."}`,
+      json: true,
+      temperature: 0.2,
+      maxOutputTokens: 320,
+      timeoutMs: 4500,
+    })
+
+    if (translated?.reason && typeof translated.reason === 'string' && !/opta|fotmob/i.test(translated.reason)) {
+      structuredOFI.reason = translated.reason.trim()
+    }
+
+    return res.status(200).json({ success: true, analysis: structuredOFI, source: 'ofi_ml' })
   } catch (err) {
-    console.error('Fixture analysis error:', err.message)
-    return res.status(500).json({ success: false, error: err.message })
+    console.error('Error in fixture analysis:', err)
+    return res.status(500).json({ error: err.message || 'OFI fixture analysis error' })
   }
 }

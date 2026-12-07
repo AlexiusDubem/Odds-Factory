@@ -1,8 +1,8 @@
 /**
  * Vercel Serverless Function: GET /api/event-markets
  *
- * Fetches ALL live SportyBet markets for a single fixture (factsCenter/event) across Football,
- * Basketball, or any audited sport and computes calibrated probabilities + clear reasons.
+ * Fetches ALL live SportyBet markets for a single Football fixture (factsCenter/event)
+ * and computes OFI calibrated probabilities + clear factual reasons.
  */
 import {
   getFotMobMatchesWindow,
@@ -13,7 +13,6 @@ import {
   getSportyMarketFamily,
   isExcludedTriviaMarket,
 } from './_lib/opta-engine.js'
-import { evaluateBasketballOutcome, getBasketballMarketFamily } from './_lib/basketball-engine.js'
 
 function extract1x2FromMarkets(markets = []) {
   const m1 = markets.find((m) => String(m.id) === '1' || String(m.id) === '219')
@@ -70,7 +69,6 @@ export default async function handler(req, res) {
     const sportId = String(evData.sport?.id || 'sr:sport:1')
     const sportName = String(evData.sport?.name || 'Football')
     const isFootball = sportId === 'sr:sport:1' || sportName.toLowerCase().includes('football')
-    const isBasketball = sportId === 'sr:sport:2' || sportName.toLowerCase().includes('basketball')
 
     const hTeam = String(homeTeam || evData.homeTeamName || 'Home')
     const aTeam = String(awayTeam || evData.awayTeamName || 'Away')
@@ -162,33 +160,6 @@ export default async function handler(req, res) {
               modelRationale: `Live SportyBet market price @${odds.toFixed(2)} (~${Math.round(implied * 100)}% implied hit rate).`,
             })
           }
-        } else if (isBasketball) {
-          const bEval = evaluateBasketballOutcome(mId, mDesc, specifier, String(o.id), oDesc, odds, null, null, hTeam, aTeam, lgName, matchContext)
-          parsedMarkets.push({
-            id: `ev-${eventId}-${mId}-${o.id}-${specifier || '0'}`,
-            eventId: String(eventId),
-            matchLabel: `${hTeam} vs ${aTeam}`,
-            homeTeam: hTeam,
-            awayTeam: aTeam,
-            league: lgName,
-            country: '',
-            sport: 'basketball',
-            kickoff: 'Upcoming',
-            market: mId === '219' ? `${oDesc === 'Home' ? hTeam : aTeam} Win (incl. OT)` : `${mDesc}: ${oDesc}`,
-            marketName: mDesc,
-            marketFamily: getBasketballMarketFamily(mId, mDesc),
-            marketId: mId,
-            outcomeId: String(o.id),
-            specifier,
-            odds: Number(odds.toFixed(2)),
-            probability: Number(bEval.calibratedProb.toFixed(3)),
-            ev: Number((bEval.calibratedProb * odds - 1).toFixed(3)),
-            confidenceScore: Math.round(bEval.calibratedProb * 100),
-            confidenceTier: bEval.calibratedProb >= 0.72 ? 1 : bEval.calibratedProb >= 0.56 ? 2 : 3,
-            modelType: bEval.calibratedProb >= 0.72 ? 'banker' : 'value_play',
-            badgeLabel: 'Basketball Line',
-            modelRationale: bEval.rationale,
-          })
         } else {
           const implied = Number(((1 / odds) * 0.945).toFixed(3))
           parsedMarkets.push({

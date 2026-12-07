@@ -437,27 +437,14 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
   }
   const dates = [...dateSet]
 
-  const hasFootball = legs.some((l) => (l.sport || 'football') === 'football')
-  const hasBasket = legs.some((l) => l.sport === 'basketball')
-
-  const [soccerBoards, basketBoards, sbResults] = await Promise.all([
-    hasFootball
-      ? Promise.all(dates.map((d) => fetchEspnBoard('soccer/all', d))).then((a) => a.flat())
-      : Promise.resolve([]),
-    hasBasket
-      ? Promise.all(
-          dates.flatMap((d) => [
-            fetchEspnBoard('basketball/nba', d),
-            fetchEspnBoard('basketball/mens-college-basketball', d),
-          ])
-        ).then((a) => a.flat())
-      : Promise.resolve([]),
+  const [soccerBoards, sbResults] = await Promise.all([
+    Promise.all(dates.map((d) => fetchEspnBoard('soccer/all', d))).then((a) => a.flat()),
     Promise.all(legs.map((l) => fetchSportyBetEventResult(l.eventId))),
   ])
 
   const results = legs.map((leg, i) => {
     const sb = sbResults[i]
-    const pool = leg.sport === 'basketball' ? basketBoards : soccerBoards
+    const pool = soccerBoards
 
     let bestEspn = null
     let bestScore = 0

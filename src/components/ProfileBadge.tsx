@@ -27,7 +27,6 @@ interface Props {
 function getSportIconName(sport: string): SemanticIconName {
   const lower = sport.toLowerCase()
   if (lower.includes('football') || lower.includes('soccer')) return 'football'
-  if (lower.includes('basket')) return 'basketball'
   return 'trophy'
 }
 

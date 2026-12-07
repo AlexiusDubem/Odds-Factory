@@ -23,7 +23,7 @@ import {
   subscribeForegroundFCM,
   type PhoneAlertStatus,
 } from './services/notificationService'
-import { doc, setDoc, serverTimestamp, collection, query, where, orderBy, limit, onSnapshot } from 'firebase/firestore'
+import { doc, setDoc, serverTimestamp, collection, query, where, orderBy, limit, onSnapshot, increment, arrayUnion } from 'firebase/firestore'
 import { UpdatePrompt } from './components/UpdatePrompt'
 
 const ADMIN_EMAIL = 'alexiusdubem7@gmail.com'
@@ -75,6 +75,7 @@ function App() {
       if (currentUser) {
         // Record user session telemetry in Firestore
         try {
+          const todayKey = new Date().toISOString().slice(0, 10)
           await setDoc(
             doc(db, 'users', currentUser.uid),
             {
@@ -86,6 +87,7 @@ function App() {
               isMobile: /iPhone|iPad|iPod|Android/i.test(navigator.userAgent),
               isGuest: !currentUser.email || currentUser.email.includes('@oddsfactory.local'),
               createdAt: serverTimestamp(),
+              [`dailyActivity.${todayKey}.visits`]: increment(1),
             },
             { merge: true }
           ).catch(() => {})
@@ -109,6 +111,24 @@ function App() {
       if (unsubFcmForeground) unsubFcmForeground()
     }
   }, [])
+
+  // Track route/tab navigation for daily user telemetry
+  useEffect(() => {
+    if (!isFirebaseConfigured || !user) return
+    const todayKey = new Date().toISOString().slice(0, 10)
+    const routePath = location.pathname || '/dashboard'
+    setDoc(
+      doc(db, 'users', user.uid),
+      {
+        lastSeenAt: serverTimestamp(),
+        lastRoute: routePath,
+        [`dailyActivity.${todayKey}.lastRoute`]: routePath,
+        [`dailyActivity.${todayKey}.tabs`]: arrayUnion(routePath),
+        [`dailyActivity.${todayKey}.pageHits`]: increment(1),
+      },
+      { merge: true }
+    ).catch(() => {})
+  }, [location.pathname, user])
 
   // 2. Real-time Broadcast Listener (+ triggers native phone notification tray alert!)
   useEffect(() => {

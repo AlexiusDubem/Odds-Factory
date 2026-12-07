@@ -4,6 +4,13 @@ import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { broadcastPhoneNotification, showSystemPhoneNotification, requestPhoneNotificationPermission } from '../services/notificationService'
 import { UiIcon } from './ui/PremiumPrimitives'
 
+interface DailyActivityEntry {
+  visits?: number
+  pageHits?: number
+  lastRoute?: string
+  tabs?: string[]
+}
+
 interface UserStats {
   id: string
   email: string
@@ -15,6 +22,23 @@ interface UserStats {
   device?: string
   isMobile?: boolean
   createdAt?: string
+  lastRoute?: string
+  todayVisits?: number
+  todayHits?: number
+  todayTabs?: string[]
+  rolloverSummary?: string | null
+  dailyActivity?: Record<string, DailyActivityEntry>
+}
+
+interface OfiLearningLogItem {
+  id: string
+  matchLabel: string
+  market: string
+  odds: number
+  predictedProb: number
+  actualOutcome: number
+  errorCategory: string
+  scoreText?: string
 }
 
 interface DroppedPickStats {
@@ -40,6 +64,8 @@ export const ControlPanel = () => {
   const isAuthorized = currentEmail === ADMIN_EMAIL
 
   const [users, setUsers] = useState<UserStats[]>([])
+  const [selectedUser, setSelectedUser] = useState<UserStats | null>(null)
+  const [learningLogs, setLearningLogs] = useState<OfiLearningLogItem[]>([])
   const [droppedPicks, setDroppedPicks] = useState<DroppedPickStats[]>([])
   const [broadcasts, setBroadcasts] = useState<BroadcastItem[]>([])
   const [totalSlips, setTotalSlips] = useState(0)
@@ -107,6 +133,17 @@ export const ControlPanel = () => {
               ? data.lastLogin.toDate()
               : null
 
+            const todayKey = new Date().toISOString().slice(0, 10)
+            const dailyAct = (data.dailyActivity && typeof data.dailyActivity === 'object')
+              ? (data.dailyActivity as Record<string, DailyActivityEntry>)
+              : {}
+            const todayEntry = dailyAct[todayKey] || {}
+            const rolloverInfo = data.rolloverState?.status === 'active'
+              ? `Day ${data.rolloverState.currentDay}/${data.rolloverState.config?.totalDays || '?'} (@${data.rolloverState.config?.dailyTargetOdds || '?'}x)`
+              : data.rolloverState?.status === 'busted'
+              ? 'Rollover Ended'
+              : null
+
             userData.push({
               id: userDoc.id,
               email: data.email || 'guest@oddsfactory.local',
@@ -118,6 +155,12 @@ export const ControlPanel = () => {
               device: data.device || (data.isMobile ? 'Mobile Device' : 'Desktop Browser'),
               isMobile: data.isMobile ?? false,
               createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toLocaleDateString() : 'Today',
+              lastRoute: data.lastRoute || todayEntry.lastRoute || '/dashboard',
+              todayVisits: todayEntry.visits || 0,
+              todayHits: todayEntry.pageHits || 0,
+              todayTabs: Array.isArray(todayEntry.tabs) ? todayEntry.tabs : [],
+              rolloverSummary: rolloverInfo,
+              dailyActivity: dailyAct,
             })
           }
         } catch (userErr) {
@@ -172,6 +215,26 @@ export const ControlPanel = () => {
         try {
           const pushSnap = await getDocs(collection(db, 'push_subscribers'))
           setPushDeviceCount(pushSnap.size)
+        } catch {}
+
+        try {
+          const learnQ = query(collection(db, 'ofi_learning_logs'), orderBy('recordedAt', 'desc'), limit(25))
+          const learnSnap = await getDocs(learnQ)
+          const items: OfiLearningLogItem[] = []
+          learnSnap.docs.forEach((ld) => {
+            const d = ld.data()
+            items.push({
+              id: ld.id,
+              matchLabel: d.matchLabel || '',
+              market: d.market || '',
+              odds: Number(d.odds || 1.4),
+              predictedProb: Number(d.predictedProb || 0.65),
+              actualOutcome: Number(d.actualOutcome ?? -1),
+              errorCategory: d.errorCategory || 'unknown',
+              scoreText: d.scoreText || '',
+            })
+          })
+          setLearningLogs(items)
         } catch {}
       }
 
@@ -395,10 +458,15 @@ export const ControlPanel = () => {
     })
   }, [users, userFilter, searchQuery])
 
-  // Device breakdown
+  // Device & daily telemetry breakdown
   const mobileCount = useMemo(() => users.filter((u) => u.isMobile).length, [users])
   const desktopCount = useMemo(() => users.length - mobileCount, [users, mobileCount])
   const mobilePct = users.length > 0 ? Math.round((mobileCount / users.length) * 100) : 0
+  const activeTodayCount = useMemo(() => users.filter((u) => (u.todayVisits || 0) > 0 || (u.todayHits || 0) > 0).length, [users])
+  const totalTodayHits = useMemo(() => users.reduce((s, u) => s + (u.todayHits || 0), 0), [users])
+  const activeRolloversCount = useMemo(() => users.filter((u) => u.rolloverSummary?.startsWith('Day')).length, [users])
+  const settledWins = useMemo(() => learningLogs.filter((l) => l.actualOutcome === 1).length, [learningLogs])
+  const learningWinRate = learningLogs.length > 0 ? Math.round((settledWins / learningLogs.length) * 100) : null
 
   if (!isAuthorized) {
     return (
@@ -486,42 +554,42 @@ export const ControlPanel = () => {
         {/* Total Users */}
         <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Audience</span>
+            <span className="text-[10px] font-black uppercase tracking-wider">Active Today</span>
             <div className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 flex items-center justify-center">
               <UiIcon name="users" size={14} />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{users.length}</div>
+          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{activeTodayCount} <span className="text-sm font-bold text-zinc-400">/ {users.length}</span></div>
           <p className="text-[11px] text-zinc-500 font-medium m-0">
-            <strong className="text-emerald-600 font-bold">{users.filter((u) => !u.isGuest).length}</strong> Reg · {users.filter((u) => u.isGuest).length} Guest
+            <strong className="text-emerald-600 font-bold">{totalTodayHits}</strong> page hits today
           </p>
         </div>
 
         {/* Slips Processed */}
         <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Slips Built</span>
+            <span className="text-[10px] font-black uppercase tracking-wider">Slips &amp; Rollovers</span>
             <div className="w-7 h-7 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center">
               <UiIcon name="ticket" size={14} />
             </div>
           </div>
           <div className="text-2xl sm:text-3xl font-black text-zinc-950">{totalSlips}</div>
           <p className="text-[11px] text-zinc-500 font-medium m-0">
-            Avg <strong className="text-zinc-900 font-bold">{(totalSlips / Math.max(1, users.length)).toFixed(1)}</strong> / user
+            <strong className="text-emerald-700 font-bold">{activeRolloversCount}</strong> active rollovers
           </p>
         </div>
 
-        {/* Matches Analyzed */}
+        {/* OFI Learning Accuracy */}
         <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Matches</span>
+            <span className="text-[10px] font-black uppercase tracking-wider">OFI Settled Hit Rate</span>
             <div className="w-7 h-7 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center">
               <UiIcon name="football" size={14} />
             </div>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{totalMatches}</div>
+          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{learningWinRate !== null ? `${learningWinRate}%` : `${totalMatches}`}</div>
           <p className="text-[11px] text-zinc-500 font-medium m-0">
-            Live lines tracked
+            {learningLogs.length > 0 ? `${settledWins}/${learningLogs.length} settled green` : 'Football telemetry live'}
           </p>
         </div>
 
@@ -602,11 +670,17 @@ export const ControlPanel = () => {
                   <p className="text-xs font-semibold m-0">No users matching filter</p>
                 </div>
               ) : (
-                filteredUsers.map((u) => (
+                filteredUsers.map((u) => {
+                  const isInspecting = selectedUser?.id === u.id
+                  return (
                   <div
                     key={u.id}
-                    className="p-3 bg-zinc-50/70 hover:bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-3 transition-colors"
+                    onClick={() => setSelectedUser(isInspecting ? null : u)}
+                    className={`p-3 border rounded-xl transition-colors cursor-pointer space-y-2 ${
+                      isInspecting ? 'bg-emerald-50/40 border-emerald-300' : 'bg-zinc-50/70 hover:bg-zinc-50 border-zinc-200/60'
+                    }`}
                   >
+                    <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
                         className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
@@ -618,7 +692,7 @@ export const ControlPanel = () => {
                         {u.displayName ? u.displayName.slice(0, 2).toUpperCase() : 'PU'}
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-black text-zinc-900 truncate">
                             {u.displayName || u.email}
                           </span>
@@ -631,14 +705,30 @@ export const ControlPanel = () => {
                           >
                             {u.isGuest ? 'Guest' : 'Reg'}
                           </span>
+                          {(u.todayVisits || 0) > 0 && (
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                              {u.todayVisits}x today
+                            </span>
+                          )}
+                          {u.rolloverSummary && (
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              {u.rolloverSummary}
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-zinc-400">
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-zinc-400 flex-wrap">
                           <span className="truncate">{u.email}</span>
                           <span>·</span>
                           <span className="flex items-center gap-1 shrink-0">
                             <UiIcon name={u.isMobile ? 'mobile' : 'laptop'} size={11} />
                             {u.device || 'Browser'}
                           </span>
+                          {u.lastRoute && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono text-[10px] text-emerald-700 font-semibold">{u.lastRoute}</span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -646,7 +736,7 @@ export const ControlPanel = () => {
                     <div className="flex items-center gap-2.5 shrink-0">
                       <div className="text-right hidden sm:block">
                         <div className="text-xs font-black text-zinc-900">
-                          {u.slipCount} slips
+                          {u.slipCount} slips · {u.todayHits || 0} hits today
                         </div>
                         <div className="text-[10px] text-zinc-400 font-medium">
                           {u.lastLogin}
@@ -654,15 +744,55 @@ export const ControlPanel = () => {
                       </div>
 
                       <button
-                        onClick={() => handleDeleteUser(u.id)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleDeleteUser(u.id)
+                        }}
                         className="w-7 h-7 rounded-lg hover:bg-rose-50 text-zinc-400 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
                         title="Delete User Telemetry"
                       >
                         <UiIcon name="trash" size={14} />
                       </button>
                     </div>
+                    </div>
+
+                    {isInspecting && (
+                      <div className="pt-2 border-t border-zinc-200/70 text-[11px] text-zinc-700 space-y-1.5">
+                        <div className="flex items-center justify-between flex-wrap gap-1">
+                          <span className="font-bold text-zinc-900">Daily Activity Breakdown</span>
+                          <span className="font-mono text-[10px] text-zinc-500">UID: {u.id.slice(0, 12)}…</span>
+                        </div>
+                        {u.todayTabs && u.todayTabs.length > 0 && (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="text-zinc-500">Tabs today:</span>
+                            {u.todayTabs.map((t) => (
+                              <span key={t} className="px-1.5 py-0.5 rounded bg-white border border-zinc-200 font-mono text-[10px] text-zinc-800">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {u.dailyActivity && Object.keys(u.dailyActivity).length > 0 ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                            {Object.entries(u.dailyActivity)
+                              .sort(([a], [b]) => b.localeCompare(a))
+                              .slice(0, 6)
+                              .map(([dayStr, act]) => (
+                                <div key={dayStr} className="p-2 rounded-lg bg-white border border-zinc-200/80 flex items-center justify-between text-[10px] font-mono">
+                                  <span className="font-bold text-zinc-900">{dayStr}</span>
+                                  <span className="text-zinc-600">
+                                    {act.visits || 0} visits · {act.pageHits || 0} hits · {act.lastRoute || '/'}
+                                  </span>
+                                </div>
+                              ))}
+                          </div>
+                        ) : (
+                          <div className="text-zinc-500">No dated activity recorded yet — logs automatically as user browses.</div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                ))
+                )})
               )}
             </div>
           </div>
@@ -758,6 +888,45 @@ export const ControlPanel = () => {
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* OFI Continuous Learning Telemetry */}
+          <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-black text-zinc-950 tracking-tight m-0">OFI Learning Feed</h3>
+                <p className="text-[11px] text-zinc-400 font-medium m-0">Settled picks &amp; error taxonomy</p>
+              </div>
+              {learningWinRate !== null && (
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {learningWinRate}% Win
+                </span>
+              )}
+            </div>
+
+            {learningLogs.length === 0 ? (
+              <div className="text-center py-5 text-zinc-400 text-xs">
+                No settled OFI predictions recorded yet.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                {learningLogs.slice(0, 8).map((log) => (
+                  <div key={log.id} className="p-2 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between text-[11px] gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-zinc-900 truncate">{log.matchLabel}</div>
+                      <div className="text-[10px] text-zinc-500 truncate">
+                        {log.market} @{log.odds.toFixed(2)} · {log.errorCategory.replace(/_/g, ' ')}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold shrink-0 ${
+                      log.actualOutcome === 1 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                    }`}>
+                      {log.actualOutcome === 1 ? 'WON' : 'LOST'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
