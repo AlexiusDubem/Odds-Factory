@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { collection, query, orderBy, onSnapshot, doc, deleteDoc } from 'firebase/firestore'
 import { db, auth } from '../config/firebase'
 import type { Slip } from '../types'
+import { UiIcon } from './ui/PremiumPrimitives'
 
 export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => void }) {
   const [savedSlips, setSavedSlips] = useState<Slip[]>([])
@@ -165,13 +166,13 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
       </div>
 
       {savedSlips.length === 0 ? (
-        <div className="card p-12 text-center space-y-3">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#f7f8f4] text-[#84918a] flex items-center justify-center text-2xl border border-zinc-200">
-            <i className="fa-solid fa-receipt" />
+        <div className="card p-8 text-center space-y-2.5">
+          <div className="w-11 h-11 mx-auto rounded-xl bg-[#f7f8f4] text-[#84918a] flex items-center justify-center border border-zinc-200">
+            <UiIcon name="ticket" size={20} />
           </div>
-          <h4 className="text-base font-extrabold text-[#16201c]">No saved tickets yet</h4>
-          <p className="text-xs text-[#71807a] max-w-sm mx-auto leading-relaxed">
-            Generate your first accumulator in the Acca Builder or audit a SportyBet booking code to save a ticket here.
+          <h4 className="text-sm font-extrabold text-[#16201c] m-0">No saved tickets yet</h4>
+          <p className="text-xs text-[#71807a] max-w-xs mx-auto leading-snug m-0">
+            Build or audit a ticket to save it here.
           </p>
         </div>
       ) : (
@@ -252,31 +253,31 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                         title="Load into Slip Auditor"
                       >
                         <span>Audit</span>
-                        <i className="fa-solid fa-arrow-right text-[10px] text-[#dfff46]" />
+                        <UiIcon name="audit" size={12} className="text-[#dfff46]" />
                       </button>
 
                       <button
                         onClick={() => handleCopySummary(slip)}
-                        className="p-1.5 px-2 rounded-lg border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer text-xs"
+                        className="p-1.5 px-2 rounded-lg border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer text-xs inline-flex items-center"
                         title="Copy slip summary"
                       >
-                        <i className={`fa-solid ${copiedId === slip.id ? 'fa-check text-emerald-600' : 'fa-copy'}`} />
+                        <UiIcon name={copiedId === slip.id ? 'check' : 'copy'} size={14} className={copiedId === slip.id ? 'text-emerald-600' : ''} />
                       </button>
 
                       <button
                         onClick={() => setConfirmDeleteId(confirmDeleteId === slip.id ? null : slip.id)}
                         title="Delete ticket"
-                        className="p-1.5 px-2 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-xs"
+                        className="p-1.5 px-2 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-xs inline-flex items-center"
                       >
-                        <i className="fa-regular fa-trash-can" />
+                        <UiIcon name="trash" size={14} />
                       </button>
 
                       <button
                         onClick={() => toggleExpand(slip.id)}
-                        className="p-1.5 px-2 rounded-lg text-zinc-500 hover:bg-zinc-100 transition-colors cursor-pointer text-xs"
+                        className="p-1.5 px-2 rounded-lg text-zinc-500 hover:bg-zinc-100 transition-colors cursor-pointer text-xs inline-flex items-center"
                         title={isExpanded ? 'Collapse selections' : 'Expand selections'}
                       >
-                        <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'}`} />
+                        <UiIcon name={isExpanded ? 'caret_up' : 'caret_down'} size={14} />
                       </button>
                     </div>
                   </div>
@@ -284,10 +285,10 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
 
                 {/* ── In-UI Delete Confirmation ───────────────────────────────── */}
                 {confirmDeleteId === slip.id && (
-                  <div className="bg-rose-50 border-t border-rose-200 p-3 px-5 flex items-center justify-between text-xs text-rose-900 animate-in fade-in duration-150">
-                    <span className="font-semibold flex items-center gap-2">
-                      <i className="fa-solid fa-triangle-exclamation text-rose-600" />
-                      Permanently delete this saved ticket?
+                  <div className="bg-rose-50 border-t border-rose-200 p-3 px-4 flex items-center justify-between text-xs text-rose-900 animate-in fade-in duration-150">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <UiIcon name="warning" size={14} className="text-rose-600" />
+                      Delete this saved ticket?
                     </span>
                     <div className="flex items-center gap-2">
                       <button

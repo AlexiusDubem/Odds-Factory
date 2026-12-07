@@ -4,6 +4,7 @@ import type { Slip, SlipLeg } from '../types'
 import { isMarketFamilyAllowed } from '../engine/fixtureAnalyzer'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
+import { CompactBanner, MetricTile, StatusPill, UiIcon } from './ui/PremiumPrimitives'
 
 type RolloverSport = 'all' | 'football' | 'basketball'
 type RolloverRisk = 'conservative' | 'balanced' | 'aggressive'
@@ -881,9 +882,9 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
   if (loadingState) {
     return (
-      <div className="max-w-4xl mx-auto p-12 text-center text-xs font-mono text-[#64786c]">
-        <i className="fa-solid fa-circle-notch fa-spin mr-2 text-[#183b2d]" />
-        Loading your Rollover Copy-Trade workspace…
+      <div className="max-w-4xl mx-auto p-8 text-center text-xs font-mono text-[#64786c] flex items-center justify-center gap-2">
+        <UiIcon name="refresh" size={14} className="animate-spin text-[#183b2d]" />
+        <span>Loading Rollover…</span>
       </div>
     )
   }
@@ -891,31 +892,24 @@ export function RolloverPanel({ onSendToAudit }: Props) {
   // ── 1. ONBOARDING / CONFIGURATION + MANDATORY COPY-TRADE T&Cs ────────────
   if (!rolloverState || showSetupForm) {
     return (
-      <div className="w-full max-w-4xl mx-auto min-w-0 overflow-x-hidden space-y-5 pb-24 font-sans animate-in fade-in duration-200">
-        <section className="rounded-[18px] bg-[#183b2d] text-white p-4 sm:p-7 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dfff46]">
-              Disciplined Copy-Trade Compounding
-            </div>
-            <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight m-0">
-              Configure Your Rollover Program
-            </h2>
-            <p className="text-xs text-[#c7d8cc] max-w-xl m-0 leading-relaxed">
-              Set your preferred daily odds target, rollover length, sports, and risk tolerance. Each day our model surfaces the highest-probability verified matches matching your profile for you to voluntarily copy.
-            </p>
-          </div>
-          {rolloverState && (
-            <button
-              type="button"
-              onClick={() => setShowSetupForm(false)}
-              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer shrink-0"
-            >
-              ← Back to Active Plan
-            </button>
-          )}
-        </section>
+      <div className="w-full max-w-4xl mx-auto min-w-0 overflow-x-hidden space-y-4 pb-24 font-sans animate-in fade-in duration-200">
+        <CompactBanner
+          eyebrow="Copy-Trade Compounding"
+          title="Rollover Program Setup"
+          actions={
+            rolloverState ? (
+              <button
+                type="button"
+                onClick={() => setShowSetupForm(false)}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white cursor-pointer"
+              >
+                ← Back to Plan
+              </button>
+            ) : null
+          }
+        />
 
-        <form onSubmit={handleStartProgram} className="bg-white border border-[#dce4de] rounded-[20px] p-4 sm:p-7 space-y-6 shadow-xs">
+        <form onSubmit={handleStartProgram} className="bg-white border border-[#dce4de] rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
           {/* Row 1: Plan Name & Initial Stake */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5 min-w-0">
@@ -1045,21 +1039,21 @@ export function RolloverPanel({ onSendToAudit }: Props) {
             <label className="text-xs font-bold text-[#16201c] block">5. Sport Focus</label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {([
-                { id: 'all', label: 'Football & Basketball', icon: 'fa-layer-group' },
-                { id: 'football', label: 'Football Only', icon: 'fa-futbol' },
-                { id: 'basketball', label: 'Basketball Only', icon: 'fa-basketball' },
+                { id: 'all', label: 'Football & Basketball', icon: 'all_sports' },
+                { id: 'football', label: 'Football Only', icon: 'football' },
+                { id: 'basketball', label: 'Basketball Only', icon: 'basketball' },
               ] as const).map((sp) => (
                 <button
                   key={sp.id}
                   type="button"
                   onClick={() => setSport(sp.id)}
-                  className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                  className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
                     sport === sp.id
                       ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                       : 'bg-[#f7faf8] text-[#33463c] border-[#dce4de] hover:bg-[#eef4f0]'
                   }`}
                 >
-                  <i className={`fa-solid ${sp.icon}`} />
+                  <UiIcon name={sp.icon} size={15} />
                   <span>{sp.label}</span>
                 </button>
               ))}
@@ -1068,7 +1062,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
           <div className="space-y-2">
             <label className="text-xs font-bold text-[#16201c] block">6. Risk Profile</label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {(['conservative', 'balanced', 'aggressive'] as RolloverRisk[]).map((rk) => {
                 const info = RISK_PROFILES[rk]
                 const active = riskLevel === rk
@@ -1077,7 +1071,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     key={rk}
                     type="button"
                     onClick={() => setRiskLevel(rk)}
-                    className={`p-3.5 rounded-xl border text-left space-y-1 cursor-pointer transition-all ${
+                    className={`p-3 rounded-xl border text-left space-y-0.5 cursor-pointer transition-all ${
                       active
                         ? 'bg-[#eef6f0] border-[#183b2d] ring-1 ring-[#183b2d]'
                         : 'bg-[#fafcfa] border-[#dce4de] hover:border-[#b7cbbd]'
@@ -1093,8 +1087,8 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
           {/* Row 4: Market Types */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-[#16201c] block">7. Preferred Market Types</label>
-            <div className="flex items-center gap-2 flex-wrap">
+            <label className="text-xs font-bold text-[#16201c] block">7. Markets</label>
+            <div className="flex items-center gap-1.5 flex-wrap">
               {MARKET_OPTIONS.map((m) => {
                 const selected = preferredMarkets.includes(m.id)
                 return (
@@ -1102,7 +1096,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     key={m.id}
                     type="button"
                     onClick={() => handleToggleMarketPref(m.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
                       selected
                         ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                         : 'bg-white text-[#33463c] border-[#dce4de] hover:bg-[#eef4f0]'
@@ -1116,25 +1110,16 @@ export function RolloverPanel({ onSendToAudit }: Props) {
           </div>
 
           {/* Row 5: Legal Copy-Trade T&Cs Agreement */}
-          <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 sm:p-5 space-y-3">
-            <div className="flex items-center gap-2 text-amber-900 font-extrabold text-xs uppercase tracking-wider">
-              <i className="fa-solid fa-scale-balanced" />
-              <span>Copy-Trade Disclosure &amp; Terms and Conditions ({TC_VERSION})</span>
+          <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-amber-900 font-extrabold text-[11px] uppercase tracking-wider">
+              <UiIcon name="scale" size={14} />
+              <span>Copy-Trade Terms ({TC_VERSION})</span>
             </div>
 
-            <div className="max-h-40 overflow-y-auto rounded-xl bg-white border border-amber-200 p-3.5 text-[11px] text-zinc-700 leading-relaxed space-y-2">
-              <p className="m-0">
-                <strong>1. Statistical Research Only — Zero Guaranteed Outcomes:</strong> Odds Factory is a data analytics and probability modeling software tool. Sports matches involve unpredictable real-world events; NO pick, accumulator, or rollover step is ever guaranteed or &ldquo;sure&rdquo;.
-              </p>
-              <p className="m-0">
-                <strong>2. Voluntary Copy-Trading Choice:</strong> By enabling this Rollover feature, you explicitly elect to voluntarily copy Odds Factory&apos;s algorithmic trade combinations on third-party sportsbooks (such as SportyBet) at your own sole discretion.
-              </p>
-              <p className="m-0">
-                <strong>3. Financial Risk &amp; Limitation of Liability:</strong> Rollover staking compounds winnings daily, which also means a single unsuccessful day results in losing the active rollover bankroll. Odds Factory provides this platform &ldquo;as is&rdquo; with no warranty of profit and accepts zero liability for financial loss, odds movement, postponed fixtures, or bookmaker limits.
-              </p>
-              <p className="m-0">
-                <strong>4. Legal Age &amp; Responsible Play:</strong> You confirm you are 18+ years old, permitted by local law to place sports wagers, and staking only funds you can afford to lose.
-              </p>
+            <div className="max-h-28 overflow-y-auto rounded-lg bg-white border border-amber-200 p-2.5 text-[11px] text-zinc-700 leading-snug space-y-1.5">
+              <p className="m-0"><strong>1. Research Only:</strong> Statistical estimates carry zero guarantee of profit or winning outcomes.</p>
+              <p className="m-0"><strong>2. Voluntary Copy-Trade:</strong> You choose independently to replicate selections on third-party books at your sole risk.</p>
+              <p className="m-0"><strong>3. Compounding Risk:</strong> A single losing day forfeits that run&apos;s accumulated stake. 18+ only.</p>
             </div>
 
             <label className="flex items-start gap-2.5 text-xs text-zinc-800 font-medium cursor-pointer">
@@ -1217,26 +1202,12 @@ export function RolloverPanel({ onSendToAudit }: Props) {
           </button>
         </div>
 
-        {/* 4 Summary Metrics */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="rounded-xl bg-white/10 p-3">
-            <div className="text-[10px] font-mono text-[#b4d4bd] uppercase">Starting Stake</div>
-            <div className="text-base font-extrabold font-mono">₦{cfg.initialStake.toLocaleString()}</div>
-          </div>
-          <div className="rounded-xl bg-white/10 p-3">
-            <div className="text-[10px] font-mono text-[#b4d4bd] uppercase">Current Stake</div>
-            <div className="text-base font-extrabold font-mono text-[#dfff46]">
-              ₦{rolloverState.currentStake.toLocaleString()}
-            </div>
-          </div>
-          <div className="rounded-xl bg-white/10 p-3">
-            <div className="text-[10px] font-mono text-[#b4d4bd] uppercase">Daily Odds Goal</div>
-            <div className="text-base font-extrabold font-mono">@{cfg.dailyTargetOdds.toFixed(2)}x</div>
-          </div>
-          <div className="rounded-xl bg-white/10 p-3">
-            <div className="text-[10px] font-mono text-[#b4d4bd] uppercase">Day {cfg.totalDays} Goal</div>
-            <div className="text-base font-extrabold font-mono">₦{targetDayProjection.toLocaleString()}</div>
-          </div>
+        {/* 4 Compact Summary Metrics */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <MetricTile tone="dark" label="Start Stake" value={`₦${cfg.initialStake.toLocaleString()}`} />
+          <MetricTile tone="dark" label="Current Stake" value={<span className="text-[#dfff46]">₦{rolloverState.currentStake.toLocaleString()}</span>} />
+          <MetricTile tone="dark" label="Daily Goal" value={`@${cfg.dailyTargetOdds.toFixed(2)}x`} />
+          <MetricTile tone="dark" label={`Day ${cfg.totalDays} Target`} value={`₦${targetDayProjection.toLocaleString()}`} />
         </div>
 
         {/* Stepper Bar */}
@@ -1281,10 +1252,12 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
       {/* Program Completed or Lost State */}
       {rolloverState.status === 'completed' && (
-        <section className="rounded-2xl border border-emerald-300 bg-emerald-50 p-6 text-center space-y-3">
-          <div className="text-3xl">🏆</div>
-          <h3 className="text-xl font-extrabold text-emerald-950 m-0">
-            {cfg.totalDays}-Day Rollover Completed — ₦{rolloverState.currentStake.toLocaleString()} Final Balance!
+        <section className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 text-center space-y-2.5">
+          <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center">
+            <UiIcon name="trophy" size={20} />
+          </div>
+          <h3 className="text-lg font-extrabold text-emerald-950 m-0">
+            {cfg.totalDays}-Day Rollover Completed — ₦{rolloverState.currentStake.toLocaleString()}
           </h3>
           <p className="text-xs text-emerald-800 m-0">
             Withdraw profits responsibly or configure a fresh rollover run.
@@ -1369,7 +1342,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                 onClick={() => checkActiveDayResults(dailyPicks, rolloverState)}
                 className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] text-xs font-extrabold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                <i className={`fa-solid ${isCheckingResults ? 'fa-circle-notch fa-spin' : 'fa-check-double'}`} />
+                <UiIcon name={isCheckingResults ? 'refresh' : 'check_circle'} size={14} className={isCheckingResults ? 'animate-spin' : ''} />
                 <span>{isCheckingResults ? 'Checking…' : 'Check Results'}</span>
               </button>
               <button
@@ -1378,14 +1351,17 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                 onClick={() => fetchTodayRolloverPicks(cfg, rolloverState)}
                 className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-[#f4f8f5] border border-[#dce4de] text-[#33463c] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                Sync Live Slate
+                Sync Slate
               </button>
             </div>
           </div>
 
           {autoGreenBanner && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-2">
-              <span>🎉 {autoGreenBanner}</span>
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <UiIcon name="check_circle" size={15} className="text-emerald-700 shrink-0" />
+                <span>{autoGreenBanner}</span>
+              </span>
               <button
                 type="button"
                 onClick={() => setAutoGreenBanner(null)}
@@ -1397,17 +1373,17 @@ export function RolloverPanel({ onSendToAudit }: Props) {
           )}
 
           {verificationReport && verificationReport.overallStatus === 'CUT' && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-950 space-y-2.5">
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-950 space-y-2">
               <div className="flex items-start justify-between gap-2">
-                <div className="font-extrabold text-xs sm:text-sm">
-                  ⚠️ Day {rolloverState.currentDay} Slip Cut Due to Match Variance
+                <div className="font-extrabold text-xs sm:text-sm flex items-center gap-1.5">
+                  <UiIcon name="warning" size={15} className="text-rose-700 shrink-0" />
+                  <span>Day {rolloverState.currentDay} Slip Cut (Match Variance)</span>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-mono text-[10px] font-bold">
-                  {verificationReport.lostCount} Leg{verificationReport.lostCount > 1 ? 's' : ''} Missed
-                </span>
+                <StatusPill variant="lost">
+                  {verificationReport.lostCount} Cut
+                </StatusPill>
               </div>
-              <p className="text-xs text-rose-900 m-0 leading-relaxed">
-                Even high-probability statistical selections carry unavoidable real-match uncertainty.{' '}
+              <p className="text-xs text-rose-900 m-0 leading-snug">
                 {verificationReport.results
                   .filter((r) => r.status === 'lost')
                   .map((r) => r.reason)
@@ -1436,9 +1412,9 @@ export function RolloverPanel({ onSendToAudit }: Props) {
           )}
 
           {isLoadingPicks ? (
-            <div className="py-10 text-center text-xs font-mono text-[#4f6458]">
-              <i className="fa-solid fa-circle-notch fa-spin mr-2 text-[#183b2d]" />
-              Scanning live SportyBet odds &amp; team form to build Day {rolloverState.currentDay}…
+            <div className="py-8 text-center text-xs font-mono text-[#4f6458] flex items-center justify-center gap-2">
+              <UiIcon name="refresh" size={14} className="animate-spin text-[#183b2d]" />
+              <span>Building Day {rolloverState.currentDay}…</span>
             </div>
           ) : feedMessage ? (
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
@@ -1552,8 +1528,8 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     onClick={handleBookRolloverSlip}
                     className="px-4 py-2 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    <i className={`fa-solid ${isBooking ? 'fa-circle-notch fa-spin' : 'fa-ticket'}`} />
-                    <span>{isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
+                    <UiIcon name={isBooking ? 'refresh' : 'ticket'} size={14} className={isBooking ? 'animate-spin' : ''} />
+                    <span>{isBooking ? 'Booking…' : 'SportyBet Code'}</span>
                   </button>
                   {onSendToAudit && (
                     <button

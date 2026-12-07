@@ -10,6 +10,7 @@
 
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { useState, useEffect } from 'react'
+import { UiIcon } from './ui/PremiumPrimitives'
 
 export function UpdatePrompt() {
   const {
@@ -43,25 +44,22 @@ export function UpdatePrompt() {
       `}</style>
 
       <div className="flex items-center gap-3 bg-slate-900 text-white rounded-2xl shadow-2xl shadow-black/40 px-4 py-3.5 border border-white/10">
-        {/* Icon */}
         <div className="shrink-0 w-9 h-9 rounded-xl bg-green-500/20 flex items-center justify-center">
-          <i className="fa-solid fa-rotate text-green-400 text-sm" />
+          <UiIcon name="refresh" size={16} className="text-green-400" />
         </div>
 
-        {/* Text */}
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-bold leading-tight">New update available</p>
-          <p className="text-xs text-slate-400 leading-tight mt-0.5">Tap to get the latest features</p>
+          <p className="text-sm font-bold leading-tight m-0">Update available</p>
+          <p className="text-xs text-slate-400 leading-tight mt-0.5 m-0">Reload to get the latest build</p>
         </div>
 
-        {/* Actions */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setDismissed(true)}
-            className="text-slate-500 hover:text-slate-300 transition-colors p-1"
+            className="text-slate-400 hover:text-slate-200 transition-colors p-1 cursor-pointer"
             aria-label="Dismiss"
           >
-            <i className="fa-solid fa-xmark text-sm" />
+            <UiIcon name="close" size={14} />
           </button>
           <button
             onClick={() => updateServiceWorker(true)}

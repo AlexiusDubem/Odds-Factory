@@ -7,6 +7,7 @@ import {
   showSystemPhoneNotification,
   type PhoneAlertStatus,
 } from '../services/notificationService'
+import { UiIcon } from './ui/PremiumPrimitives'
 
 export interface AppNotification {
   id: string
@@ -135,7 +136,7 @@ export function NotificationCenter() {
         className="relative p-2 rounded-xl text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
         aria-label="View notifications"
       >
-        <i className="fa-solid fa-bell text-sm"></i>
+        <UiIcon name="bell" size={18} />
         {unreadCount > 0 && (
           <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full border-2 border-white animate-pulse"></span>
         )}
@@ -143,9 +144,9 @@ export function NotificationCenter() {
 
       {isOpen && (
         <div className="fixed sm:absolute inset-x-4 sm:inset-x-auto sm:right-0 top-[65px] sm:top-full sm:mt-2 bg-white border border-zinc-200/80 shadow-[0_12px_32px_rgba(0,0,0,0.08)] rounded-2xl overflow-hidden z-50 animate-in fade-in duration-150 w-auto sm:w-84">
-          <div className="p-3.5 border-b border-zinc-100 bg-zinc-50/70 flex items-center justify-between">
+          <div className="p-3 border-b border-zinc-100 bg-zinc-50/70 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <h3 className="font-black text-xs text-zinc-900 uppercase tracking-wider">Alerts & Broadcasts</h3>
+              <h3 className="font-black text-xs text-zinc-900 uppercase tracking-wider m-0">Alerts</h3>
               {unreadCount > 0 && (
                 <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black px-2 py-0.2 rounded-full">
                   {unreadCount} New
@@ -154,19 +155,21 @@ export function NotificationCenter() {
             </div>
             <button
               onClick={() => setIsOpen(false)}
-              className="text-zinc-400 hover:text-zinc-700 text-xs cursor-pointer"
+              className="text-zinc-400 hover:text-zinc-700 p-1 cursor-pointer"
             >
-              <i className="fa-solid fa-xmark"></i>
+              <UiIcon name="close" size={14} />
             </button>
           </div>
 
           {/* Phone Push Status Bar */}
-          <div className="px-3.5 py-2.5 bg-[#fbfcf9] border-b border-zinc-100 flex items-center justify-between gap-2 text-[11px]">
+          <div className="px-3.5 py-2 bg-[#fbfcf9] border-b border-zinc-100 flex items-center justify-between gap-2 text-[11px]">
             <div className="min-w-0">
               <div className="font-bold text-zinc-800 flex items-center gap-1.5">
-                <i className={`fa-solid fa-mobile-screen-button ${
-                  phoneStatus === 'fcm_ready' || phoneStatus === 'tray_only' ? 'text-emerald-600' : 'text-amber-600'
-                }`} />
+                <UiIcon
+                  name="bell"
+                  size={13}
+                  className={phoneStatus === 'fcm_ready' || phoneStatus === 'tray_only' ? 'text-emerald-600' : 'text-amber-600'}
+                />
                 <span>
                   {phoneStatus === 'fcm_ready'
                     ? 'Phone Tray Push ON'
@@ -228,31 +231,30 @@ export function NotificationCenter() {
             ) : null}
           </div>
 
-          <div className="max-h-[380px] overflow-y-auto divide-y divide-zinc-100">
+          <div className="max-h-[340px] overflow-y-auto divide-y divide-zinc-100">
             {notifications.length === 0 ? (
-              <div className="p-8 text-center text-zinc-400 space-y-1.5">
-                <i className="fa-solid fa-bell-slash text-2xl text-zinc-300 mb-1"></i>
-                <p className="text-xs font-bold text-zinc-700">No Notifications</p>
-                <p className="text-[11px] text-zinc-400">All system broadcasts and alerts will appear here</p>
+              <div className="p-6 text-center text-zinc-400 space-y-1">
+                <UiIcon name="bell" size={22} className="text-zinc-300 mx-auto" />
+                <p className="text-xs font-bold text-zinc-700 m-0">No alerts yet</p>
               </div>
             ) : (
               notifications.map((n) => (
                 <div
                   key={n.id}
                   onClick={() => !n.read && handleMarkAsRead(n)}
-                  className={`p-3.5 transition-colors hover:bg-zinc-50 cursor-pointer flex gap-3 items-start justify-between ${
+                  className={`p-3 transition-colors hover:bg-zinc-50 cursor-pointer flex gap-2.5 items-start justify-between ${
                     n.read ? 'opacity-60' : 'bg-white'
                   }`}
                 >
                   <div className="flex gap-2.5 min-w-0">
                     <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs shrink-0 mt-0.5 ${
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
                         n.isBroadcast
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : 'bg-zinc-100 text-zinc-600'
                       }`}
                     >
-                      <i className={`fa-solid ${n.isBroadcast ? 'fa-bullhorn' : 'fa-envelope'}`}></i>
+                      <UiIcon name={n.isBroadcast ? 'bell' : 'mail'} size={14} />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 mb-0.5">
@@ -263,8 +265,8 @@ export function NotificationCenter() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-zinc-600 font-medium leading-relaxed">{n.message}</p>
-                      <p className="text-[10px] text-zinc-400 font-medium mt-1">
+                      <p className="text-xs text-zinc-600 font-medium leading-snug m-0">{n.message}</p>
+                      <p className="text-[10px] text-zinc-400 font-medium mt-1 m-0">
                         {n.createdAt?.toDate ? n.createdAt.toDate().toLocaleString() : 'Just now'}
                       </p>
                     </div>
@@ -278,7 +280,7 @@ export function NotificationCenter() {
                     className="text-zinc-300 hover:text-rose-600 transition-colors p-1 shrink-0 cursor-pointer"
                     title="Dismiss alert"
                   >
-                    <i className="fa-solid fa-trash-can text-xs"></i>
+                    <UiIcon name="trash" size={14} />
                   </button>
                 </div>
               ))

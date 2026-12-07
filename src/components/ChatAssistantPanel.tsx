@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
+import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 function parseInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
@@ -108,25 +109,30 @@ interface Props {
   onSendToAudit?: (slip: Slip) => void
 }
 
-const STARTER_PROMPTS = [
+const STARTER_PROMPTS: Array<{ label: string; icon: SemanticIconName; text: string }> = [
   {
-    label: '🔥 100 Odds Over 1.5 Today',
-    text: 'Odds Factory pls build a 100 odds Over 1.5 analytical slip for today',
+    label: '100x Over 1.5',
+    icon: 'flame',
+    text: 'Build a 100 odds Over 1.5 analytical slip for today',
   },
   {
-    label: '🚀 2k Odds Weekend Acca',
+    label: '2k Weekend Acca',
+    icon: 'lightning',
     text: 'Build a 2k odds accumulator for the weekend',
   },
   {
-    label: '🛡️ 10x Conservative 1X & 1UP',
+    label: '10x Conservative',
+    icon: 'shield_check',
     text: 'Give me 10 odds conservative Double Chance and 1UP games across football & basketball today',
   },
   {
-    label: '🎯 5 Games 1X2 & Corners',
+    label: '5x 1X2 & Corners',
+    icon: 'target',
     text: 'Build 5 analytical games with 1X2 and Corners today',
   },
   {
-    label: '📋 Check Games & Get Code',
+    label: 'Audit & Book Code',
+    icon: 'ticket',
     text: 'Arsenal vs Chelsea Over 1.5, Barcelona vs Atletico Madrid 1X, Lakers vs Celtics Lakers Win — check risk and give me SportyBet code',
   },
 ]
@@ -135,7 +141,7 @@ const WELCOME_MSG: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   text:
-    'Tell me what ticket you want in plain English (e.g. "Build a 2k odds accumulator for the weekend" or "Give me 100 odds Over 1.5 games today") OR paste your own list of matches & markets to check stats, flag risky legs, and get your SportyBet booking code.',
+    'Ask for any custom target (e.g. "Build a 2k weekend acca") or paste your matches and markets for live stats, risk flags, and a SportyBet code.',
 }
 
 export function ChatAssistantPanel({ onSendToAudit }: Props) {
@@ -411,50 +417,47 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
   }
 
   return (
-    <div className="max-w-4xl mx-auto flex flex-col gap-3 pb-4 font-sans animate-in fade-in duration-200">
-      {/* Header Banner */}
-      <section className="rounded-[18px] bg-[#183b2d] text-white p-4 sm:p-5 shadow-xs flex items-center justify-between gap-3 flex-wrap">
-        <div className="space-y-1">
-          <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dfff46] flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#dfff46] animate-pulse" />
-            <span>Odds Factory Chat Analyst</span>
-          </div>
-          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight m-0">
-            Ask for custom slips or paste games for a SportyBet code
-          </h2>
-          <p className="text-[11px] sm:text-xs text-[#c7d8cc] m-0">
-            Supports 2x–2,000x targets, live Football &amp; Basketball form stats, risk alerts &amp; direct booking.
-          </p>
-        </div>
-        {messages.length > 1 && (
-          <button
-            type="button"
-            onClick={() => setMessages([WELCOME_MSG])}
-            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors"
-          >
-            New Chat
-          </button>
-        )}
-      </section>
+    <div className="max-w-4xl mx-auto flex flex-col gap-3 pb-6 font-sans animate-in fade-in duration-200">
+      <CompactBanner
+        eyebrow={
+          <>
+            <span className="w-1.5 h-1.5 rounded-full bg-[#dfff46] animate-pulse" />
+            <span>AI Analyst</span>
+          </>
+        }
+        title="Custom Slips & Code Audit"
+        actions={
+          messages.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => setMessages([WELCOME_MSG])}
+              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
+            >
+              New Chat
+            </button>
+          ) : null
+        }
+      />
 
       {/* Quick Prompts */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar flex-wrap">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar flex-nowrap sm:flex-wrap">
         {STARTER_PROMPTS.map((sp) => (
           <button
             key={sp.label}
             type="button"
             disabled={isSending}
             onClick={() => callChatApi(sp.text)}
-            className="px-3 py-1.5 rounded-full bg-white hover:bg-[#eef5f0] border border-[#dce4de] text-[#183b2d] text-xs font-bold transition-colors cursor-pointer shadow-2xs disabled:opacity-50 shrink-0"
+            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#eef5f0] border border-[#dce4de] text-[#183b2d] text-[11px] font-bold transition-colors cursor-pointer shadow-2xs disabled:opacity-50 shrink-0 inline-flex items-center gap-1.5"
           >
-            {sp.label}
+            <UiIcon name={sp.icon} size={13} className="text-[#183b2d]" />
+            <span>{sp.label}</span>
           </button>
         ))}
       </div>
 
       {/* Chat Thread + Docked Composer */}
-      <div className="bg-white border border-[#dce4de] rounded-[20px] shadow-xs flex flex-col overflow-hidden">
-        <div className="p-4 sm:p-5 space-y-5 min-h-[380px] max-h-[60vh] overflow-y-auto bg-[#fafcfa]">
+      <div className="bg-white border border-[#dce4de] rounded-2xl shadow-xs flex flex-col overflow-hidden">
+        <div className="p-3.5 sm:p-4 space-y-4 min-h-[290px] max-h-[54vh] overflow-y-auto bg-[#fafcfa]">
           {messages.map((msg) => {
             const riskyCount = msg.slip?.picks?.filter((p) => p.isRisky).length || 0
             return (
@@ -518,8 +521,8 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                           disabled={msg.slip.isBooking}
                           className="px-3 py-1.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          <i className={`fa-solid ${msg.slip.isBooking ? 'fa-circle-notch fa-spin' : 'fa-ticket'}`} />
-                          <span>{msg.slip.isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
+                          <UiIcon name={msg.slip.isBooking ? 'refresh' : 'ticket'} size={14} className={msg.slip.isBooking ? 'animate-spin' : ''} />
+                          <span>{msg.slip.isBooking ? 'Booking…' : 'SportyBet Code'}</span>
                         </button>
                         {riskyCount > 0 && (
                           <button
@@ -650,9 +653,9 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
           })}
 
           {isSending && (
-            <div className="flex items-center gap-2 text-xs font-mono text-[#183b2d] bg-white border border-[#dce7df] rounded-2xl px-4 py-3 w-fit shadow-2xs">
-              <i className="fa-solid fa-circle-notch fa-spin" />
-              <span>Scanning SportyBet markets, verifying form stats &amp; analyzing risk…</span>
+            <div className="flex items-center gap-2 text-xs font-mono text-[#183b2d] bg-white border border-[#dce7df] rounded-xl px-3.5 py-2.5 w-fit shadow-2xs">
+              <UiIcon name="refresh" size={14} className="animate-spin" />
+              <span>Scanning live markets &amp; risk…</span>
             </div>
           )}
           <div ref={endRef} />
@@ -664,7 +667,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
             e.preventDefault()
             callChatApi(input)
           }}
-          className="border-t border-[#e3e9e5] bg-white p-3 flex items-end gap-2"
+          className="border-t border-[#e3e9e5] bg-white p-2.5 flex items-end gap-2"
         >
           <textarea
             rows={2}
@@ -676,23 +679,22 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                 callChatApi(input)
               }
             }}
-            placeholder='Ask e.g. "Build a 2k odds weekend acca" OR paste games: "Arsenal vs Chelsea Over 1.5, Lakers Win — give me SportyBet code"'
-            className="flex-1 bg-[#f7faf8] border border-[#e3e9e5] focus:border-[#183b2d] rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-[#16201c] placeholder:text-zinc-400 focus:outline-none resize-none transition-colors"
+            placeholder='Ask e.g. "Build 2k weekend acca" or paste matches...'
+            className="flex-1 bg-[#f7faf8] border border-[#e3e9e5] focus:border-[#183b2d] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#16201c] placeholder:text-zinc-400 focus:outline-none resize-none transition-colors"
           />
           <button
             type="submit"
             disabled={isSending || !input.trim()}
-            className="px-5 py-3 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs sm:text-sm cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5 shadow-2xs"
+            className="px-4 py-2.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5 shadow-2xs"
           >
-            <i className="fa-solid fa-paper-plane" />
+            <UiIcon name="send" size={14} />
             <span>Send</span>
           </button>
         </form>
       </div>
 
-      {/* Disclaimer */}
       <p className="text-[10px] text-[#71807a] text-center m-0 px-2">
-        Copy-Trade Notice: Odds Factory provides probability analytics only — no outcome is guaranteed or “sure”. Copying any ticket on a third-party sportsbook is strictly your voluntary choice at your own financial risk.
+        Copy-trade probability analytics only — no outcome guaranteed.
       </p>
 
       {inspectingTarget && (

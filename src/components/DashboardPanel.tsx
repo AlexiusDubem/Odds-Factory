@@ -4,6 +4,7 @@ import { collection, query, getDocs, orderBy, limit } from 'firebase/firestore'
 import { auth, db } from '../config/firebase'
 import type { Slip } from '../types'
 import type { DailySurePick } from '../data/sportybetCompetitions'
+import { CompactBanner, MetricTile, UiIcon } from './ui/PremiumPrimitives'
 
 interface Props {
   onLoadSlip?: (slip: Slip) => void
@@ -99,128 +100,101 @@ export const DashboardPanel = ({ }: Props) => {
     : 'LIVE FOOTBALL & BASKETBALL FEED'
 
   return (
-    <div className="space-y-7 pb-12 animate-in fade-in duration-200">
-      {/* ── Hero Banner ────────────────────────────────────────────────── */}
-      <section className="relative overflow-hidden rounded-[18px] bg-[#183b2d] text-white p-7 sm:p-9 min-h-[255px] flex flex-col justify-between shadow-xs">
-        {/* Geometric Accent Circle */}
-        <div 
-          className="absolute -right-[195px] -top-[245px] w-[470px] h-[470px] rounded-full border-[90px] border-[#dfff46]/10 pointer-events-none"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 max-w-[620px] space-y-3.5">
-          <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#b4d4bd]">
-            Data-Backed Sports Analysis + Live SportyBet Odds
-          </div>
-          <h2 className="text-3xl sm:text-[38px] font-extrabold tracking-[-2.3px] leading-[1.13] text-white m-0">
-            Smart picks.<br />Fewer busted slips.
-          </h2>
-          <p className="text-xs sm:text-[14px] text-[#c7d8cc] max-w-[490px] leading-relaxed m-0 pb-2">
-            Every recommendation is backed by live standings, recent form, scoring projections, and SportyBet market consensus—covering Football &amp; Basketball in the Builder and all sports in Ticket Audit.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+    <div className="space-y-4 pb-16 animate-in fade-in duration-200">
+      <CompactBanner
+        eyebrow={
+          <>
+            <span className="w-1.5 h-1.5 rounded-full bg-[#dfff46] animate-pulse" />
+            <span>{feedLabel}</span>
+          </>
+        }
+        title="Smart analytics. Cleaner slips."
+        subtitle="Calibrated Football & Basketball selections + multi-sport code auditing."
+        actions={
+          <>
             <Link
               to="/builder"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[9px] bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-extrabold text-xs transition-all shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-extrabold text-xs shadow-xs"
             >
-              <i className="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
-              <span>Build Smart Ticket</span>
+              <UiIcon name="picks" size={14} />
+              <span>Model Picks</span>
+            </Link>
+            <Link
+              to="/rollover"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/15"
+            >
+              <UiIcon name="rollover" size={14} />
+              <span>Rollover</span>
             </Link>
             <Link
               to="/audit"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[9px] bg-transparent hover:bg-white/10 text-white font-extrabold text-xs border border-[#62816d] transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-transparent hover:bg-white/10 text-white font-bold text-xs border border-[#62816d]"
             >
-              <span>Audit Booking Code</span>
+              <UiIcon name="audit" size={14} />
+              <span>Audit</span>
             </Link>
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        <div className="relative z-10 mt-6 sm:mt-0 sm:absolute sm:right-8 sm:bottom-7 font-mono text-[11px] text-[#dfff46] flex items-center gap-2 self-start sm:self-auto">
-          <span className="w-2 h-2 rounded-full bg-[#dfff46] animate-pulse"></span>
-          <span>{feedLabel}</span>
-        </div>
-      </section>
-
-      {/* ── 3 Key Stat Cards ───────────────────────────────────────────── */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="bg-white border border-[#e5e9e5] rounded-[13px] p-5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-1">
-          <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-            Average Win Chance
-          </div>
-          <div className="text-[25px] font-extrabold tracking-[-1px] text-[#16201c]">
-            {avgHealth !== null ? (
-              <>{avgHealth}%</>
-            ) : (
-              <span className="text-[18px] text-[#aab8b2]">No slips yet</span>
-            )}
-          </div>
-          <p className="text-[11px] text-[#71807a] m-0">Average win rating across your saved slips</p>
-        </div>
-
-        <div className="bg-white border border-[#e5e9e5] rounded-[13px] p-5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-1">
-          <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-            Average Profit Edge
-          </div>
-          <div className="text-[25px] font-extrabold tracking-[-1px] text-[#15966a]">
-            {slips.length > 0
+      {/* ── 3 Compact KPI Tiles ───────────────────────────────────────────── */}
+      <section className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
+        <MetricTile
+          label="Avg Hit Rate"
+          value={avgHealth !== null ? `${avgHealth}%` : '—'}
+        />
+        <MetricTile
+          label="Avg Edge"
+          tone="emerald"
+          value={
+            slips.length > 0
               ? (() => {
                   const positiveEV = allSavedLegs.filter(l => l.ev && l.ev > 0)
                   if (positiveEV.length === 0) return '—'
                   const avg = positiveEV.reduce((a, l) => a + (l.ev || 0), 0) / positiveEV.length
                   return `+${(avg * 100).toFixed(1)}%`
                 })()
-              : '—'}
-          </div>
-          <p className="text-[11px] text-[#71807a] m-0">Extra payout value over bookmaker odds</p>
-        </div>
-
-        <div className="bg-white border border-[#e5e9e5] rounded-[13px] p-5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-1">
-          <div className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#8a9690]">
-            Saved Slips
-          </div>
-          <div className="text-[25px] font-extrabold tracking-[-1px] text-[#16201c]">
-            {totalSavedSlips}
-          </div>
-          <p className="text-[11px] text-[#71807a] m-0">Tickets built or audited in your account</p>
-        </div>
+              : '—'
+          }
+        />
+        <MetricTile label="Saved Slips" value={totalSavedSlips} />
       </section>
 
       {/* ── Content Grid: Today's Top Picks + Slip Check ─────────── */}
-      <section className="grid grid-cols-1 lg:grid-cols-[1.45fr_0.9fr] gap-6">
+      <section className="grid grid-cols-1 lg:grid-cols-[1.45fr_0.9fr] gap-4">
         {/* Left Column: Today's Top Verified Picks */}
-        <div className="space-y-3.5">
+        <div className="space-y-2.5">
           <div className="flex items-baseline justify-between">
-            <h3 className="text-base font-extrabold tracking-[-0.5px] text-[#16201c] m-0">
-              Today’s top verified picks
+            <h3 className="text-sm font-extrabold tracking-tight text-[#16201c] m-0">
+              Top Model Selections
             </h3>
             <Link
               to="/builder"
-              className="font-mono text-[10px] font-medium text-[#688177] hover:text-[#16201c] transition-colors"
+              className="font-mono text-[10px] font-bold text-[#688177] hover:text-[#16201c]"
             >
-              BUILD A TICKET →
+              BUILD TICKET →
             </Link>
           </div>
 
-          <div className="bg-white border border-[#e5e9e5] rounded-[14px] overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.02)] divide-y divide-[#e5e9e5]">
+          <div className="bg-white border border-[#e5e9e5] rounded-2xl overflow-hidden shadow-2xs divide-y divide-[#e5e9e5]">
             {loading ? (
-              <div className="p-8 text-center text-xs font-mono text-[#71807a]">
-                <i className="fa-solid fa-circle-notch fa-spin mr-2 text-[#183b2d]"></i>
-                Analyzing live SportyBet Football &amp; Basketball lines…
+              <div className="p-6 text-center text-xs font-mono text-[#71807a] flex items-center justify-center gap-2">
+                <UiIcon name="refresh" size={14} className="animate-spin text-[#183b2d]" />
+                <span>Syncing Football &amp; Basketball markets…</span>
               </div>
             ) : feedError || livePicks.length === 0 ? (
-              <div className="p-8 text-center space-y-3">
-                <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
-                  <i className="fa-solid fa-triangle-exclamation text-sm"></i>
+              <div className="p-6 text-center space-y-2.5">
+                <div className="w-9 h-9 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
+                  <UiIcon name="warning" size={16} />
                 </div>
-                <p className="text-xs text-[#52615b] max-w-sm mx-auto leading-relaxed">
-                  {feedError || 'No qualified verified matches available right now. We never display placeholder picks.'}
+                <p className="text-xs text-[#52615b] max-w-sm mx-auto">
+                  {feedError || 'No qualifying matches right now.'}
                 </p>
                 <button
                   onClick={fetchDashboardData}
                   className="chip font-bold text-xs cursor-pointer"
                 >
-                  <i className="fa-solid fa-rotate-right mr-1.5"></i>Retry Sync
+                  <UiIcon name="refresh" size={12} /> Retry
                 </button>
               </div>
             ) : (
@@ -343,14 +317,10 @@ export const DashboardPanel = ({ }: Props) => {
 
             <Link
               to="/audit"
-              className="w-full mt-3 inline-flex items-center justify-center py-3 rounded-[8px] bg-[#16201c] hover:bg-black text-white font-extrabold text-xs transition-colors cursor-pointer text-center"
+              className="w-full mt-2 inline-flex items-center justify-center py-2.5 rounded-xl bg-[#16201c] hover:bg-black text-white font-extrabold text-xs transition-colors cursor-pointer text-center"
             >
-              Audit a SportyBet code →
+              Audit Booking Code →
             </Link>
-
-            <p className="font-sans text-[11px] text-[#71807a] text-center m-0 pt-1">
-              Drop risky picks or swap markets in one tap before staking.
-            </p>
           </div>
         </div>
       </section>

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react'
 import type { DailySurePick } from '../data/sportybetCompetitions'
+import { UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 interface Props {
   allLivePicks: DailySurePick[]
@@ -8,18 +9,18 @@ interface Props {
   onInspectPick: (pick: DailySurePick) => void
 }
 
-export const SPORTYBET_CATEGORIES_EXPLORER = [
-  { id: 'ALL', label: 'ALL Markets', icon: 'fa-solid fa-layer-group' },
-  { id: 'MAIN', label: 'MAIN (1X2/DC)', icon: 'fa-solid fa-star' },
-  { id: 'GOALS', label: 'GOALS (Over/GG)', icon: 'fa-solid fa-futbol' },
-  { id: 'CORNERS', label: 'CORNERS', icon: 'fa-solid fa-flag' },
-  { id: 'HALF', label: 'HALF', icon: 'fa-solid fa-stopwatch' },
-  { id: 'TEAM', label: 'TEAM', icon: 'fa-solid fa-shield' },
-  { id: 'SPECIAL', label: 'SPECIAL (2-UP)', icon: 'fa-solid fa-bolt' },
-  { id: 'MATCH', label: 'MATCH COMBOS', icon: 'fa-solid fa-fire' },
-  { id: 'BOOKING', label: 'BOOKING/CARDS', icon: 'fa-solid fa-clone' },
-  { id: 'MINUTES', label: 'MINUTES', icon: 'fa-solid fa-clock-rotate-left' },
-] as const
+export const SPORTYBET_CATEGORIES_EXPLORER: Array<{ id: string; label: string; icon: SemanticIconName }> = [
+  { id: 'ALL', label: 'ALL Markets', icon: 'stack' },
+  { id: 'MAIN', label: 'MAIN (1X2/DC)', icon: 'star' },
+  { id: 'GOALS', label: 'GOALS (Over/GG)', icon: 'football' },
+  { id: 'CORNERS', label: 'CORNERS', icon: 'flag' },
+  { id: 'HALF', label: 'HALF', icon: 'stopwatch' },
+  { id: 'TEAM', label: 'TEAM', icon: 'shield_check' },
+  { id: 'SPECIAL', label: 'SPECIAL (2UP)', icon: 'lightning' },
+  { id: 'MATCH', label: 'COMBOS', icon: 'flame' },
+  { id: 'BOOKING', label: 'BOOKINGS', icon: 'copy' },
+  { id: 'MINUTES', label: 'MINUTES', icon: 'history' },
+]
 
 export function EliteSinglesExplorer({
   allLivePicks,
@@ -143,43 +144,40 @@ export function EliteSinglesExplorer({
     <div className="space-y-5 animate-in fade-in duration-200 font-sans">
       {/* ── Headline Matchday Alert ── */}
       {hasUCL && (
-        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#0d1f38] to-[#122b4d] border border-blue-400/30 text-white flex items-center justify-between gap-4 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/40 text-blue-300 flex items-center justify-center shrink-0">
-              <i className="fa-solid fa-trophy text-lg" />
+        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#0d1f38] to-[#122b4d] border border-blue-400/30 text-white flex items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/40 text-blue-300 flex items-center justify-center shrink-0">
+              <UiIcon name="trophy" size={18} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-ping" />
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-300">
-                  Prime European Slate Active
+                  UCL Matchday
                 </span>
               </div>
-              <h3 className="text-base font-extrabold text-white tracking-tight mt-0.5">
-                UEFA Champions League Matchday Tonight
+              <h3 className="text-sm font-extrabold text-white tracking-tight m-0 truncate">
+                Champions League Slate Active
               </h3>
-              <p className="text-xs text-blue-200/80 leading-snug">
-                Verified European fixtures prioritized below. Pick individual predictions or assemble into your custom slip.
-              </p>
             </div>
           </div>
           <button
             onClick={() => setSelectedLeagueFilter(uniqueLeagues.find(l => l.toLowerCase().includes('champions league')) || 'ALL')}
-            className="px-3.5 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-extrabold text-xs shrink-0 transition-colors cursor-pointer shadow-xs"
+            className="px-3 py-1.5 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-extrabold text-xs shrink-0 transition-colors cursor-pointer"
           >
-            Show UCL Only
+            Filter UCL
           </button>
         </div>
       )}
 
       {/* ── Search & League Filters ── */}
-      <div className="card p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="card p-3.5 space-y-2.5">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           <div className="relative flex-1">
-            <i className="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-xs" />
+            <UiIcon name="audit" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
             <input
               type="text"
-              placeholder="Search team or competition (e.g. Barcelona, Bayern, UCL)…"
+              placeholder="Search team or league…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-4 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs font-medium focus:bg-white focus:outline-none focus:ring-1 focus:ring-zinc-800 transition-colors"
@@ -197,10 +195,6 @@ export function EliteSinglesExplorer({
 
         {/* SportyBet Category Tabs */}
         <div className="pt-2 border-t border-zinc-100 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-bold text-zinc-600">
-            <span>SportyBet Market Categories</span>
-            <span className="font-mono text-[10px] text-emerald-700">{selectedCategory} Active</span>
-          </div>
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {SPORTYBET_CATEGORIES_EXPLORER.map((cat) => {
               const active = selectedCategory === cat.id
@@ -209,13 +203,13 @@ export function EliteSinglesExplorer({
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 border ${
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 border ${
                     active
                       ? 'bg-zinc-950 text-[#dfff46] border-zinc-950 shadow-xs'
                       : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border-zinc-200'
                   }`}
                 >
-                  <i className={`${cat.icon} text-[10px]`} />
+                  <UiIcon name={cat.icon} size={12} />
                   <span>{cat.label}</span>
                 </button>
               )
@@ -272,8 +266,8 @@ export function EliteSinglesExplorer({
                     {group.league}
                   </span>
                 </div>
-                <span className="text-[10px] font-mono text-zinc-500 shrink-0">
-                  <i className="fa-regular fa-clock mr-1" />
+                <span className="text-[10px] font-mono text-zinc-500 shrink-0 inline-flex items-center gap-1">
+                  <UiIcon name="history" size={11} />
                   {group.kickoff}
                 </span>
               </div>
@@ -281,45 +275,44 @@ export function EliteSinglesExplorer({
               {/* Match Teams */}
               <div className="flex items-center justify-between gap-3">
                 <div className="space-y-0.5 min-w-0">
-                  <h3 className="text-base font-extrabold text-zinc-950 tracking-tight truncate">
+                  <h3 className="text-sm sm:text-base font-extrabold text-zinc-950 tracking-tight truncate m-0">
                     {group.homeTeam} <span className="font-normal text-xs text-zinc-400">vs</span> {group.awayTeam}
                   </h3>
                   <div className="text-[11px] text-zinc-500 font-mono">
-                    Model Confidence: <span className="text-emerald-700 font-bold">{Math.round((group.bestPick.probability || 0.75) * 100)}%</span>
+                    Confidence: <span className="text-emerald-700 font-bold">{Math.round((group.bestPick.probability || 0.75) * 100)}%</span>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => onInspectPick(group.bestPick)}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 border border-zinc-200 transition-colors shrink-0 cursor-pointer"
-                  title="Inspect deep stats and match physics"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 border border-zinc-200 transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1"
                 >
-                  <i className="fa-solid fa-chart-simple mr-1 text-emerald-600" />
-                  Inspect
+                  <UiIcon name="chart" size={12} className="text-emerald-600" />
+                  <span>Stats</span>
                 </button>
               </div>
 
-              {/* Featured Primary AI Prediction */}
+              {/* Featured Primary Prediction */}
               <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                     {group.bestPick.marketId === '60100'
-                      ? '⚡ 2UP Early Payout'
+                      ? '2UP Early Payout'
                       : group.bestPick.marketId === '10'
-                      ? '🛡️ Double Chance Lock'
+                      ? 'Double Chance'
                       : group.bestPick.marketFamily === 'corners'
-                      ? '🚩 Corner Play'
+                      ? 'Corner Play'
                       : group.bestPick.marketFamily === 'btts'
-                      ? '🔥 Both Teams To Score'
-                      : '⚽ Top Model Selection'}
+                      ? 'BTTS'
+                      : 'Top Model Pick'}
                   </span>
                   <span className="font-mono font-black text-sm text-zinc-950">
                     @{group.bestPick.odds.toFixed(2)}
                   </span>
                 </div>
 
-                <div className="font-extrabold text-sm text-zinc-900">
+                <div className="font-extrabold text-xs sm:text-sm text-zinc-900">
                   {group.bestPick.market}
                 </div>
 
@@ -336,8 +329,8 @@ export function EliteSinglesExplorer({
                         : 'bg-zinc-950 hover:bg-zinc-800 text-white shadow-xs'
                     }`}
                   >
-                    <i className={`fa-solid ${isBestSelected ? 'fa-check' : 'fa-plus'}`} />
-                    <span>{isBestSelected ? 'Added to Slip' : 'Add to Slip'}</span>
+                    <UiIcon name={isBestSelected ? 'check' : 'sparkle'} size={12} />
+                    <span>{isBestSelected ? 'Added' : 'Add'}</span>
                   </button>
                 </div>
               </div>

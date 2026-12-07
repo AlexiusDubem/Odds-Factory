@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+import { UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 export type ToastType = 'success' | 'warning' | 'error' | 'info'
 
@@ -11,13 +10,11 @@ export interface ToastMessage {
   description?: string
 }
 
-// ─── Icons ────────────────────────────────────────────────────────────────────
-
-const ICONS: Record<ToastType, string> = {
-  success: 'fa-solid fa-circle-check',
-  warning: 'fa-solid fa-triangle-exclamation',
-  error: 'fa-solid fa-circle-xmark',
-  info: 'fa-solid fa-circle-info',
+const ICONS: Record<ToastType, SemanticIconName> = {
+  success: 'check_circle',
+  warning: 'warning',
+  error: 'error_circle',
+  info: 'info',
 }
 
 const COLORS: Record<ToastType, { bar: string; icon: string; bg: string; border: string; title: string }> = {
@@ -71,9 +68,10 @@ function ToastItem({
     <div
       className={`flex items-start gap-3 w-80 rounded-xl shadow-lg border ${c.bg} ${c.border} overflow-hidden animate-in slide-in-from-right-4 fade-in duration-200`}
     >
-      {/* colour bar */}
       <div className={`w-1 self-stretch shrink-0 ${c.bar}`} />
-      <i className={`${ICONS[toast.type]} ${c.icon} mt-3.5 text-base shrink-0`} />
+      <div className="mt-3.5 shrink-0">
+        <UiIcon name={ICONS[toast.type]} size={18} className={c.icon} />
+      </div>
       <div className="flex-1 py-3 pr-2">
         <p className={`text-sm font-semibold ${c.title}`}>{toast.title}</p>
         {toast.description && (
@@ -82,9 +80,9 @@ function ToastItem({
       </div>
       <button
         onClick={() => onDismiss(toast.id)}
-        className="p-2 mt-2 mr-1 text-slate-400 hover:text-slate-600 transition-colors shrink-0"
+        className="p-2 mt-2 mr-1 text-slate-400 hover:text-slate-600 transition-colors shrink-0 cursor-pointer"
       >
-        <i className="fa-solid fa-xmark text-xs" />
+        <UiIcon name="close" size={14} />
       </button>
     </div>
   )

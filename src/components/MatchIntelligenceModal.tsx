@@ -10,6 +10,7 @@ import {
   fetchEventMarketsWithOpta,
   type LiveMatchIntelligence,
 } from '../engine/geminiService'
+import { StatusPill, UiIcon } from './ui/PremiumPrimitives'
 
 interface Props {
   matchPick: DailySurePick
@@ -158,24 +159,15 @@ export function MatchIntelligenceModal({
                 {matchPick.kickoff}
               </span>
               {isLoadingIntel || isLoadingMarkets ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
-                  <i className="fa-solid fa-circle-notch fa-spin text-[9px]"></i>
-                  Checking live stats feed…
-                </span>
+                <StatusPill variant="pending" icon="refresh">Syncing Stats…</StatusPill>
               ) : hasOptaData ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
-                  <i className="fa-solid fa-check-double text-[9px]"></i>
-                  Data Verified
-                </span>
+                <StatusPill variant="verified" icon="check_circle">Data Verified</StatusPill>
               ) : (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center gap-1">
-                  <i className="fa-solid fa-triangle-exclamation text-[9px]"></i>
-                  Limited Match Data
-                </span>
+                <StatusPill variant="risk" icon="warning">Limited Data</StatusPill>
               )}
             </div>
 
-            <h2 className="text-xl sm:text-2xl font-extrabold text-[#16201c] tracking-tight truncate">
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#16201c] tracking-tight truncate m-0">
               {away ? (
                 <>
                   {home} <span className="font-normal text-sm text-[#71807a]">vs</span> {away}
@@ -185,7 +177,7 @@ export function MatchIntelligenceModal({
               )}
             </h2>
             {hasOptaData && (
-              <p className="text-xs text-[#53625b] font-medium">
+              <p className="text-[11px] text-[#53625b] font-medium m-0">
                 {physics.primaryGameDynamic}
               </p>
             )}
@@ -193,66 +185,66 @@ export function MatchIntelligenceModal({
 
           <button
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 border border-[#e3e9e5] text-[#71807a] hover:text-[#16201c] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            className="w-8 h-8 rounded-full bg-white hover:bg-zinc-100 border border-[#e3e9e5] text-[#71807a] hover:text-[#16201c] flex items-center justify-center cursor-pointer transition-colors shrink-0"
             aria-label="Close"
           >
-            <i className="fa-solid fa-xmark text-sm"></i>
+            <UiIcon name="close" size={14} />
           </button>
         </div>
 
         {/* ── Tab Bar ─────────────────────────────────────────────────── */}
-        <div className="px-5 sm:px-6 py-3 border-b border-[#e3e9e5] bg-white flex items-center justify-between gap-2 flex-wrap">
+        <div className="px-4 sm:px-5 py-2.5 border-b border-[#e3e9e5] bg-white flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('intelligence')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                 activeTab === 'intelligence'
                   ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
                   : 'bg-[#f8faf8] text-[#33463c] border-[#e3e9e5] hover:bg-[#eef3f0]'
               }`}
             >
-              <i className="fa-solid fa-chart-simple text-xs"></i>
-              <span>Why This Pick</span>
+              <UiIcon name="chart" size={13} />
+              <span>Analysis</span>
             </button>
             <button
               onClick={() => setActiveTab('booming')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                 activeTab === 'booming'
                   ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
                   : 'bg-[#f8faf8] text-[#33463c] border-[#e3e9e5] hover:bg-[#eef3f0]'
               }`}
             >
-              <i className="fa-solid fa-arrows-rotate text-xs"></i>
-              <span>Change Market / Alternative Boom ({totalBoomingCount})</span>
+              <UiIcon name="swap" size={13} />
+              <span>Other Markets ({totalBoomingCount})</span>
             </button>
           </div>
         </div>
 
         {/* ── Tab Content ─────────────────────────────────────────────── */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 bg-white">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1 bg-white">
           {activeTab === 'intelligence' ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
               {/* Honest No-Data Banner when stats are unavailable */}
               {!isLoadingIntel && !hasOptaData && (
-                <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-1">
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-1">
                   <div className="font-extrabold flex items-center gap-1.5">
-                    <i className="fa-solid fa-circle-info"></i>
-                    <span>Limited Statistical Feed for This Match</span>
+                    <UiIcon name="info" size={14} />
+                    <span>Limited Feed for This Match</span>
                   </div>
-                  <p className="text-rose-800 leading-relaxed">
-                    {noOptaMessage || liveIntel?.message || `Live team table stats are unavailable for ${home}${away ? ` vs ${away}` : ''} (${matchPick.league}). Only honest odds-implied pricing is shown when form feeds are missing.`}
+                  <p className="text-rose-800 leading-snug m-0">
+                    {noOptaMessage || liveIntel?.message || `Live team table stats are unavailable for ${home}${away ? ` vs ${away}` : ''} (${matchPick.league}). Odds-implied pricing only.`}
                   </p>
                 </div>
               )}
 
               {/* Current Pick Hero Card */}
-              <div className="p-5 rounded-2xl bg-[#f4f8f5] border border-[#cde0d4] space-y-3">
+              <div className="p-4 rounded-2xl bg-[#f4f8f5] border border-[#cde0d4] space-y-2.5">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#183b2d] text-[#dfff46]">
-                    Current Ticket Pick
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#183b2d] text-[#dfff46]">
+                    Active Selection
                   </span>
                   <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#183b2d]">
-                    <span>{hasOptaData ? `${winChance}% Win Chance` : 'Stats Unverified'}</span>
+                    <span>{hasOptaData ? `${winChance}% Est. Chance` : 'Stats Unverified'}</span>
                     <span>·</span>
                     <span className="text-sm font-black">@{matchPick.odds.toFixed(2)}</span>
                     {hasOptaData && (
@@ -263,14 +255,14 @@ export function MatchIntelligenceModal({
                   </div>
                 </div>
 
-                <div className="text-lg font-extrabold text-[#16201c]">
+                <div className="text-base sm:text-lg font-extrabold text-[#16201c]">
                   {matchPick.market}
                 </div>
 
-                <div className="p-3.5 bg-white rounded-xl border border-[#dce8e0] text-xs text-[#2b3a32] leading-relaxed space-y-1.5">
+                <div className="p-3 bg-white rounded-xl border border-[#dce8e0] text-xs text-[#2b3a32] leading-snug space-y-1">
                   <div className="font-extrabold text-[#16201c] flex items-center gap-1.5">
-                    <i className="fa-solid fa-magnifying-glass-chart text-emerald-600"></i>
-                    <span>Why This Pick Was Chosen:</span>
+                    <UiIcon name="audit" size={14} className="text-emerald-600" />
+                    <span>Model Reasoning</span>
                   </div>
                   <p className="m-0">{currentRationale}</p>
                 </div>
@@ -278,10 +270,10 @@ export function MatchIntelligenceModal({
                 <div className="flex justify-end">
                   <button
                     onClick={() => setActiveTab('booming')}
-                    className="px-4 py-2 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-colors"
+                    className="px-3.5 py-2 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-colors"
                   >
-                    <i className="fa-solid fa-fire"></i>
-                    <span>See {totalBoomingCount} Alternative Markets →</span>
+                    <UiIcon name="flame" size={14} />
+                    <span>Explore {totalBoomingCount} Markets →</span>
                   </button>
                 </div>
               </div>
@@ -418,9 +410,9 @@ export function MatchIntelligenceModal({
                         </div>
                       )}
                       {opta?.missingPlayersSample && opta.missingPlayersSample.length > 0 && (
-                        <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                          <i className="fa-solid fa-kit-medical mr-1.5"></i>
-                          <strong>Unavailable / Injured:</strong> {opta.missingPlayersSample.join(', ')}
+                        <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-1.5">
+                          <UiIcon name="warning" size={14} className="shrink-0 mt-0.5" />
+                          <span><strong>Unavailable:</strong> {opta.missingPlayersSample.join(', ')}</span>
                         </div>
                       )}
                     </div>
@@ -429,21 +421,21 @@ export function MatchIntelligenceModal({
               )}
             </div>
           ) : (
-            /* ── Alternative Boom & Market Switcher Tab ─────────────────── */
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            /* ── Alternative Market Switcher Tab ─────────────────── */
+            <div className="space-y-3.5">
+              <div className="p-3.5 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-extrabold text-[#16201c] uppercase tracking-wider m-0">
-                    All Analyzed Markets for This Match
+                    All Analyzed Markets
                   </h3>
                   <p className="text-[11px] text-[#53625b] mt-0.5 m-0">
-                    Every line is scored with statistical form, scoring pace &amp; true win probability. Pick any option below to update your ticket.
+                    Tap any scored alternative line to swap your ticket pick.
                   </p>
                 </div>
                 {isLoadingMarkets && (
                   <span className="text-[11px] font-mono text-[#183b2d] font-bold flex items-center gap-1.5 shrink-0">
-                    <i className="fa-solid fa-circle-notch fa-spin"></i>
-                    Loading all SportyBet markets…
+                    <UiIcon name="refresh" size={13} className="animate-spin" />
+                    Loading markets…
                   </span>
                 )}
               </div>
@@ -499,13 +491,10 @@ export function MatchIntelligenceModal({
               )}
 
               {boomingTiers.length === 0 ? (
-                <div className="p-10 text-center rounded-xl border border-[#e3e9e5] bg-[#fbfcf9] space-y-2">
-                  <i className="fa-solid fa-shield text-2xl text-[#84918a]"></i>
+                <div className="p-8 text-center rounded-xl border border-[#e3e9e5] bg-[#fbfcf9] space-y-1.5">
+                  <UiIcon name="shield_check" size={24} className="text-[#84918a] mx-auto" />
                   <p className="text-sm font-bold text-[#16201c] m-0">
-                    {isLoadingMarkets ? 'Scanning SportyBet markets…' : 'No stronger alternative lines in this filter'}
-                  </p>
-                  <p className="text-xs text-[#71807a] m-0">
-                    Try selecting "All Markets" above or keep your current selection.
+                    {isLoadingMarkets ? 'Scanning markets…' : 'No alternatives in this filter'}
                   </p>
                 </div>
               ) : (
@@ -514,9 +503,9 @@ export function MatchIntelligenceModal({
                     <div key={tier.tierName} className="space-y-2.5">
                       <div className="flex items-center justify-between pb-1.5 border-b border-[#e3e9e5]">
                         <div className="flex items-center gap-2">
-                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${tier.badgeBg} ${tier.color} ${tier.badgeBorder}`}>
-                            <i className={`${tier.icon} mr-1`}></i>
-                            {tier.tierName}
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${tier.badgeBg} ${tier.color} ${tier.badgeBorder}`}>
+                            <UiIcon name={tier.icon} size={11} />
+                            <span>{tier.tierName}</span>
                           </span>
                           <span className="text-[11px] font-mono text-[#71807a]">
                             {tier.oddsRange}

@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { collection, getDocs, doc, deleteDoc, addDoc, serverTimestamp, query, orderBy, limit, updateDoc } from 'firebase/firestore'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { broadcastPhoneNotification, showSystemPhoneNotification, requestPhoneNotificationPermission } from '../services/notificationService'
+import { UiIcon } from './ui/PremiumPrimitives'
 
 interface UserStats {
   id: string
@@ -401,13 +402,13 @@ export const ControlPanel = () => {
 
   if (!isAuthorized) {
     return (
-      <div className="max-w-md mx-auto my-16 bg-white border border-rose-200 rounded-[28px] p-8 text-center space-y-4 shadow-sm font-sans animate-in fade-in duration-200">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-2xl">
-          <i className="fa-solid fa-lock"></i>
+      <div className="max-w-md mx-auto my-12 bg-white border border-rose-200 rounded-2xl p-6 text-center space-y-3 shadow-sm font-sans animate-in fade-in duration-200">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+          <UiIcon name="lock" size={22} />
         </div>
-        <h2 className="text-xl font-black text-zinc-950">Access Restricted</h2>
-        <p className="text-xs text-zinc-500 leading-relaxed">
-          The Odds Factory Administrative Command Center is strictly reserved for authorized system administrators. Your account (<span className="font-mono text-zinc-800 font-semibold">{auth.currentUser?.email || 'Guest'}</span>) does not have administrative clearance.
+        <h2 className="text-lg font-black text-zinc-950 m-0">Access Restricted</h2>
+        <p className="text-xs text-zinc-500 leading-snug m-0">
+          Reserved for authorized administrators (<span className="font-mono text-zinc-800 font-semibold">{auth.currentUser?.email || 'Guest'}</span>).
         </p>
         <button
           onClick={() => window.location.href = '/dashboard'}
@@ -421,133 +422,134 @@ export const ControlPanel = () => {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 text-zinc-500 space-y-3">
-        <i className="fa-solid fa-circle-notch fa-spin text-3xl text-zinc-900"></i>
-        <p className="text-xs font-bold text-zinc-500">Loading Command Center Telemetry…</p>
+      <div className="flex flex-col items-center justify-center py-20 text-zinc-500 space-y-2.5">
+        <UiIcon name="refresh" size={26} className="text-zinc-900 animate-spin" />
+        <p className="text-xs font-bold text-zinc-500 m-0">Loading Telemetry…</p>
       </div>
     )
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16 font-sans animate-in fade-in duration-300">
+    <div className="space-y-4 max-w-6xl mx-auto pb-12 font-sans animate-in fade-in duration-300">
       {/* ── Header Banner ────────────────────────────────────────────────── */}
-      <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 sm:p-8 shadow-[0_2px_20px_rgba(0,0,0,0.02)] relative overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-xs relative overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <span className="text-[10px] font-black uppercase tracking-wider bg-zinc-950 text-white px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
-                <i className="fa-solid fa-shield-halved text-[9px] text-emerald-400"></i>
-                Superadmin Command Center
+                <UiIcon name="shield_check" size={11} className="text-emerald-400" />
+                <span>Superadmin</span>
               </span>
               <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Real-Time Telemetry Live
+                Live Telemetry
               </span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-zinc-950 tracking-tight">
-              Platform & User Telemetry
+            <h2 className="text-xl sm:text-2xl font-black text-zinc-950 tracking-tight m-0">
+              Platform Telemetry
             </h2>
-            <p className="text-xs text-zinc-500 mt-1 font-medium">
-              Real-time user engagement, slip optimization metrics, and system operations.
+            <p className="text-xs text-zinc-500 mt-0.5 font-medium m-0">
+              User metrics, risk catches, and push broadcasts.
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={fetchAdminData}
-              className="py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold rounded-xl transition-all flex items-center gap-2 cursor-pointer shadow-xs"
+              className="py-2 px-3.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
-              <i className="fa-solid fa-rotate-right text-xs"></i>
-              <span>Refresh Metrics</span>
+              <UiIcon name="refresh" size={13} />
+              <span>Refresh</span>
             </button>
           </div>
         </div>
 
         {broadcastBanner && (
-          <div className="mt-5 p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs text-emerald-900 font-semibold">
+          <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs text-emerald-900 font-semibold">
             <div className="flex items-center gap-2">
-              <i className="fa-solid fa-bullhorn text-emerald-600"></i>
+              <UiIcon name="megaphone" size={14} className="text-emerald-600 shrink-0" />
               <span>{broadcastBanner}</span>
             </div>
             <button
               onClick={() => setBroadcastBanner(null)}
-              className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+              className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer p-1"
+              aria-label="Dismiss banner"
             >
-              <i className="fa-solid fa-xmark"></i>
+              <UiIcon name="close" size={13} />
             </button>
           </div>
         )}
       </div>
 
       {/* ── 4 Key Metric Bento Cards ────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Total Users */}
-        <div className="bg-white border border-zinc-200/80 rounded-[28px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-2">
+        <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Total User Audience</span>
-            <div className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 flex items-center justify-center text-xs">
-              <i className="fa-solid fa-users"></i>
+            <span className="text-[10px] font-black uppercase tracking-wider">Audience</span>
+            <div className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 flex items-center justify-center">
+              <UiIcon name="users" size={14} />
             </div>
           </div>
-          <div className="text-3xl font-black text-zinc-950">{users.length}</div>
-          <p className="text-[11px] text-zinc-500 font-medium">
-            <strong className="text-emerald-600 font-bold">{users.filter((u) => !u.isGuest).length}</strong> Registered • {users.filter((u) => u.isGuest).length} Guests
+          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{users.length}</div>
+          <p className="text-[11px] text-zinc-500 font-medium m-0">
+            <strong className="text-emerald-600 font-bold">{users.filter((u) => !u.isGuest).length}</strong> Reg · {users.filter((u) => u.isGuest).length} Guest
           </p>
         </div>
 
         {/* Slips Processed */}
-        <div className="bg-white border border-zinc-200/80 rounded-[28px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-2">
+        <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Accumulators Generated</span>
-            <div className="w-7 h-7 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center text-xs">
-              <i className="fa-solid fa-ticket"></i>
+            <span className="text-[10px] font-black uppercase tracking-wider">Slips Built</span>
+            <div className="w-7 h-7 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <UiIcon name="ticket" size={14} />
             </div>
           </div>
-          <div className="text-3xl font-black text-zinc-950">{totalSlips}</div>
-          <p className="text-[11px] text-zinc-500 font-medium">
-            Avg <strong className="text-zinc-900 font-bold">{(totalSlips / Math.max(1, users.length)).toFixed(1)}</strong> slips per punter
+          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{totalSlips}</div>
+          <p className="text-[11px] text-zinc-500 font-medium m-0">
+            Avg <strong className="text-zinc-900 font-bold">{(totalSlips / Math.max(1, users.length)).toFixed(1)}</strong> / user
           </p>
         </div>
 
         {/* Matches Analyzed */}
-        <div className="bg-white border border-zinc-200/80 rounded-[28px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-2">
+        <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Matches Analyzed</span>
-            <div className="w-7 h-7 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center text-xs">
-              <i className="fa-solid fa-futbol"></i>
+            <span className="text-[10px] font-black uppercase tracking-wider">Matches</span>
+            <div className="w-7 h-7 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center">
+              <UiIcon name="football" size={14} />
             </div>
           </div>
-          <div className="text-3xl font-black text-zinc-950">{totalMatches}</div>
-          <p className="text-[11px] text-zinc-500 font-medium">
-            SportyBet catalog matches tracked
+          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{totalMatches}</div>
+          <p className="text-[11px] text-zinc-500 font-medium m-0">
+            Live lines tracked
           </p>
         </div>
 
         {/* Mobile vs Desktop */}
-        <div className="bg-white border border-zinc-200/80 rounded-[28px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-2">
+        <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Mobile Traffic Share</span>
-            <div className="w-7 h-7 rounded-full bg-purple-50 text-purple-700 flex items-center justify-center text-xs">
-              <i className="fa-solid fa-mobile-screen"></i>
+            <span className="text-[10px] font-black uppercase tracking-wider">Mobile Share</span>
+            <div className="w-7 h-7 rounded-full bg-purple-50 text-purple-700 flex items-center justify-center">
+              <UiIcon name="mobile" size={14} />
             </div>
           </div>
-          <div className="text-3xl font-black text-zinc-950">{mobilePct}%</div>
-          <p className="text-[11px] text-zinc-500 font-medium">
-            {mobileCount} Mobile • {desktopCount} Desktop
+          <div className="text-2xl sm:text-3xl font-black text-zinc-950">{mobilePct}%</div>
+          <p className="text-[11px] text-zinc-500 font-medium m-0">
+            {mobileCount} Mobile · {desktopCount} Web
           </p>
         </div>
       </div>
 
       {/* ── Main Two-Column Layout ────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left Column (2 Cols): Live User Directory */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="lg:col-span-2 space-y-3">
+          <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div>
-                <h3 className="text-lg font-black text-zinc-950 tracking-tight">Active User Directory</h3>
-                <p className="text-xs text-zinc-500 font-medium">
-                  Real-time telemetry of punters registered and browsing on Odds Factory
+                <h3 className="text-base font-black text-zinc-950 tracking-tight m-0">User Directory</h3>
+                <p className="text-xs text-zinc-500 font-medium m-0">
+                  Registered &amp; guest sessions
                 </p>
               </div>
 
@@ -555,7 +557,7 @@ export const ControlPanel = () => {
               <div className="bg-zinc-100 p-1 rounded-xl flex items-center gap-1 self-start sm:self-auto text-xs font-bold">
                 <button
                   onClick={() => setUserFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                     userFilter === 'all' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
@@ -563,15 +565,15 @@ export const ControlPanel = () => {
                 </button>
                 <button
                   onClick={() => setUserFilter('registered')}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                     userFilter === 'registered' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
-                  Registered
+                  Reg
                 </button>
                 <button
                   onClick={() => setUserFilter('guests')}
-                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                     userFilter === 'guests' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
@@ -582,32 +584,32 @@ export const ControlPanel = () => {
 
             {/* Search Input */}
             <div className="relative">
-              <i className="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-xs"></i>
+              <UiIcon name="audit" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
               <input
                 type="text"
-                placeholder="Search punters by email, name, or UID…"
+                placeholder="Search email, name, or UID…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2.5 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 transition-colors"
+                className="w-full pl-9 pr-4 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 transition-colors"
               />
             </div>
 
             {/* User List */}
-            <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
               {filteredUsers.length === 0 ? (
-                <div className="text-center py-12 text-zinc-400 space-y-2">
-                  <i className="fa-regular fa-folder-open text-3xl text-zinc-300"></i>
-                  <p className="text-xs font-semibold">No punters found matching this filter</p>
+                <div className="text-center py-10 text-zinc-400 space-y-1.5">
+                  <UiIcon name="folder" size={28} className="text-zinc-300 mx-auto" />
+                  <p className="text-xs font-semibold m-0">No users matching filter</p>
                 </div>
               ) : (
                 filteredUsers.map((u) => (
                   <div
                     key={u.id}
-                    className="p-3.5 bg-zinc-50/70 hover:bg-zinc-50 border border-zinc-200/60 rounded-2xl flex items-center justify-between gap-3 transition-colors"
+                    className="p-3 bg-zinc-50/70 hover:bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-3 transition-colors"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
                           u.isGuest
                             ? 'bg-zinc-200 text-zinc-600'
                             : 'bg-emerald-100 text-emerald-800'
@@ -616,7 +618,7 @@ export const ControlPanel = () => {
                         {u.displayName ? u.displayName.slice(0, 2).toUpperCase() : 'PU'}
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <span className="text-xs font-black text-zinc-900 truncate">
                             {u.displayName || u.email}
                           </span>
@@ -627,25 +629,21 @@ export const ControlPanel = () => {
                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             }`}
                           >
-                            {u.isGuest ? 'Guest' : 'Registered'}
+                            {u.isGuest ? 'Guest' : 'Reg'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 mt-0.5 text-[11px] text-zinc-400">
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-zinc-400">
                           <span className="truncate">{u.email}</span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1">
-                            <i
-                              className={`fa-solid ${
-                                u.isMobile ? 'fa-mobile-screen' : 'fa-laptop'
-                              } text-[10px]`}
-                            ></i>
+                          <span>·</span>
+                          <span className="flex items-center gap-1 shrink-0">
+                            <UiIcon name={u.isMobile ? 'mobile' : 'laptop'} size={11} />
                             {u.device || 'Browser'}
                           </span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2.5 shrink-0">
                       <div className="text-right hidden sm:block">
                         <div className="text-xs font-black text-zinc-900">
                           {u.slipCount} slips
@@ -657,10 +655,10 @@ export const ControlPanel = () => {
 
                       <button
                         onClick={() => handleDeleteUser(u.id)}
-                        className="w-7 h-7 rounded-lg hover:bg-rose-50 text-zinc-400 hover:text-rose-600 flex items-center justify-center text-xs transition-colors cursor-pointer"
+                        className="w-7 h-7 rounded-lg hover:bg-rose-50 text-zinc-400 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
                         title="Delete User Telemetry"
                       >
-                        <i className="fa-solid fa-trash-can"></i>
+                        <UiIcon name="trash" size={14} />
                       </button>
                     </div>
                   </div>
@@ -671,13 +669,13 @@ export const ControlPanel = () => {
         </div>
 
         {/* Right Column: Dropped Traps & System Health */}
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Top Dropped Traps */}
-          <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-base font-black text-zinc-950 tracking-tight">Top Flagged Risky Picks</h3>
-                <p className="text-[11px] text-zinc-400 font-medium">High-risk selections caught by ticket audit</p>
+                <h3 className="text-sm font-black text-zinc-950 tracking-tight m-0">Flagged Risks</h3>
+                <p className="text-[11px] text-zinc-400 font-medium m-0">High-risk selections caught</p>
               </div>
 
               <select
@@ -689,32 +687,31 @@ export const ControlPanel = () => {
                 <option value={24 * 3600 * 1000}>24h</option>
                 <option value={7 * 24 * 3600 * 1000}>7d</option>
                 <option value={30 * 24 * 3600 * 1000}>30d</option>
-                <option value={0}>All Time</option>
+                <option value={0}>All</option>
               </select>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {droppedPicks.length === 0 ? (
-                <div className="text-center py-8 text-zinc-400">
-                  <i className="fa-solid fa-shield-halved text-2xl mb-2 text-zinc-300"></i>
-                  <p className="text-xs font-semibold">No high-risk traps recorded yet</p>
-                  <p className="text-[10px] text-zinc-400 mt-1">As slips are audited, flagged traps will appear here</p>
+                <div className="text-center py-6 text-zinc-400 space-y-1">
+                  <UiIcon name="shield_check" size={24} className="text-zinc-300 mx-auto" />
+                  <p className="text-xs font-semibold m-0">No risky traps recorded</p>
                 </div>
               ) : (
                 droppedPicks.map((p, idx) => (
                   <div
                     key={idx}
-                    className="p-3 bg-zinc-50/70 border border-zinc-200/60 rounded-xl flex items-center justify-between text-xs"
+                    className="p-2.5 bg-zinc-50/70 border border-zinc-200/60 rounded-xl flex items-center justify-between text-xs"
                   >
                     <div className="min-w-0 pr-2">
                       <div className="font-bold text-zinc-900 truncate">{p.matchLabel}</div>
                       <div className="text-[10px] text-rose-600 font-semibold flex items-center gap-1 mt-0.5">
-                        <i className="fa-solid fa-triangle-exclamation text-[9px]"></i>
-                        <span>{p.market}</span>
+                        <UiIcon name="warning" size={11} />
+                        <span className="truncate">{p.market}</span>
                       </div>
                     </div>
                     <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black shrink-0 border border-rose-200">
-                      Dropped {p.count}x
+                      {p.count}x
                     </span>
                   </div>
                 ))
@@ -723,41 +720,41 @@ export const ControlPanel = () => {
           </div>
 
           {/* System Infrastructure Health */}
-          <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-3">
-            <h3 className="text-base font-black text-zinc-950 tracking-tight">System Infrastructure</h3>
-            
+          <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-2.5">
+            <h3 className="text-sm font-black text-zinc-950 tracking-tight m-0">Infrastructure</h3>
+
             <div className="space-y-2 text-xs font-medium">
-              <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-2">
+              <div className="p-2.5 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-zinc-700">
-                  <i className={`fa-solid fa-server ${optaHealth.live ? 'text-emerald-500' : 'text-amber-500'}`}></i>
-                  SportyBet &amp; Stats Live Feed
+                  <UiIcon name="server" size={14} className={optaHealth.live ? 'text-emerald-500' : 'text-amber-500'} />
+                  <span>Live Odds Feed</span>
                 </span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   optaHealth.live
                     ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
                     : 'text-amber-800 bg-amber-50 border-amber-200'
                 }`}>
-                  {optaHealth.live ? optaHealth.detail : optaHealth.detail}
+                  {optaHealth.detail}
                 </span>
               </div>
 
-              <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
+              <div className="p-2.5 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
                 <span className="flex items-center gap-2 text-zinc-700">
-                  <i className="fa-solid fa-shield-check text-blue-500"></i>
-                  Verification &amp; Multi-Sport Policy
+                  <UiIcon name="shield_check" size={14} className="text-blue-500" />
+                  <span>Multi-Sport Verification</span>
                 </span>
                 <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                  Fact-Backed Active
+                  Active
                 </span>
               </div>
 
-              <div className="p-3 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
+              <div className="p-2.5 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between">
                 <span className="flex items-center gap-2 text-zinc-700">
-                  <i className="fa-solid fa-cloud text-purple-500"></i>
-                  Firebase & API Hosting
+                  <UiIcon name="cloud" size={14} className="text-purple-500" />
+                  <span>Firebase &amp; API</span>
                 </span>
                 <span className="text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full">
-                  {isFirebaseConfigured ? 'Connected' : 'Local Mode'}
+                  {isFirebaseConfigured ? 'Connected' : 'Local'}
                 </span>
               </div>
             </div>
@@ -766,91 +763,95 @@ export const ControlPanel = () => {
       </div>
 
       {/* ── Global Broadcast Center ──────────────────────────────────────── */}
-      <div className="bg-white border border-zinc-200/80 rounded-[32px] p-6 sm:p-8 shadow-[0_2px_12px_rgba(0,0,0,0.02)] space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
-            <div className="flex items-center gap-2 mb-1">
-              <div className="w-6 h-6 rounded-lg bg-zinc-900 text-white flex items-center justify-center text-xs">
-                <i className="fa-solid fa-bullhorn"></i>
+            <div className="flex items-center gap-2 mb-0.5">
+              <div className="w-6 h-6 rounded-lg bg-zinc-900 text-white flex items-center justify-center">
+                <UiIcon name="megaphone" size={13} />
               </div>
-              <h3 className="text-xl font-black text-zinc-950 tracking-tight">Global Broadcast Center</h3>
+              <h3 className="text-base sm:text-lg font-black text-zinc-950 tracking-tight m-0">Broadcast Center</h3>
             </div>
-            <p className="text-xs text-zinc-500 font-medium">
-              Push real-time announcements straight to users&apos; phone notification panels and in-app alert banners.
+            <p className="text-xs text-zinc-500 font-medium m-0">
+              Send real-time banners &amp; phone push alerts.
             </p>
           </div>
-          <span className="text-[11px] font-bold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto shrink-0">
-            <i className="fa-solid fa-mobile-screen-button mr-1.5" />
-            {pushDeviceCount} Subscribed Push {pushDeviceCount === 1 ? 'Device' : 'Devices'}
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto shrink-0">
+            <UiIcon name="mobile" size={13} />
+            <span>{pushDeviceCount} Push {pushDeviceCount === 1 ? 'Device' : 'Devices'}</span>
           </span>
         </div>
 
         {dispatchNotice && (
-          <div className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-start gap-2.5 ${
+          <div className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
             dispatchNotice.ok
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}>
-            <i className={`fa-solid mt-0.5 shrink-0 ${dispatchNotice.ok ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-amber-600'}`} />
+            <UiIcon
+              name={dispatchNotice.ok ? 'check_circle' : 'warning'}
+              size={15}
+              className={`shrink-0 mt-0.5 ${dispatchNotice.ok ? 'text-emerald-600' : 'text-amber-600'}`}
+            />
             <span>{dispatchNotice.text}</span>
           </div>
         )}
 
-        <form onSubmit={handleSendNotification} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="sm:col-span-2 space-y-1.5">
-              <label className="text-xs font-bold text-zinc-700">Announcement Title</label>
+        <form onSubmit={handleSendNotification} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2 space-y-1">
+              <label className="text-xs font-bold text-zinc-700">Title</label>
               <input
                 type="text"
                 value={notifTitle}
                 onChange={(e) => setNotifTitle(e.target.value)}
-                placeholder="e.g. Weekend Model Update or Maintenance Notice"
+                placeholder="e.g. Weekend Update or Notice"
                 required
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-zinc-400"
+                className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-zinc-400"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-zinc-700">Target Audience</label>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-zinc-700">Audience</label>
               <select
                 value={notifTarget}
                 onChange={(e) => setNotifTarget(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-zinc-400"
+                className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-zinc-400"
               >
-                <option value="ALL">All Users & Phones (Global)</option>
-                <option value="registered">Registered Punters Only</option>
-                <option value="guests">Guest Sessions Only</option>
+                <option value="ALL">All Users</option>
+                <option value="registered">Registered Only</option>
+                <option value="guests">Guests Only</option>
               </select>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-zinc-700">Phone Tap Action (Link)</label>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-zinc-700">Tap Link</label>
               <select
                 value={notifUrl}
                 onChange={(e) => setNotifUrl(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-zinc-400"
+                className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-bold text-zinc-800 focus:outline-none focus:border-zinc-400"
               >
-                <option value="/builder">Acca Builder (/builder)</option>
-                <option value="/audit">Slip Auditor (/audit)</option>
-                <option value="/history">Ticket Ledger (/history)</option>
-                <option value="/dashboard">Dashboard (/dashboard)</option>
+                <option value="/builder">Model Picks (/builder)</option>
+                <option value="/audit">Slip Audit (/audit)</option>
+                <option value="/history">History (/history)</option>
+                <option value="/dashboard">Overview (/dashboard)</option>
               </select>
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-zinc-700">Announcement Message</label>
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-zinc-700">Message</label>
             <textarea
               value={notifMessage}
               onChange={(e) => setNotifMessage(e.target.value)}
-              placeholder="Enter message text that will be broadcast to punters…"
-              rows={3}
+              placeholder="Broadcast message…"
+              rows={2}
               required
-              className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 resize-none"
+              className="w-full px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 resize-none"
             ></textarea>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={async () => {
@@ -861,7 +862,7 @@ export const ControlPanel = () => {
                 }
                 const shown = await showSystemPhoneNotification(
                   notifTitle.trim() || 'Odds Factory Phone Alert Test',
-                  notifMessage.trim() || 'This is how broadcasts appear in your phone notification panel.',
+                  notifMessage.trim() || 'Preview of notification tray alert.',
                   notifUrl,
                   `admin-test-${Date.now()}`
                 )
@@ -869,31 +870,31 @@ export const ControlPanel = () => {
                   ok: shown.shown,
                   text: shown.shown
                     ? (perm.warning
-                      ? `Phone tray alert fired! Note: ${perm.warning}`
-                      : 'Phone tray test alert delivered to this device—pull down your notification panel to view it.')
-                    : (shown.error || 'Could not display test phone notification.'),
+                      ? `Phone alert fired: ${perm.warning}`
+                      : 'Test alert delivered to this device.')
+                    : (shown.error || 'Could not display test notification.'),
                 })
               }}
-              className="px-4 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold rounded-xl transition-all flex items-center gap-2 cursor-pointer"
+              className="px-3.5 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
             >
-              <i className="fa-solid fa-bell text-xs text-emerald-600"></i>
-              <span>Test on My Phone</span>
+              <UiIcon name="bell" size={14} className="text-emerald-600" />
+              <span>Test Phone</span>
             </button>
 
             <button
               type="submit"
               disabled={isSending}
-              className="px-6 py-2.5 bg-zinc-950 hover:bg-black text-white text-xs font-black rounded-xl transition-all flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+              className="px-5 py-2 bg-zinc-950 hover:bg-black text-white text-xs font-black rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
             >
               {isSending ? (
                 <>
-                  <i className="fa-solid fa-circle-notch fa-spin text-xs"></i>
-                  <span>Broadcasting…</span>
+                  <UiIcon name="refresh" size={14} className="animate-spin" />
+                  <span>Sending…</span>
                 </>
               ) : (
                 <>
-                  <i className="fa-solid fa-paper-plane text-xs"></i>
-                  <span>Send Broadcast + Phone Push</span>
+                  <UiIcon name="send" size={14} />
+                  <span>Send Broadcast</span>
                 </>
               )}
             </button>
@@ -902,20 +903,20 @@ export const ControlPanel = () => {
 
         {/* Live Broadcast Feed */}
         {broadcasts.length > 0 && (
-          <div className="pt-4 border-t border-zinc-100 space-y-3">
-            <h4 className="text-xs font-black text-zinc-900 uppercase tracking-wider">
-              Live & Past Broadcasts ({broadcasts.length})
+          <div className="pt-3 border-t border-zinc-100 space-y-2">
+            <h4 className="text-xs font-black text-zinc-900 uppercase tracking-wider m-0">
+              Broadcasts ({broadcasts.length})
             </h4>
             <div className="space-y-2">
               {broadcasts.map((b) => (
                 <div
                   key={b.id}
-                  className={`p-3.5 rounded-2xl border flex items-start justify-between gap-4 transition-colors ${
+                  className={`p-3 rounded-xl border flex items-start justify-between gap-3 transition-colors ${
                     b.active ? 'bg-emerald-50/50 border-emerald-200/80' : 'bg-zinc-50 border-zinc-200/60 opacity-60'
                   }`}
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-xs text-zinc-900">{b.title}</span>
                       <span
                         className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
@@ -924,29 +925,29 @@ export const ControlPanel = () => {
                             : 'bg-zinc-200 text-zinc-600'
                         }`}
                       >
-                        {b.active ? 'Live Now' : 'Deactivated'}
+                        {b.active ? 'Live' : 'Inactive'}
                       </span>
-                      <span className="text-[10px] text-zinc-400 font-medium">• {b.createdAt}</span>
+                      <span className="text-[10px] text-zinc-400 font-medium">· {b.createdAt}</span>
                     </div>
-                    <p className="text-xs text-zinc-600 font-medium">{b.message}</p>
+                    <p className="text-xs text-zinc-600 font-medium m-0">{b.message}</p>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {b.active && (
                       <button
                         onClick={() => handleDeactivateBroadcast(b.id)}
-                        className="px-2.5 py-1 text-[10px] font-bold bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg transition-colors cursor-pointer"
+                        className="px-2 py-1 text-[10px] font-bold bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg transition-colors cursor-pointer"
                         title="Deactivate broadcast"
                       >
-                        Deactivate
+                        Stop
                       </button>
                     )}
                     <button
                       onClick={() => handleDeleteBroadcast(b.id)}
-                      className="w-7 h-7 rounded-lg hover:bg-rose-50 text-zinc-400 hover:text-rose-600 flex items-center justify-center text-xs transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-lg hover:bg-rose-50 text-zinc-400 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
                       title="Delete broadcast"
                     >
-                      <i className="fa-solid fa-trash-can"></i>
+                      <UiIcon name="trash" size={13} />
                     </button>
                   </div>
                 </div>

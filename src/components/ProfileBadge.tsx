@@ -1,4 +1,5 @@
 import type { MatchProfile, Sport } from '../types'
+import { UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 const PROFILE_COLORS: Record<string, string> = {
   high_goal: 'bg-emerald-500/20 text-emerald-600 border-emerald-500/30',
@@ -23,27 +24,21 @@ interface Props {
   sport: Sport
 }
 
-function getSportIcon(sport: string) {
+function getSportIconName(sport: string): SemanticIconName {
   const lower = sport.toLowerCase()
-  if (lower.includes('football') || lower.includes('soccer')) return 'fa-regular fa-futbol'
-  if (lower.includes('tennis') && !lower.includes('table')) return 'fa-solid fa-table-tennis-paddle-ball' // using this as a stand-in, FA free doesn't have a perfect free tennis ball always
-  if (lower.includes('table tennis')) return 'fa-solid fa-table-tennis-paddle-ball'
-  if (lower.includes('ice hockey') || lower.includes('hockey')) return 'fa-solid fa-hockey-puck'
-  if (lower.includes('volleyball')) return 'fa-solid fa-volleyball'
-  if (lower.includes('baseball')) return 'fa-solid fa-baseball-bat-ball'
-  if (lower.includes('mma') || lower.includes('boxing')) return 'fa-solid fa-hand-fist'
-  return 'fa-solid fa-trophy'
+  if (lower.includes('football') || lower.includes('soccer')) return 'football'
+  if (lower.includes('basket')) return 'basketball'
+  return 'trophy'
 }
 
 export function ProfileBadge({ profile, label, sport }: Props) {
   const color = PROFILE_COLORS[profile] ?? PROFILE_COLORS.generic_balanced
-  const iconClass = getSportIcon(sport)
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${color}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${color}`}
     >
-      <i className={`${iconClass} text-[10px]`}></i>
+      <UiIcon name={getSportIconName(sport)} size={12} />
       {label}
     </span>
   )

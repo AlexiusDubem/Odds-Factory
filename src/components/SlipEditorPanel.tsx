@@ -13,6 +13,7 @@ import type { EditResult } from '../engine/slipEditor'
 import { analyzeSmartDrops, calculateSlipHealth, evaluateLegsWithOpta, type SmartDropResult } from '../engine/smartDropping'
 import { auth, db } from '../config/firebase'
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
+import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -28,11 +29,11 @@ interface Props {
 const GOAL_OPTIONS: {
   mode: OptimizationMode
   label: string
-  icon: string
+  icon: SemanticIconName
   description: string
 }[] = [
-  { mode: 'balanced',        label: 'Drop Risky Picks', icon: 'fa-solid fa-scissors',      description: 'Flags high-risk legs to drop so your slip has a much better chance of winning.' },
-  { mode: 'target_odds',     label: 'Target Payout',    icon: 'fa-solid fa-bullseye',      description: 'Trim risky legs down until your ticket hits a safer combined odds target.' },
+  { mode: 'balanced',        label: 'Drop Risky Picks', icon: 'scissors', description: 'Flag high-risk legs to drop for higher slip safety.' },
+  { mode: 'target_odds',     label: 'Target Payout',    icon: 'target',   description: 'Trim risky legs down to hit your odds target.' },
 ]
 
 // ─── SportyBet market resolution helpers ─────────────────────────────────────
@@ -662,53 +663,33 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     return (
       <>
         <ToastContainer toasts={toasts} onDismiss={dismiss} />
-        <div className="max-w-[720px] mx-auto my-12 text-center px-4 animate-in fade-in duration-200">
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-[#e9f7e4] text-[#183b2d] flex items-center justify-center text-3xl mb-5 border border-[#cbe8c4]">
-            <i className="fa-solid fa-wand-magic-sparkles" />
-          </div>
-          <div className="font-mono text-[10px] uppercase font-bold tracking-[0.1em] text-[#84918a] mb-2">
-            Multi-Sport Ticket Audit
-          </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-[-1.5px] text-[#16201c] mb-3">
-            Audit a SportyBet booking code
-          </h2>
-          <p className="text-xs sm:text-sm text-[#71807a] max-w-lg mx-auto mb-8 leading-relaxed">
-            Paste any SportyBet booking code across Football, Basketball, Tennis, and more. Every leg is checked for calibrated win chance, upset traps, and safer market swaps.
-          </p>
+        <div className="max-w-lg mx-auto my-6 text-center px-4 animate-in fade-in duration-200 space-y-5">
+          <CompactBanner
+            eyebrow="Multi-Sport Slip Audit"
+            title="Audit a SportyBet Code"
+            subtitle="Paste any booking code across all sports to inspect odds risk and swap weak legs."
+          />
 
-          <form onSubmit={handleLoadBookingCode} className="w-full max-w-md mx-auto space-y-3">
+          <form onSubmit={handleLoadBookingCode} className="bg-white border border-[#e3e9e5] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
             <input
               id="booking-code-input"
               type="text"
-              placeholder="e.g. SBT-4F8J9 or X60VQ9"
+              placeholder="e.g. X60VQ9"
               value={bookingCode}
               onChange={(e) => setBookingCode(e.target.value.toUpperCase())}
               disabled={isLoading}
-              className="w-full px-5 py-3.5 rounded-xl bg-white border border-[#e5e9e5] focus:border-[#183b2d] text-[#16201c] placeholder:text-[#8a9690] focus:outline-none text-center font-mono font-bold tracking-[0.2em] uppercase text-base shadow-xs transition-colors"
+              className="w-full px-4 py-3 rounded-xl bg-[#fafcfa] border border-[#e5e9e5] focus:border-[#183b2d] text-[#16201c] placeholder:text-[#8a9690] focus:outline-none text-center font-mono font-bold tracking-[0.2em] uppercase text-base transition-colors"
             />
             <button
               id="load-code-btn"
               type="submit"
               disabled={isLoading || !bookingCode.trim()}
-              className="w-full py-3.5 px-6 rounded-xl bg-[#16201c] hover:bg-[#202d28] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full py-3 px-5 rounded-xl bg-[#16201c] hover:bg-[#202d28] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-all disabled:opacity-50"
             >
-              {isLoading ? (
-                <>
-                  <i className="fa-solid fa-circle-notch fa-spin text-xs text-[#dfff46]" />
-                  <span>Loading &amp; auditing ticket…</span>
-                </>
-              ) : (
-                <>
-                  <i className="fa-solid fa-bolt text-xs text-[#dfff46]" />
-                  <span>Load &amp; audit ticket</span>
-                </>
-              )}
+              <UiIcon name={isLoading ? 'refresh' : 'lightning'} size={15} className={`text-[#dfff46] ${isLoading ? 'animate-spin' : ''}`} />
+              <span>{isLoading ? 'Loading & auditing…' : 'Load & Audit Code'}</span>
             </button>
           </form>
-
-          <p className="text-[11px] text-[#8a9690] mt-6">
-            Supports official SportyBet booking codes (Nigeria, Ghana, Kenya, Zambia) across Football, Basketball, Tennis, and other major sports.
-          </p>
         </div>
       </>
     )
@@ -746,14 +727,14 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               {' · '}Total Odds: <strong className="font-mono text-[#16201c]">{selectedSlip.combinedOdds.toFixed(2)}x</strong>
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap sm:justify-end">
+          <div className="flex items-center gap-1.5 flex-wrap sm:justify-end">
             <button
               onClick={() => runOptaAudit(selectedSlip, false)}
               disabled={isAuditing}
               className="chip font-bold text-xs cursor-pointer disabled:opacity-50"
             >
-              {isAuditing ? <i className="fa-solid fa-circle-notch fa-spin mr-1 text-emerald-600" /> : <i className="fa-solid fa-satellite-dish mr-1 text-emerald-600" />}
-              {isAuditing ? 'Auditing…' : 'Re-Audit Ticket'}
+              <UiIcon name="refresh" size={13} className={`text-emerald-600 ${isAuditing ? 'animate-spin' : ''}`} />
+              <span>{isAuditing ? 'Auditing…' : 'Re-Audit'}</span>
             </button>
             <button
               id="save-slip-btn"
@@ -761,40 +742,42 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               disabled={isSaving || !selectedSlip}
               className="chip font-bold text-xs cursor-pointer"
             >
-              {isSaving ? <i className="fa-solid fa-circle-notch fa-spin mr-1" /> : <i className="fa-regular fa-bookmark mr-1" />}
-              {isSaving ? 'Saving...' : 'Save'}
+              <UiIcon name={isSaving ? 'refresh' : 'check_circle'} size={13} className={isSaving ? 'animate-spin' : ''} />
+              <span>{isSaving ? 'Saving…' : 'Save'}</span>
             </button>
             <button
               id="clear-slip-btn"
               onClick={handleClear}
               className="chip font-bold text-xs text-rose-600 hover:text-rose-800 hover:bg-rose-50 cursor-pointer"
             >
-              <i className="fa-solid fa-times mr-1" />Clear
+              <UiIcon name="close" size={12} />
+              <span>Clear</span>
             </button>
             <button
               id="optimize-btn"
               onClick={() => setShowGoalPanel((v) => !v)}
               className="chip font-bold text-xs cursor-pointer"
             >
-              <i className="fa-solid fa-wand-magic-sparkles text-amber-500 mr-1" />Find Risky Picks
+              <UiIcon name="picks" size={13} className="text-amber-500" />
+              <span>Weak Links</span>
             </button>
             <button
               id="generate-code-btn"
               onClick={handleGenerateCode}
               disabled={isGenerating}
-              className="primary flex items-center justify-center gap-2 text-xs font-bold py-2.5 px-4 cursor-pointer disabled:opacity-50"
+              className="primary-btn flex items-center justify-center gap-1.5 text-xs font-bold py-2 px-3.5 cursor-pointer disabled:opacity-50"
             >
-              {isGenerating ? <i className="fa-solid fa-circle-notch fa-spin text-lime" /> : <i className="fa-solid fa-ticket text-lime" />}
-              <span>{isGenerating ? 'Booking…' : 'Get New Booking Code'}</span>
+              <UiIcon name={isGenerating ? 'refresh' : 'ticket'} size={14} className={`text-[#dfff46] ${isGenerating ? 'animate-spin' : ''}`} />
+              <span>{isGenerating ? 'Booking…' : 'Book Code'}</span>
             </button>
           </div>
         </div>
 
         {noOptaCount > 0 && !isAuditing && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 flex items-start gap-3 text-xs text-amber-900">
-            <i className="fa-solid fa-circle-exclamation text-amber-600 mt-0.5 shrink-0" />
+          <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex items-start gap-2 text-xs text-amber-900">
+            <UiIcon name="warning" size={14} className="text-amber-600 mt-0.5 shrink-0" />
             <div>
-              <strong>Partial Data Coverage:</strong> {noOptaCount} match{noOptaCount !== 1 ? 'es' : ''} on this slip could not be resolved against live event feeds. You can swap markets using <strong>Change Market</strong> or drop unverified legs.
+              <strong>{noOptaCount} match{noOptaCount !== 1 ? 'es' : ''} without live stats:</strong> Scored by market odds only. Use <strong>Swap</strong> or drop unverified legs.
             </div>
           </div>
         )}
@@ -829,29 +812,29 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
                   navigator.clipboard.writeText(generatedCode)
                   toast('success', 'Copied!', 'Booking code copied to clipboard')
                 }}
-                className="primary py-2.5 px-5 text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0"
+                className="primary-btn py-2 px-4 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <i className="fa-regular fa-copy text-sm text-[#dfff46]"></i>
-                <span>Copy Code</span>
+                <UiIcon name="copy" size={14} className="text-[#dfff46]" />
+                <span>Copy</span>
               </button>
             </div>
             <p className="fine m-0">
-              Paste this into SportyBet → <b>Betslip</b> → <b>Load Code</b> to place your ticket instantly.
+              Load on SportyBet → <b>Betslip</b> → <b>Load Code</b>.
             </p>
           </div>
         )}
 
         {/* ── AI Analysis Panel ────────────────────────────────────────────── */}
         {aiAnalysis && (
-          <div className="rounded-2xl border border-violet-200 bg-violet-50/50 p-6 space-y-4 shadow-sm backdrop-blur-md relative overflow-hidden transition-all">
-            <div className="absolute top-0 right-0 p-4">
-              <button onClick={() => setAiAnalysis(null)} className="text-violet-400 hover:text-violet-600 transition-colors">
-                <i className="fa-solid fa-xmark text-lg" />
+          <div className="rounded-2xl border border-violet-200 bg-violet-50/50 p-4 sm:p-5 space-y-3 shadow-sm relative overflow-hidden">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-violet-900 flex items-center gap-1.5 m-0">
+                <UiIcon name="sparkle" size={15} className="text-emerald-600" /> Deep Analysis
+              </h3>
+              <button onClick={() => setAiAnalysis(null)} className="text-violet-400 hover:text-violet-600 cursor-pointer p-1">
+                <UiIcon name="close" size={14} />
               </button>
             </div>
-            <h3 className="text-base font-bold text-violet-900 flex items-center gap-2">
-              <i className="fa-solid fa-brain text-emerald-600 animate-pulse" /> Neural Match Deep Research
-            </h3>
             <div className="text-slate-700 text-sm leading-relaxed font-sans">
               <ReactMarkdown
                 components={{
@@ -875,52 +858,51 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
         {/* ── Goal panel ────────────────────────────────────────────────────── */}
         {showGoalPanel && (
-          <div className="rounded-2xl border border-accent/20 bg-accent/5 p-5 space-y-4 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <i className="fa-solid fa-sliders text-accent" />Optimization Goal
+          <div className="rounded-2xl border border-[#dce4de] bg-[#f7faf8] p-4 space-y-3 shadow-xs">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#16201c] flex items-center gap-1.5 m-0">
+              <UiIcon name="sliders" size={14} className="text-[#183b2d]" />
+              <span>Optimization Goal</span>
             </h3>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {GOAL_OPTIONS.map((opt) => (
                 <button key={opt.mode} onClick={() => setGoalMode(opt.mode)}
-                  className={`flex flex-col items-center gap-2 p-3 rounded-xl border text-xs font-medium text-center transition-all ${goalMode === opt.mode ? 'bg-accent text-white border-accent shadow-sm' : 'bg-white text-slate-600 border-border hover:border-accent/40'}`}>
-                  <i className={`${opt.icon} text-base`} /><span>{opt.label}</span>
+                  className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${goalMode === opt.mode ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]' : 'bg-white text-slate-700 border-[#dce4de]'}`}>
+                  <UiIcon name={opt.icon} size={14} /><span>{opt.label}</span>
                 </button>
               ))}
             </div>
-            <p className="text-xs text-slate-500">{GOAL_OPTIONS.find((o) => o.mode === goalMode)?.description}</p>
+            <p className="text-[11px] text-slate-500 m-0">{GOAL_OPTIONS.find((o) => o.mode === goalMode)?.description}</p>
             {goalMode === 'target_odds' && (
               <div className="flex items-center gap-3">
-                <label className="text-sm font-medium text-slate-700 whitespace-nowrap">Max Combined Odds</label>
+                <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Max Combined Odds</label>
                 <input id="target-odds-input" type="number" min={2} max={10000} step={0.5} value={targetOdds}
                   onChange={(e) => {
                     const val = parseFloat(e.target.value)
                     setTargetOdds(isNaN(val) ? '' : val)
                   }}
-                  className="w-28 px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+                  className="w-24 px-3 py-1.5 rounded-lg border border-[#dce4de] bg-white text-xs font-mono font-bold focus:outline-none" />
               </div>
             )}
             {goalMode === 'target_survival' && (
               <div className="flex items-center gap-3">
-                <label className="text-sm font-medium text-slate-700 whitespace-nowrap">Min Survival Rate (%)</label>
+                <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Min Hit Rate (%)</label>
                 <input id="target-survival-input" type="number" min={10} max={99} step={1} value={targetSurvival}
                   onChange={(e) => {
                     const val = parseFloat(e.target.value)
                     setTargetSurvival(isNaN(val) ? '' : val)
                   }}
-                  className="w-28 px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+                  className="w-24 px-3 py-1.5 rounded-lg border border-[#dce4de] bg-white text-xs font-mono font-bold focus:outline-none" />
               </div>
             )}
-            <div className="relative group w-full">
-              <button id="apply-optimize-btn" onClick={handleOptimize} disabled={isOptimizing} className="relative inline-block w-full p-px font-semibold leading-6 text-slate-900 bg-white shadow-md cursor-pointer rounded-xl transition-transform duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed">
-                <span className="absolute inset-0 rounded-xl bg-gradient-to-r from-teal-400 via-blue-500 to-purple-500 p-[2px] opacity-0 transition-opacity duration-500 group-hover:opacity-100" />
-                <span className="relative z-10 block py-3 rounded-xl bg-slate-950 border border-slate-800 group-hover:border-transparent transition-colors">
-                  <div className="relative z-10 flex items-center justify-center space-x-2 text-white">
-                    {isOptimizing ? <i className="fa-solid fa-circle-notch fa-spin text-accent" /> : <i className="fa-solid fa-wand-magic-sparkles transition-transform duration-500 group-hover:rotate-12 text-accent" />}
-                    <span className="transition-all duration-500 group-hover:translate-x-1">{isOptimizing ? 'Checking Every Leg with Opta…' : 'Check & Flag Risky Picks'}</span>
-                  </div>
-                </span>
-              </button>
-            </div>
+            <button
+              id="apply-optimize-btn"
+              onClick={handleOptimize}
+              disabled={isOptimizing}
+              className="w-full py-2.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              <UiIcon name={isOptimizing ? 'refresh' : 'picks'} size={14} className={isOptimizing ? 'animate-spin' : ''} />
+              <span>{isOptimizing ? 'Checking every leg…' : 'Flag Risky Picks'}</span>
+            </button>
           </div>
         )}
 
@@ -978,20 +960,25 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
         {/* ── Optimization log ─────────────────────────────────────────────── */}
         {hasOptimized && editLog.length > 0 && (
-          <div className="rounded-2xl border border-border bg-white p-5 shadow-sm">
-            <h4 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
-              <i className="fa-solid fa-clipboard-list text-accent" />Audit Log
+          <div className="rounded-2xl border border-[#dce4de] bg-white p-4 shadow-2xs">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 mb-3 flex items-center gap-1.5 m-0">
+              <UiIcon name="audit" size={14} className="text-[#183b2d]" />
+              <span>Audit Log</span>
             </h4>
-            <ul className="space-y-2">
+            <ul className="space-y-1.5 m-0 pl-0 list-none">
               {editLog.map((entry, i) => (
-                <li key={i} className={`flex items-start gap-3 text-sm ${entry.changed ? (entry.dropped ? 'text-red-500 font-medium' : 'text-slate-700') : 'text-slate-400'}`}>
-                  <i className={`mt-0.5 shrink-0 ${entry.changed ? (entry.dropped ? 'fa-solid fa-trash' : 'fa-solid fa-arrow-right-arrow-left text-accent') : 'fa-solid fa-check text-slate-300'}`} />
-                  {entry.message}
+                <li key={i} className={`flex items-start gap-2 text-xs ${entry.changed ? (entry.dropped ? 'text-red-600 font-medium' : 'text-slate-700') : 'text-slate-400'}`}>
+                  <UiIcon
+                    name={entry.changed ? (entry.dropped ? 'trash' : 'swap') : 'check'}
+                    size={13}
+                    className={`mt-0.5 shrink-0 ${entry.changed ? '' : 'text-slate-300'}`}
+                  />
+                  <span>{entry.message}</span>
                 </li>
               ))}
             </ul>
-            <p className="text-xs text-slate-400 mt-4 pt-3 border-t border-border">
-              {editLog.filter((e) => e.changed).length} change{editLog.filter((e) => e.changed).length !== 1 ? 's' : ''} made · {editLog.filter((e) => !e.changed).length} kept as-is
+            <p className="text-[11px] text-slate-400 mt-3 pt-2 border-t border-slate-100 m-0">
+              {editLog.filter((e) => e.changed).length} change{editLog.filter((e) => e.changed).length !== 1 ? 's' : ''} · {editLog.filter((e) => !e.changed).length} unchanged
             </p>
           </div>
         )}
@@ -1059,17 +1046,17 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
       {modalError && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs animate-in fade-in duration-200 font-sans">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 animate-in zoom-in-95 duration-200 border border-[#e4e9e3] space-y-4 text-center">
-            <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto text-xl">
-              <i className="fa-solid fa-triangle-exclamation"></i>
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 animate-in zoom-in-95 duration-200 border border-[#e4e9e3] space-y-3 text-center">
+            <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+              <UiIcon name="warning" size={20} />
             </div>
-            <h3 className="text-lg font-extrabold text-[#16201c]">{modalError.title}</h3>
-            <p className="text-xs text-[#71807a] leading-relaxed">{modalError.message}</p>
+            <h3 className="text-base font-extrabold text-[#16201c] m-0">{modalError.title}</h3>
+            <p className="text-xs text-[#71807a] leading-snug m-0">{modalError.message}</p>
             <button 
               onClick={() => setModalError(null)}
-              className="primary w-full py-2.5 text-xs font-bold cursor-pointer"
+              className="primary-btn w-full py-2.5 text-xs font-bold justify-center cursor-pointer"
             >
-              Okay, got it
+              Got it
             </button>
           </div>
         </div>

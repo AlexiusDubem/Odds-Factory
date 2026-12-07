@@ -1,4 +1,5 @@
 import React from 'react'
+import { UiIcon } from './ui/PremiumPrimitives'
 
 export interface PunterDna {
   playstyle: 'banker' | 'goals' | 'corners' | 'winner' | 'all'
@@ -58,7 +59,7 @@ export function PunterKycModal({ isOpen, currentDna, onSave, onClose }: Props) {
             onClick={onClose}
             className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-500 flex items-center justify-center cursor-pointer transition-colors shrink-0"
           >
-            <i className="fa-solid fa-xmark text-sm" />
+            <UiIcon name="close" size={14} />
           </button>
         </div>
 
@@ -184,8 +185,8 @@ export function PunterKycModal({ isOpen, currentDna, onSave, onClose }: Props) {
             onClick={handleSave}
             className="px-6 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white font-extrabold text-xs shadow-xs cursor-pointer flex items-center gap-2"
           >
-            <i className="fa-solid fa-check text-emerald-400" />
-            <span>Save Punter Profile</span>
+            <UiIcon name="check" size={14} className="text-emerald-400" />
+            <span>Save Profile</span>
           </button>
         </div>
       </div>

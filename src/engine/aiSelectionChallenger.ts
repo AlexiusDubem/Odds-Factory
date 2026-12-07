@@ -7,6 +7,7 @@
  */
 
 import type { DailySurePick } from '../data/sportybetCompetitions'
+import type { SemanticIconName } from '../components/ui/PremiumPrimitives'
 
 export type ChallengeAction = 'KEEP' | 'REPLACE' | 'REVIEW' | 'REMOVE'
 
@@ -18,7 +19,7 @@ export interface ChallengeResult {
   actionColor: string
   actionBg: string
   actionBorder: string
-  icon: string
+  icon: SemanticIconName
   originalPick: DailySurePick
   recommendedAlternative?: DailySurePick
   expectedValue: number
@@ -32,7 +33,7 @@ export interface ChallengeResult {
 export interface BoomingPickTier {
   tierName: string
   tierTag: string
-  icon: string
+  icon: SemanticIconName
   color: string
   badgeBg: string
   badgeBorder: string
@@ -254,7 +255,7 @@ export function getBoomingAlternatives(
     tiers.push({
       tierName: 'Conservative Options (75%+ Est. Win Chance)',
       tierTag: 'HIGH PROBABILITY',
-      icon: 'fa-solid fa-shield-halved',
+      icon: 'shield_check',
       color: 'text-emerald-700',
       badgeBg: 'bg-emerald-50',
       badgeBorder: 'border-emerald-200',
@@ -267,7 +268,7 @@ export function getBoomingAlternatives(
     tiers.push({
       tierName: 'Strong Value Plays (62–74% Win Chance)',
       tierTag: 'SOLID VALUE',
-      icon: 'fa-solid fa-circle-check',
+      icon: 'check_circle',
       color: 'text-teal-700',
       badgeBg: 'bg-teal-50',
       badgeBorder: 'border-teal-200',
@@ -280,7 +281,7 @@ export function getBoomingAlternatives(
     tiers.push({
       tierName: 'Smart Combos & Multi-Goals (50–61%)',
       tierTag: 'BALANCED',
-      icon: 'fa-solid fa-layer-group',
+      icon: 'stack',
       color: 'text-blue-700',
       badgeBg: 'bg-blue-50',
       badgeBorder: 'border-blue-200',
@@ -293,7 +294,7 @@ export function getBoomingAlternatives(
     tiers.push({
       tierName: 'High-Multiplier Boom Picks',
       tierTag: 'BIG ODDS',
-      icon: 'fa-solid fa-bolt',
+      icon: 'lightning',
       color: 'text-amber-700',
       badgeBg: 'bg-amber-50',
       badgeBorder: 'border-amber-200',
@@ -333,7 +334,7 @@ export function challengeSelection(
       actionColor: saferAlt ? 'text-amber-800' : 'text-rose-700',
       actionBg: saferAlt ? 'bg-amber-50' : 'bg-rose-50',
       actionBorder: saferAlt ? 'border-amber-200' : 'border-rose-200',
-      icon: saferAlt ? 'fa-solid fa-arrows-rotate' : 'fa-solid fa-triangle-exclamation',
+      icon: saferAlt ? 'swap' : 'warning',
       originalPick: currentPick,
       recommendedAlternative: saferAlt,
       expectedValue: ev,
@@ -369,7 +370,7 @@ export function challengeSelection(
       actionColor: 'text-emerald-800',
       actionBg: 'bg-emerald-50',
       actionBorder: 'border-emerald-200',
-      icon: 'fa-solid fa-wand-magic-sparkles',
+      icon: 'picks',
       originalPick: currentPick,
       recommendedAlternative: strongAlt,
       expectedValue: calculateExpectedValue(strongAlt.odds, altProb),
@@ -392,7 +393,7 @@ export function challengeSelection(
     actionColor: 'text-emerald-700',
     actionBg: 'bg-emerald-50',
     actionBorder: 'border-emerald-200',
-    icon: 'fa-solid fa-circle-check',
+    icon: 'check_circle',
     originalPick: currentPick,
     expectedValue: ev,
     trueProbability: trueProb,

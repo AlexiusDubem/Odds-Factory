@@ -1,4 +1,5 @@
 import type { SlipLeg } from '../types'
+import { StatusPill, UiIcon } from './ui/PremiumPrimitives'
 
 interface Props {
   leg: SlipLeg
@@ -17,9 +18,9 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
   const isNoOpta = leg.hasOptaData === false
 
   return (
-    <div className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white hover:bg-[#fafbfa] transition-colors border-b border-[#e5e9e3] last:border-b-0 font-sans">
-      <div className="flex-1 min-w-0 space-y-1.5">
-        <div className="flex items-center gap-2 flex-wrap">
+    <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 bg-white hover:bg-[#fafbfa] transition-colors border-b border-[#e5e9e3] last:border-b-0 font-sans">
+      <div className="flex-1 min-w-0 space-y-1">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <span className="w-5 h-5 rounded-full bg-[#16201c] text-[#dfff46] inline-grid place-items-center text-[10px] font-mono font-bold shrink-0">
             {index + 1}
           </span>
@@ -27,25 +28,16 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
             {leg.sport || 'FOOTBALL'}
           </span>
           {isNoOpta ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-              <i className="fa-solid fa-triangle-exclamation text-[9px]" />
-              Odds Check Only
-            </span>
+            <StatusPill variant="pending" icon="warning">Odds Check Only</StatusPill>
           ) : hasOpta ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
-              <i className="fa-solid fa-check-double text-[9px]" />
-              Audited
-            </span>
+            <StatusPill variant="verified" icon="check_circle">Audited</StatusPill>
           ) : null}
           {leg.trapWarning && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-              <i className="fa-solid fa-shield-exclamation text-[9px]" />
-              Risk Alert
-            </span>
+            <StatusPill variant="risk" icon="risk">Risk Alert</StatusPill>
           )}
         </div>
 
-        <div className="text-base font-extrabold text-[#16201c] tracking-tight">
+        <div className="text-sm sm:text-base font-extrabold text-[#16201c] tracking-tight break-words">
           {away ? (
             <>
               {home} <span className="text-[#84918a] font-normal text-xs">vs</span> {away}
@@ -59,62 +51,53 @@ export function SlipLegRow({ leg, index, onInspect, onChangeMarket, onRemove }: 
           <span className="font-extrabold text-[#16201c]">{leg.market}</span>
           <span>·</span>
           <span className={isNoOpta ? 'text-amber-700 font-bold' : 'text-emerald-700 font-bold'}>
-            {isNoOpta ? 'Limited Team Stats' : `${Math.round(leg.probability)}% Win Chance`}
+            {isNoOpta ? 'Limited Stats' : `${Math.round(leg.probability)}% Est. Chance`}
           </span>
 
           {leg.wasSwapped && leg.previousMarket && (
-            <span className="pill text-[10px] bg-amber-50 text-amber-800 border border-amber-200">
-              <i className="fa-solid fa-arrow-right-arrow-left text-[9px] mr-1" />
-              Swapped from {leg.previousMarket}
-            </span>
+            <StatusPill variant="pending" icon="swap">
+              From {leg.previousMarket}
+            </StatusPill>
           )}
         </div>
 
         {leg.rationale && (
-          <p className="text-xs text-[#53625b] leading-relaxed font-normal pt-0.5 m-0">
+          <p className="text-[11px] text-[#53625b] leading-snug pt-0.5 m-0">
             {leg.rationale}
           </p>
         )}
-        {leg.optaSummary && (
-          <div className="text-[10px] font-mono text-[#71807a]">
-            {leg.optaSummary}
-          </div>
-        )}
       </div>
 
-      <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-2 shrink-0">
-        <div className="font-mono font-extrabold text-xl text-[#16201c]">
+      <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-2 shrink-0 pt-1 sm:pt-0">
+        <div className="font-mono font-extrabold text-lg sm:text-xl text-[#16201c]">
           @{leg.odds.toFixed(2)}
         </div>
-        <div className="flex items-center gap-1.5 mt-1 flex-wrap justify-end">
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
           {onInspect && (
             <button
               onClick={onInspect}
               className="chip py-1 px-2.5 text-[11px] font-semibold cursor-pointer"
-              title="View full match stats and why this pick matters"
             >
-              <i className="fa-solid fa-chart-simple text-emerald-600 mr-1 text-[10px]" />
-              Inspect
+              <UiIcon name="chart" size={12} className="text-emerald-600" />
+              <span>Stats</span>
             </button>
           )}
           {onChangeMarket && (
             <button
               onClick={onChangeMarket}
-              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#eef5f1] hover:bg-[#dfeee5] text-[#183b2d] border border-[#c7ded0] cursor-pointer transition-colors"
-              title="Switch this match to another SportyBet market"
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#eef5f1] hover:bg-[#dfeee5] text-[#183b2d] border border-[#c7ded0] cursor-pointer inline-flex items-center gap-1"
             >
-              <i className="fa-solid fa-arrows-rotate mr-1 text-[10px]" />
-              Change Market
+              <UiIcon name="swap" size={12} />
+              <span>Swap</span>
             </button>
           )}
           {onRemove && (
             <button
               onClick={onRemove}
-              className="chip py-1 px-2.5 text-[11px] font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 cursor-pointer"
-              title="Drop this pick from ticket"
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 cursor-pointer inline-flex items-center gap-1"
             >
-              <i className="fa-solid fa-trash-can text-[10px] mr-1" />
-              Drop
+              <UiIcon name="trash" size={12} />
+              <span>Drop</span>
             </button>
           )}
         </div>

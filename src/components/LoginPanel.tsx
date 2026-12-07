@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { auth, googleProvider } from '../config/firebase'
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup } from 'firebase/auth'
+import { UiIcon } from './ui/PremiumPrimitives'
 
 export const LoginPanel: React.FC = () => {
   const [isRegistering, setIsRegistering] = useState(false)
@@ -49,17 +50,17 @@ export const LoginPanel: React.FC = () => {
           <img
             src="/logo.png"
             alt="Odds Factory"
-            className="w-16 h-16 object-contain rounded-2xl mx-auto mb-4 shadow-xs"
+            className="w-14 h-14 object-contain rounded-2xl mx-auto mb-3 shadow-xs"
           />
-          <h2 className="text-2xl font-extrabold text-[#16201c] tracking-tight">Odds Factory</h2>
-          <p className="text-xs text-[#71807a] mt-1.5 font-medium">
-            Sign in to access your calibrated models and optimization vault
+          <h2 className="text-xl font-extrabold text-[#16201c] tracking-tight m-0">Odds Factory</h2>
+          <p className="text-xs text-[#71807a] mt-1 font-medium m-0">
+            Sign in to your analytics workspace
           </p>
         </div>
 
         {error && (
           <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold flex items-start gap-2">
-            <i className="fa-solid fa-triangle-exclamation mt-0.5 shrink-0" />
+            <UiIcon name="warning" size={14} className="mt-0.5 shrink-0" />
             <span>{error}</span>
           </div>
         )}
@@ -71,7 +72,7 @@ export const LoginPanel: React.FC = () => {
             className="w-full py-3 px-4 rounded-xl bg-white border border-[#e5e9e5] hover:bg-[#f7f8f4] text-[#16201c] font-bold text-xs transition-all shadow-xs flex items-center justify-center gap-3 cursor-pointer disabled:opacity-50"
           >
             {isGoogleLoading ? (
-              <i className="fa-solid fa-circle-notch fa-spin text-zinc-400" />
+              <UiIcon name="refresh" size={15} className="animate-spin text-zinc-400" />
             ) : (
               <img
                 src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
@@ -97,7 +98,7 @@ export const LoginPanel: React.FC = () => {
               Email Address
             </label>
             <div className="relative">
-              <i className="fa-regular fa-envelope absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8a9690] text-xs" />
+              <UiIcon name="mail" size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8a9690]" />
               <input
                 type="email"
                 value={email}
@@ -114,7 +115,7 @@ export const LoginPanel: React.FC = () => {
               Password
             </label>
             <div className="relative">
-              <i className="fa-solid fa-lock absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8a9690] text-xs" />
+              <UiIcon name="lock" size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8a9690]" />
               <input
                 type="password"
                 value={password}
@@ -132,9 +133,9 @@ export const LoginPanel: React.FC = () => {
             className="w-full py-3 rounded-xl bg-[#16201c] hover:bg-[#22332c] text-white font-extrabold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50 mt-2"
           >
             {isLoading ? (
-              <i className="fa-solid fa-circle-notch fa-spin text-[#dfff46]" />
+              <UiIcon name="refresh" size={15} className="animate-spin text-[#dfff46]" />
             ) : (
-              <i className="fa-solid fa-arrow-right-to-bracket text-[#dfff46]" />
+              <UiIcon name="lock" size={15} className="text-[#dfff46]" />
             )}
             <span>{isRegistering ? 'Create Account' : 'Sign In'}</span>
           </button>

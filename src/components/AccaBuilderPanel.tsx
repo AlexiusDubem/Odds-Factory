@@ -20,6 +20,7 @@ import {
 } from '../engine/fixtureAnalyzer'
 import { batchGenerateEvidenceRationales } from '../engine/geminiService'
 import { PunterKycModal, DEFAULT_PUNTER_DNA, type PunterDna } from './PunterKycModal'
+import { CompactBanner, StatusPill, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 interface Props {
   onSendToAudit?: (slip: Slip) => void
@@ -31,7 +32,7 @@ export type RiskLevel = 1 | 2 | 3
 export interface RiskConfig {
   label: string
   tag: string
-  icon: string
+  icon: SemanticIconName
   color: string
   badgeBg: string
   badgeBorder: string
@@ -47,7 +48,7 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
   1: {
     label: 'Conservative',
     tag: 'CORE MODEL',
-    icon: 'fa-solid fa-shield-halved',
+    icon: 'shield_check',
     color: 'text-emerald-700',
     badgeBg: 'bg-emerald-50',
     badgeBorder: 'border-emerald-200',
@@ -56,12 +57,12 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.15,
     maxOdds: 1.55,
     minProb: 0.61,
-    desc: 'Higher-probability analytical options: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites, Basketball Winners.',
+    desc: 'Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites & Basketball Winners.',
   },
   2: {
     label: 'Balanced Play',
     tag: 'STEADY ACCA',
-    icon: 'fa-solid fa-scale-balanced',
+    icon: 'scale',
     color: 'text-blue-700',
     badgeBg: 'bg-blue-50',
     badgeBorder: 'border-blue-200',
@@ -70,12 +71,12 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.28,
     maxOdds: 1.95,
     minProb: 0.52,
-    desc: 'The punter sweet spot: 1X2 Straight Wins, Over 2.5 Goals, Both Teams To Score (GG), Team Goals & NBA Spreads.',
+    desc: '1X2 Wins, Over 2.5 Goals, BTTS (GG), Team Goals & NBA Spreads.',
   },
   3: {
     label: 'High Reward',
     tag: 'MAX MULTIPLIER',
-    icon: 'fa-solid fa-fire',
+    icon: 'flame',
     color: 'text-amber-700',
     badgeBg: 'bg-amber-50',
     badgeBorder: 'border-amber-200',
@@ -156,7 +157,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     id: MatchDuration
     label: string
     sub: string
-    icon: string
+    icon: SemanticIconName
     iconColor: string
   }
 
@@ -166,15 +167,22 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     const tomorrow = new Date(now.getTime() + 86400000)
     const tmrwStr = tomorrow.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
-    return [
-      { id: 'weekend', label: 'Big Weekend Slate', sub: 'Fri – Sun European action', icon: 'fa-solid fa-fire', iconColor: 'text-amber-500' },
-      { id: 'today', label: `Today (${todayStr})`, sub: 'Today (Lagos WAT)', icon: 'fa-solid fa-bolt', iconColor: 'text-emerald-600' },
-      { id: 'tomorrow', label: `Tomorrow (${tmrwStr})`, sub: 'Tomorrow (Lagos WAT)', icon: 'fa-solid fa-sun', iconColor: 'text-amber-500' },
-      { id: 'today_tomorrow', label: 'Today & Tomorrow', sub: '48h merged slate', icon: 'fa-solid fa-calendar-days', iconColor: 'text-blue-500' },
-      { id: 'midnight', label: 'Midnight Fixtures', sub: '10 PM – 6 AM • Late Night Football', icon: 'fa-solid fa-moon', iconColor: 'text-indigo-500' },
-      { id: '3days', label: 'Next 3 Days', sub: 'Midweek & weekend slate', icon: 'fa-solid fa-crosshairs', iconColor: 'text-purple-500' },
-      { id: '1week', label: '7-Day Longshot', sub: 'Full week accumulator', icon: 'fa-solid fa-calendar-week', iconColor: 'text-emerald-600' },
+    const options: Array<{
+      id: MatchDuration
+      label: string
+      sub: string
+      icon: SemanticIconName
+      iconColor: string
+    }> = [
+      { id: 'weekend', label: 'Big Weekend Slate', sub: 'Fri–Sun European action', icon: 'flame', iconColor: 'text-amber-500' },
+      { id: 'today', label: `Today (${todayStr})`, sub: 'Today (WAT)', icon: 'lightning', iconColor: 'text-emerald-600' },
+      { id: 'tomorrow', label: `Tomorrow (${tmrwStr})`, sub: 'Tomorrow (WAT)', icon: 'sun', iconColor: 'text-amber-500' },
+      { id: 'today_tomorrow', label: 'Today & Tomorrow', sub: '48h merged slate', icon: 'calendar', iconColor: 'text-blue-500' },
+      { id: 'midnight', label: 'Midnight Fixtures', sub: '10 PM – 6 AM late games', icon: 'moon', iconColor: 'text-indigo-500' },
+      { id: '3days', label: 'Next 3 Days', sub: 'Midweek & weekend', icon: 'crosshair', iconColor: 'text-purple-500' },
+      { id: '1week', label: '7-Day Longshot', sub: 'Full week acca', icon: 'calendar', iconColor: 'text-emerald-600' },
     ]
+    return options
   }, [])
 
   const currentRisk = RISK_CONFIG[riskLevel]
@@ -917,91 +925,82 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto px-2 sm:px-4 font-sans pb-12">
-      {/* ── Top Hero Banner (Matching Dashboard Style) ─────────────────────── */}
-      <section className="relative overflow-hidden rounded-[18px] bg-[#183b2d] text-white p-6 sm:p-8 min-h-[160px] flex flex-col justify-between shadow-xs border border-[#2d5543]">
-        <div 
-          className="absolute -right-[195px] -top-[245px] w-[470px] h-[470px] rounded-full border-[90px] border-[#dfff46]/10 pointer-events-none"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[#dfff46] border border-white/15 text-[10px] font-mono font-bold tracking-wider uppercase">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#dfff46] animate-pulse" />
-              Live SportyBet Feed
+    <div className="space-y-4 max-w-6xl mx-auto px-1 sm:px-3 font-sans pb-10">
+      <CompactBanner
+        eyebrow={
+          <>
+            <span className="w-1.5 h-1.5 rounded-full bg-[#dfff46] animate-pulse" />
+            <span>
+              Live Feed · {allLivePicks.length} markets · {discoveredCompetitions.length || '30+'} leagues
+              {isLiveConnected && lastFeedTime ? ` · ${new Date(lastFeedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
             </span>
-            <span className="text-[11px] text-[#b4d4bd] font-mono">
-              {allLivePicks.length} active markets · {discoveredCompetitions.length || '30+'} dynamic leagues {isLiveConnected && lastFeedTime ? `· synced ${new Date(lastFeedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
-            </span>
-          </div>
-
-          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white m-0">
+          </>
+        }
+        title={
+          <>
             Odds Factory <span className="text-[#dfff46]">Punter Engine</span>
-          </h2>
-          <p className="text-xs sm:text-[13px] text-[#c7d8cc] max-w-xl leading-relaxed m-0">
-            Live Football &amp; Basketball predictions backed by match stats, form, H2H, and market consensus—with direct SportyBet booking.
-          </p>
-        </div>
+          </>
+        }
+        subtitle="Football & Basketball picks ranked by form, H2H, and market pricing with SportyBet booking."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowPunterKycModal(true)}
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="Configure your betting style DNA"
+            >
+              <UiIcon name="dna" size={14} className="text-[#dfff46]" />
+              <span>DNA: {punterDna.targetProfile.toUpperCase()}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSurpriseMe}
+              disabled={isAnalyzing}
+              className="px-3.5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center gap-1.5"
+              title="1-Click Balanced Copy-Trade Slip"
+            >
+              <UiIcon name="dice" size={14} />
+              <span>Surprise Me</span>
+            </button>
+          </>
+        }
+      />
 
-        <div className="relative z-10 flex items-center gap-2.5 pt-4 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setShowPunterKycModal(true)}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-            title="Configure your betting style DNA"
-          >
-            <i className="fa-solid fa-dna text-[#dfff46]" />
-            <span>DNA: {punterDna.targetProfile.toUpperCase()}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSurpriseMe}
-            disabled={isAnalyzing}
-            className="px-4 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center gap-1.5"
-            title="1-Click Balanced Copy-Trade Slip"
-          >
-            <i className="fa-solid fa-dice" />
-            <span>Surprise Me</span>
-          </button>
-        </div>
-      </section>
-
-      {/* ── Control Box: Condition Selectors (Clean Light Design) ─────────── */}
-      <section className="bg-white border border-[#e3e9e5] rounded-[18px] p-5 sm:p-6 space-y-6 shadow-xs">
-        <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-3 flex-wrap gap-2">
+      {/* ── Control Box: Condition Selectors ─────────── */}
+      <section className="bg-white border border-[#e3e9e5] rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
+        <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-2.5 flex-wrap gap-2">
           <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded-lg bg-[#183b2d] text-[#dfff46] flex items-center justify-center font-mono font-bold text-xs">
-              <i className="fa-solid fa-sliders text-[11px]" />
+            <span className="w-6 h-6 rounded-lg bg-[#183b2d] text-[#dfff46] flex items-center justify-center">
+              <UiIcon name="sliders" size={13} />
             </span>
-            <h3 className="text-sm font-extrabold text-[#16201c] tracking-tight">
-              Configure Accumulator Parameters
+            <h3 className="text-sm font-extrabold text-[#16201c] tracking-tight m-0">
+              Ticket Parameters
             </h3>
           </div>
           <span className="text-[11px] font-mono text-zinc-500">
             {isLoadingLive
-              ? 'Scanning Football & Basketball live lines…'
+              ? 'Scanning live lines…'
               : optaStatsMeta.verified > 0
-              ? `${optaStatsMeta.verified} Data-Verified Games Ready`
-              : 'Live Sports Feed Ready'}
+              ? `${optaStatsMeta.verified} verified games`
+              : 'Live feed ready'}
           </span>
         </div>
 
-        {/* 0. Sport Selector (Builder: Football + Basketball) */}
-        <div className="space-y-2">
+        {/* 0. Sport Selector */}
+        <div className="space-y-1.5">
           <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
-              <i className="fa-solid fa-futbol text-[#183b2d]" />
-              <span>Sport Focus</span>
+              <UiIcon name="football" size={14} className="text-[#183b2d]" />
+              <span>Sport</span>
             </span>
-            <span className="font-mono text-[10px] text-zinc-400 font-normal">Builder supports Football &amp; Basketball</span>
+            <span className="font-mono text-[10px] text-zinc-400 font-normal">Football &amp; Basketball</span>
           </label>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {([
-              { id: 'all', label: 'All (Football + Basketball)', icon: 'fa-solid fa-layer-group' },
-              { id: 'football', label: 'Football Only', icon: 'fa-solid fa-futbol' },
-              { id: 'basketball', label: 'Basketball Only', icon: 'fa-solid fa-basketball' },
+              { id: 'all', label: 'All Sports', icon: 'all_sports' as SemanticIconName },
+              { id: 'football', label: 'Football', icon: 'football' as SemanticIconName },
+              { id: 'basketball', label: 'Basketball', icon: 'basketball' as SemanticIconName },
             ] as const).map((sp) => {
               const count = sp.id === 'all'
                 ? new Set(allLivePicks.map(p => p.eventId)).size
@@ -1016,13 +1015,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     setSelectedCompetitions(['ALL'])
                     setSelectedMarketFamilies(['ALL'])
                   }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                     active
                       ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
                       : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
                   }`}
                 >
-                  <i className={sp.icon} />
+                  <UiIcon name={sp.icon} size={14} />
                   <span>{sp.label}</span>
                   <span className={`text-[10px] font-mono px-1.5 rounded ${active ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-700'}`}>
                     {count}
@@ -1034,17 +1033,17 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         </div>
 
         {autoExpandNote && !feedError && (
-          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
-            <i className="fa-solid fa-wand-magic-sparkles text-emerald-600 shrink-0" />
+          <div className="px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+            <UiIcon name="picks" size={14} className="text-emerald-600 shrink-0" />
             <span>{autoExpandNote}</span>
           </div>
         )}
 
         {feedError && (
-          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
-            <span>
-              <i className="fa-solid fa-triangle-exclamation mr-1.5 text-amber-600" />
-              {feedError}
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <UiIcon name="warning" size={14} className="text-amber-600 shrink-0" />
+              <span className="truncate">{feedError}</span>
             </span>
             <button
               type="button"
@@ -1057,13 +1056,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         )}
 
         {/* 1. Date & Timeframe Selector */}
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
-              <i className="fa-regular fa-calendar text-[#183b2d]" />
-              <span>Match Timeframe & Kickoff Horizon</span>
+              <UiIcon name="calendar" size={14} className="text-[#183b2d]" />
+              <span>Timeframe</span>
             </span>
-            <span className="font-mono text-[10px] text-zinc-400 font-normal">Choose slate</span>
+            <span className="font-mono text-[10px] text-zinc-400 font-normal">Select slate</span>
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
             {dateOptions.map((opt) => (
@@ -1071,17 +1070,21 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                 key={opt.id}
                 type="button"
                 onClick={() => handleDurationChange(opt.id)}
-                className={`p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
+                className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
                   duration === opt.id
                     ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
                     : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#22332a] border-[#e3e9e5]'
                 }`}
               >
                 <div className="flex items-center gap-1.5 font-extrabold text-xs">
-                  <i className={`${opt.icon} ${duration === opt.id ? 'text-[#dfff46]' : opt.iconColor} text-xs`} />
+                  <UiIcon
+                    name={opt.icon}
+                    size={13}
+                    className={duration === opt.id ? 'text-[#dfff46]' : opt.iconColor}
+                  />
                   <span className="truncate">{opt.label}</span>
                 </div>
-                <div className={`text-[10px] font-mono mt-1 truncate ${duration === opt.id ? 'text-[#b4d4bd]' : 'text-zinc-500'}`}>
+                <div className={`text-[10px] font-mono mt-0.5 truncate ${duration === opt.id ? 'text-[#b4d4bd]' : 'text-zinc-500'}`}>
                   {opt.sub}
                 </div>
               </button>
@@ -1110,11 +1113,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
           return (
             <>
-              <div className="space-y-2.5 pt-2 border-t border-[#e3e9e5]">
+              <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
                 <div className="flex items-center justify-between text-xs font-bold text-[#35483f] flex-wrap gap-2">
                   <span className="flex items-center gap-1.5">
-                    <i className="fa-solid fa-layer-group text-[#183b2d]" />
-                    <span>Choose Markets (Live Discovery)</span>
+                    <UiIcon name="stack" size={14} className="text-[#183b2d]" />
+                    <span>Markets</span>
                   </span>
                   <div className="flex items-center gap-2">
                     <span className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -1123,8 +1126,8 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         : 'bg-[#183b2d] text-[#dfff46]'
                     }`}>
                       {selectedMarketFamilies.includes('ALL')
-                        ? `All ${visibleMarkets.length || ''} Markets (Auto-Mix)`
-                        : `Strict: ${selectedMarketFamilies.length} Selected`}
+                        ? `All ${visibleMarkets.length || ''} (Auto-Mix)`
+                        : `${selectedMarketFamilies.length} Selected`}
                     </span>
                     {!selectedMarketFamilies.includes('ALL') && (
                       <button
@@ -1141,14 +1144,18 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   <button
                     type="button"
                     onClick={() => handleToggleMarketFamily('ALL')}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                       selectedMarketFamilies.includes('ALL')
                         ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
                         : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                     }`}
                   >
-                    <i className={`fa-solid ${selectedMarketFamilies.includes('ALL') ? 'fa-circle-check text-[#dfff46]' : 'fa-layer-group text-zinc-400'} text-[11px]`} />
-                    <span>ALL Markets (Auto-Mix)</span>
+                    <UiIcon
+                      name={selectedMarketFamilies.includes('ALL') ? 'check_circle' : 'stack'}
+                      size={13}
+                      className={selectedMarketFamilies.includes('ALL') ? 'text-[#dfff46]' : 'text-zinc-400'}
+                    />
+                    <span>ALL Markets</span>
                     <span className={`text-[9px] font-mono px-1.5 rounded ${selectedMarketFamilies.includes('ALL') ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-100 text-zinc-500'}`}>
                       {visibleSportPicks.length}
                     </span>
@@ -1161,13 +1168,17 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         type="button"
                         onClick={() => handleToggleMarketFamily(mkt.id)}
                         title={`${mkt.desc} (${(mkt.examples || []).join(', ')})`}
-                        className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                           isSelected
                             ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
                             : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                         }`}
                       >
-                        <i className={`fa-solid ${isSelected ? 'fa-square-check text-[#dfff46]' : 'fa-square text-zinc-300'} text-[11px]`} />
+                        <UiIcon
+                          name={isSelected ? 'check_square' : 'square'}
+                          size={13}
+                          className={isSelected ? 'text-[#dfff46]' : 'text-zinc-300'}
+                        />
                         <span>{mkt.label}</span>
                         <span className={`text-[9px] font-mono px-1.5 rounded ${isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-100 text-zinc-500'}`}>
                           {mkt.fixtureCount}
@@ -1178,12 +1189,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                 </div>
               </div>
 
-              {/* 3. Dynamic Competition Filter (100% Dynamic from live book) */}
-              <div className="space-y-2.5 pt-2 border-t border-[#e3e9e5]">
+              {/* 3. Dynamic Competition Filter */}
+              <div className="space-y-2 pt-2 border-t border-[#e3e9e5]">
                 <div className="flex items-center justify-between text-xs font-bold text-[#35483f] flex-wrap gap-2">
                   <span className="flex items-center gap-1.5">
-                    <i className="fa-solid fa-trophy text-amber-500" />
-                    <span>Competitions in Selected Slate</span>
+                    <UiIcon name="trophy" size={14} className="text-amber-500" />
+                    <span>Leagues</span>
                   </span>
                   <div className="flex items-center gap-2">
                     <span className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -1191,7 +1202,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         ? 'bg-[#eef5f0] text-[#183b2d]'
                         : 'bg-[#183b2d] text-[#dfff46]'
                     }`}>
-                      {selectedCompetitions.includes('ALL') ? 'All Active Leagues' : `${selectedCompetitions.length} League${selectedCompetitions.length > 1 ? 's' : ''} Active`}
+                      {selectedCompetitions.includes('ALL') ? 'All Active Leagues' : `${selectedCompetitions.length} League${selectedCompetitions.length > 1 ? 's' : ''}`}
                     </span>
                     {!selectedCompetitions.includes('ALL') && (
                       <button
@@ -1204,17 +1215,21 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 flex-wrap max-h-48 overflow-y-auto no-scrollbar">
+                <div className="flex items-center gap-1.5 flex-wrap max-h-40 overflow-y-auto no-scrollbar">
                   <button
                     type="button"
                     onClick={() => handleToggleCompetition('ALL')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                       selectedCompetitions.includes('ALL')
                         ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
                         : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                     }`}
                   >
-                    <i className={`fa-solid ${selectedCompetitions.includes('ALL') ? 'fa-circle-check text-[#dfff46]' : 'fa-earth-africa text-zinc-400'} text-xs`} />
+                    <UiIcon
+                      name={selectedCompetitions.includes('ALL') ? 'check_circle' : 'globe'}
+                      size={13}
+                      className={selectedCompetitions.includes('ALL') ? 'text-[#dfff46]' : 'text-zinc-400'}
+                    />
                     <span>All Active Leagues</span>
                   </button>
                   {visibleComps.map((comp) => {
@@ -1224,13 +1239,17 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         key={comp.id}
                         type="button"
                         onClick={() => handleToggleCompetition(comp.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                           isSelected
                             ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
                             : 'bg-white hover:bg-[#f2f7f4] text-[#4b5d53] border-[#dfe6e1]'
                         }`}
                       >
-                        <i className={`fa-solid ${isSelected ? 'fa-square-check text-[#dfff46]' : 'fa-trophy text-amber-500/80'} text-xs`} />
+                        <UiIcon
+                          name={isSelected ? 'check_square' : 'trophy'}
+                          size={13}
+                          className={isSelected ? 'text-[#dfff46]' : 'text-amber-500/80'}
+                        />
                         <span>{comp.name}</span>
                         <span className={`text-[9px] font-mono px-1 rounded ${isSelected ? 'bg-white/20 text-[#dfff46]' : 'bg-zinc-100 text-zinc-500'}`}>
                           {comp.eventCount}
@@ -1244,12 +1263,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           )
         })()}
 
-        {/* 4. Ticket Strategy Mode: Target Multiplier vs Number of Games */}
-        <div className="pt-2 border-t border-[#e3e9e5] space-y-3">
+        {/* 4. Ticket Strategy Mode */}
+        <div className="pt-2 border-t border-[#e3e9e5] space-y-2.5">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="text-xs font-bold text-[#35483f] flex items-center gap-1.5">
-              <i className="fa-solid fa-crosshairs text-blue-600" />
-              <span>Ticket Multiplier & Strategy</span>
+              <UiIcon name="crosshair" size={14} className="text-blue-600" />
+              <span>Target &amp; Strategy</span>
             </div>
             <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-xl border border-zinc-200">
               <button
@@ -1347,14 +1366,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         <div className="pt-2 border-t border-[#e3e9e5] space-y-2">
           <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
-              <i className="fa-solid fa-shield-halved text-[#183b2d]" />
-              <span>Risk Profile & Selection Confidence</span>
+              <UiIcon name="shield_check" size={14} className="text-[#183b2d]" />
+              <span>Risk Profile</span>
             </span>
             <span className="font-mono text-[10px] text-zinc-400 font-normal">
-              ~{currentRisk.minOdds.toFixed(2)}–{currentRisk.maxOdds.toFixed(2)}x per leg
+              ~{currentRisk.minOdds.toFixed(2)}–{currentRisk.maxOdds.toFixed(2)}x / leg
             </span>
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {([1, 2, 3] as RiskLevel[]).map((lvl) => {
               const r = RISK_CONFIG[lvl]
               const isSelected = riskLevel === lvl
@@ -1363,7 +1382,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   key={lvl}
                   type="button"
                   onClick={() => setRiskLevel(lvl)}
-                  className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
                     isSelected
                       ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
                       : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#22332a] border-[#e3e9e5]'
@@ -1375,15 +1394,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     }`}>
                       {r.tag}
                     </span>
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex items-center gap-1">
                       {isSelected && (
-                        <span className="text-[9px] font-mono font-extrabold text-[#dfff46] uppercase">ACTIVE ✓</span>
+                        <UiIcon name="check" size={12} className="text-[#dfff46]" />
                       )}
-                      <i className={`${r.icon} ${isSelected ? 'text-[#dfff46]' : r.color} text-sm`} />
+                      <UiIcon name={r.icon} size={15} className={isSelected ? 'text-[#dfff46]' : r.color} />
                     </span>
                   </div>
-                  <div className="font-black text-sm">{r.label}</div>
-                  <p className={`text-[11px] leading-relaxed ${isSelected ? 'text-[#c7d8cc]' : 'text-zinc-500'}`}>
+                  <div className="font-extrabold text-sm">{r.label}</div>
+                  <p className={`text-[11px] leading-snug m-0 ${isSelected ? 'text-[#c7d8cc]' : 'text-zinc-500'}`}>
                     {r.desc}
                   </p>
                 </button>
@@ -1392,12 +1411,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </div>
         </div>
 
-        {/* Active Setup Summary Strip — Clear view of what is chosen or not */}
-        <div className="p-3.5 rounded-xl bg-[#f4f8f5] border border-[#cde0d4] space-y-2">
+        {/* Active Setup Summary Strip */}
+        <div className="p-3 rounded-xl bg-[#f4f8f5] border border-[#cde0d4] space-y-1.5">
           <div className="flex items-center justify-between flex-wrap gap-2 text-[11px]">
             <span className="font-extrabold text-[#183b2d] flex items-center gap-1.5">
-              <i className="fa-solid fa-sliders text-emerald-700" />
-              <span>Your Active Filter Summary</span>
+              <UiIcon name="sliders" size={13} className="text-emerald-700" />
+              <span>Active Filters</span>
             </span>
             {(sportFilter !== 'all' || !selectedMarketFamilies.includes('ALL') || !selectedCompetitions.includes('ALL')) && (
               <button
@@ -1414,15 +1433,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             )}
           </div>
           <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-            <span className="px-2.5 py-1 rounded-lg bg-[#183b2d] text-[#dfff46] font-bold">
-              Sport: {sportFilter === 'all' ? 'Football + Basketball' : sportFilter === 'football' ? 'Football Only' : 'Basketball Only'}
+            <span className="px-2 py-0.5 rounded-lg bg-[#183b2d] text-[#dfff46] font-bold">
+              {sportFilter === 'all' ? 'Football + Basketball' : sportFilter === 'football' ? 'Football' : 'Basketball'}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
-              Slate: {dateOptions.find((d) => d.id === duration)?.label || duration}
+            <span className="px-2 py-0.5 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
+              {dateOptions.find((d) => d.id === duration)?.label || duration}
             </span>
             {selectedMarketFamilies.includes('ALL') ? (
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-bold border border-emerald-200">
-                Markets: ALL (Balanced Mix)
+              <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-bold border border-emerald-200">
+                Markets: ALL
               </span>
             ) : (
               selectedMarketFamilies.map((mfId) => {
@@ -1433,17 +1452,17 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     type="button"
                     onClick={() => handleToggleMarketFamily(mfId)}
                     title="Click to remove this market filter"
-                    className="px-2.5 py-1 rounded-lg bg-[#183b2d] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#234f3d]"
+                    className="px-2 py-0.5 rounded-lg bg-[#183b2d] text-white font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#234f3d]"
                   >
-                    <span>Market: {label}</span>
-                    <i className="fa-solid fa-xmark text-[9px] text-[#dfff46]" />
+                    <span>{label}</span>
+                    <UiIcon name="close" size={10} className="text-[#dfff46]" />
                   </button>
                 )
               })
             )}
             {selectedCompetitions.includes('ALL') ? (
-              <span className="px-2.5 py-1 rounded-lg bg-white border border-[#d6e3db] text-[#33463c] font-semibold">
-                Leagues: All
+              <span className="px-2 py-0.5 rounded-lg bg-white border border-[#d6e3db] text-[#33463c] font-semibold">
+                All Leagues
               </span>
             ) : (
               selectedCompetitions.map((cid) => {
@@ -1454,22 +1473,22 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     type="button"
                     onClick={() => handleToggleCompetition(cid)}
                     title="Click to remove this league"
-                    className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 border border-amber-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 border border-amber-300 font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <span>{cname}</span>
-                    <i className="fa-solid fa-xmark text-[9px]" />
+                    <UiIcon name="close" size={10} />
                   </button>
                 )
               })
             )}
-            <span className="px-2.5 py-1 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
-              Risk: {currentRisk.label} · {useTargetOdds ? `~${targetOdds}x Target` : `${numGames} Games`}
+            <span className="px-2 py-0.5 rounded-lg bg-white border border-[#d6e3db] text-[#183b2d] font-bold">
+              {currentRisk.label} · {useTargetOdds ? `~${targetOdds}x` : `${numGames}G`}
             </span>
           </div>
         </div>
 
         {/* Primary Action Buttons */}
-        <div className="pt-3 border-t border-[#e3e9e5] flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="pt-2.5 border-t border-[#e3e9e5] flex flex-col sm:flex-row items-center justify-between gap-2.5">
           <div className="text-xs text-zinc-500 font-mono">
             Est. Target: <b className="text-[#16201c] font-bold">{useTargetOdds ? `~${targetOdds}x` : `~${estimatedOdds.toFixed(2)}x`}</b>
           </div>
@@ -1479,10 +1498,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               type="button"
               onClick={handleSurpriseMe}
               disabled={isAnalyzing}
-              className="px-4 py-3.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+              className="px-3.5 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
               title="1-Click Balanced Copy-Trade Slip"
             >
-              <i className="fa-solid fa-dice text-sm" />
+              <UiIcon name="dice" size={15} />
               <span>Surprise Me</span>
             </button>
 
@@ -1490,16 +1509,16 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               type="button"
               onClick={handleRunAnalysisAndGenerate}
               disabled={isAnalyzing}
-              className="flex-1 sm:flex-initial px-8 py-3.5 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-sm transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center justify-center gap-2"
+              className="flex-1 sm:flex-initial px-6 py-2.5 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-xs sm:text-sm transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center justify-center gap-2"
             >
               {isAnalyzing ? (
                 <>
-                  <i className="fa-solid fa-circle-notch fa-spin text-sm" />
-                  <span>Analyzing Fixtures ({analysisProgress ? `${analysisProgress.current}/${analysisProgress.total}` : 'Processing…'})</span>
+                  <UiIcon name="refresh" size={15} className="animate-spin" />
+                  <span>Analyzing ({analysisProgress ? `${analysisProgress.current}/${analysisProgress.total}` : '…'})</span>
                 </>
               ) : (
                 <>
-                  <i className="fa-solid fa-bolt text-sm text-[#dfff46]" />
+                  <UiIcon name="lightning" size={15} className="text-[#dfff46]" />
                   <span>Generate Accumulator</span>
                 </>
               )}
@@ -1508,21 +1527,21 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         </div>
       </section>
 
-      {/* ── Generated Selections Slip (Clean Light Card Design) ─────────── */}
+      {/* ── Generated Selections Slip ─────────── */}
       {hasGenerated && (
-        <section className="space-y-4 animate-in fade-in duration-200">
-          {/* Slip Summary Header Card (Forest Green Accent) */}
-          <div className="p-6 rounded-[18px] bg-[#183b2d] text-white border border-[#2d5543] shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-[#2d5543] pb-4">
-              <div className="space-y-1">
+        <section className="space-y-3 animate-in fade-in duration-200">
+          {/* Slip Summary Header Card */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#183b2d] text-white border border-[#2d5543] shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 border-b border-[#2d5543] pb-3">
+              <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#dfff46] animate-pulse" />
-                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#dfff46]">
-                    Verified Selections Ticket
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#dfff46] animate-pulse" />
+                  <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#dfff46]">
+                    Verified Ticket
                   </span>
                 </div>
-                <h3 className="text-xl sm:text-2xl font-extrabold text-white">
-                  {chosenPicks.length} Selections (@{combinedOdds.toFixed(2)}x Multiplier)
+                <h3 className="text-lg sm:text-xl font-extrabold text-white m-0">
+                  {chosenPicks.length} Selections (@{combinedOdds.toFixed(2)}x)
                 </h3>
               </div>
 
@@ -1530,49 +1549,53 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                 <button
                   type="button"
                   onClick={handleCopySummary}
-                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5 border border-white/15"
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5 border border-white/15"
                 >
-                  <i className={`fa-solid ${copiedSummary ? 'fa-check text-[#dfff46]' : 'fa-copy'}`} />
-                  <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
+                  <UiIcon
+                    name={copiedSummary ? 'check' : 'copy'}
+                    size={13}
+                    className={copiedSummary ? 'text-[#dfff46]' : ''}
+                  />
+                  <span>{copiedSummary ? 'Copied' : 'Copy Slip'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleGenerateRealBookingCode}
                   disabled={isBooking || chosenPicks.length === 0}
-                  className="px-5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+                  className="px-4 py-1.5 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
-                  <i className="fa-solid fa-ticket" />
-                  <span>{isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
+                  <UiIcon name="ticket" size={14} />
+                  <span>{isBooking ? 'Booking…' : 'SportyBet Code'}</span>
                 </button>
               </div>
             </div>
 
             {/* Key Numbers Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
-                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Total Multiplier</span>
-                <div className="text-xl sm:text-2xl font-mono font-black text-[#dfff46]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543]">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase block">Total Odds</span>
+                <div className="text-lg sm:text-xl font-mono font-black text-[#dfff46]">
                   @{combinedOdds.toFixed(2)}x
                 </div>
               </div>
 
-              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
-                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Estimated Return</span>
-                <div className="text-xl sm:text-2xl font-mono font-black text-emerald-400">
+              <div className="p-2.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543]">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase block">Est. Return</span>
+                <div className="text-lg sm:text-xl font-mono font-black text-emerald-400">
                   ₦{potentialReturn.toLocaleString()}
                 </div>
               </div>
 
-              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
-                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Model Probability</span>
-                <div className="text-xl sm:text-2xl font-mono font-black text-white">
+              <div className="p-2.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543]">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase block">Win Chance</span>
+                <div className="text-lg sm:text-xl font-mono font-black text-white">
                   {survivalProbability}%
                 </div>
               </div>
 
-              <div className="p-3.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543] space-y-0.5">
-                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase">Stake Amount</span>
+              <div className="p-2.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543]">
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase block">Stake</span>
                 <div className="flex items-center gap-1">
                   <span className="text-xs text-[#b4d4bd]">₦</span>
                   <input
@@ -1587,17 +1610,16 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
             </div>
 
-            {/* Assembly Explanation */}
             {assemblyResult && (
-              <div className="p-3 rounded-xl bg-[#0f271e]/50 border border-[#2d5543] text-xs text-[#c7d8cc] leading-relaxed">
-                <span className="font-bold text-[#dfff46] mr-1.5">Strategy Verdict:</span>
+              <div className="p-2.5 rounded-xl bg-[#0f271e]/50 border border-[#2d5543] text-xs text-[#c7d8cc] leading-snug">
+                <span className="font-bold text-[#dfff46] mr-1">Verdict:</span>
                 {assemblyResult.explanation}
               </div>
             )}
           </div>
 
           {/* Individual Matches List */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {chosenPicks.map((pick, index) => {
               const challenge = challengeResults[pick.id]
               const isExpanded = !!expandedRationales[pick.id]
@@ -1607,25 +1629,24 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               return (
                 <div
                   key={pick.id}
-                  className="p-5 rounded-2xl bg-white border border-[#e3e9e5] hover:border-[#b4d4bd] shadow-xs transition-all space-y-3"
+                  className="p-3.5 sm:p-4 rounded-2xl bg-white border border-[#e3e9e5] hover:border-[#b4d4bd] shadow-xs transition-all space-y-2.5"
                 >
-                  {/* Top Match Info Row (wraps cleanly on mobile — zero overlap) */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#e3e9e5] pb-3">
-                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                  {/* Top Match Info Row */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#e3e9e5] pb-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                       <span className="w-5 h-5 rounded-full bg-[#f8faf8] text-[#183b2d] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 border border-[#e3e9e5]">
                         {index + 1}
                       </span>
                       {opta && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold shrink-0">
-                          <i className="fa-solid fa-check-double text-[9px]" />
-                          Data Verified
-                        </span>
+                        <StatusPill variant="verified" icon="check_circle">
+                          Verified
+                        </StatusPill>
                       )}
                       <span className="text-xs font-bold text-[#16201c] truncate max-w-[180px] sm:max-w-none">
                         {pick.league}
                       </span>
                       <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                        • {pick.kickoff}
+                        · {pick.kickoff}
                       </span>
                     </div>
 
@@ -1636,10 +1657,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                           setInspectInitialTab('intelligence')
                           setInspectingPick(pick)
                         }}
-                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer"
+                        className="px-2 py-1 rounded-lg text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 border border-zinc-200 transition-colors cursor-pointer inline-flex items-center gap-1"
                       >
-                        <i className="fa-solid fa-chart-simple mr-1 text-emerald-600" />
-                        Inspect
+                        <UiIcon name="chart" size={12} className="text-emerald-600" />
+                        <span>Inspect</span>
                       </button>
                       <button
                         type="button"
@@ -1647,33 +1668,33 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                           setInspectInitialTab('booming')
                           setInspectingPick(pick)
                         }}
-                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#183b2d] bg-[#eef5f1] hover:bg-[#dfeee5] border border-[#c7ded0] transition-colors cursor-pointer"
+                        className="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#183b2d] bg-[#eef5f1] hover:bg-[#dfeee5] border border-[#c7ded0] transition-colors cursor-pointer inline-flex items-center gap-1"
                       >
-                        <i className="fa-solid fa-arrows-rotate mr-1" />
-                        Change Market
+                        <UiIcon name="swap" size={12} />
+                        <span>Swap Market</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleRemovePick(pick.id)}
-                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+                        className="p-1.5 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer inline-flex items-center justify-center"
                         title="Remove game from ticket"
                       >
-                        <i className="fa-solid fa-trash-can" />
+                        <UiIcon name="trash" size={13} />
                       </button>
                     </div>
                   </div>
 
                   {/* Teams & Chosen Market */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="space-y-1 min-w-0">
-                      <h4 className="text-base font-extrabold text-[#16201c] tracking-tight">
+                      <h4 className="text-sm sm:text-base font-extrabold text-[#16201c] tracking-tight m-0">
                         {pick.homeTeam} <span className="font-normal text-xs text-zinc-400">vs</span> {pick.awayTeam}
                       </h4>
-                      <div className="flex items-center gap-2 flex-wrap text-xs">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#eef5f1] text-[#183b2d] border border-[#c7ded0] font-mono font-bold text-[11px]">
-                          {pick.badgeLabel || 'Verified Play'}
+                      <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#eef5f1] text-[#183b2d] border border-[#c7ded0] font-mono font-bold text-[10px]">
+                          {pick.badgeLabel || 'Verified'}
                         </span>
-                        <span className="text-zinc-700 font-bold">
+                        <span className="text-zinc-800 font-bold">
                           {pick.market}
                         </span>
                         <span className="text-zinc-400 text-[11px]">
@@ -1682,37 +1703,35 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       </div>
                     </div>
 
-                    <div className="flex items-center sm:flex-col sm:items-end justify-between sm:justify-start gap-2 sm:gap-1 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#f0f3f0] shrink-0">
-                      <span className="text-xl sm:text-2xl font-mono font-black text-[#16201c]">
+                    <div className="flex items-center sm:flex-col sm:items-end justify-between sm:justify-start gap-2 sm:gap-0.5 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-[#f0f3f0] shrink-0">
+                      <span className="text-lg sm:text-xl font-mono font-black text-[#16201c]">
                         @{pick.odds.toFixed(2)}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-[#f2f7ef] border border-[#d7e6cf] text-[10px] font-mono font-bold text-[#183b2d]">
-                        {Math.round((pick.optaStats?.optaProb || pick.probability || 0.75) * 100)}% Win Chance
+                        {Math.round((pick.optaStats?.optaProb || pick.probability || 0.75) * 100)}% Est.
                       </span>
                     </div>
                   </div>
 
-                  {/* Concise Statistical & Match Facts Breakdown */}
-                  <div className="p-3.5 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-relaxed space-y-1.5">
+                  {/* Concise Statistical Breakdown */}
+                  <div className="p-2.5 sm:p-3 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-snug space-y-1">
                     <div>
-                      <span className="font-bold text-[#16201c] mr-1.5">Why This Pick:</span>
-                      {pick.modelRationale || 'Match profile and current market pricing support this selection.'}
+                      <span className="font-bold text-[#16201c] mr-1">Rationale:</span>
+                      {pick.modelRationale || 'Match profile and pricing support this pick.'}
                     </div>
                     {opta && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1.5 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
                         {(pick.sport || 'football').toLowerCase() === 'basketball' ? (
-                          <>
-                            {opta.projectedTotalXg != null && (
-                              <span>Projected Total: <strong>{opta.projectedTotalXg} pts</strong></span>
-                            )}
-                          </>
+                          opta.projectedTotalXg != null && (
+                            <span>Proj. Total: <strong>{opta.projectedTotalXg} pts</strong></span>
+                          )
                         ) : (
                           <>
                             {opta.projectedTotalXg != null && (
-                              <span>Expected Goals: <strong>{opta.projectedTotalXg}</strong></span>
+                              <span>xG: <strong>{opta.projectedTotalXg}</strong></span>
                             )}
                             {opta.projectedCorners != null && (
-                              <span>Projected Corners: <strong>{opta.projectedCorners}</strong></span>
+                              <span>Corners: <strong>{opta.projectedCorners}</strong></span>
                             )}
                           </>
                         )}
@@ -1721,19 +1740,19 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         )}
                         {typeof opta.edge === 'number' && (
                           <span className={opta.edge >= 0 ? 'text-emerald-700 font-bold' : 'text-zinc-500'}>
-                            Profit Edge: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
+                            Edge: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
                           </span>
                         )}
                       </div>
                     )}
                   </div>
 
-                  {/* Clean Alternative Boom Suggestion Card */}
+                  {/* Clean Alternative Suggestion Card */}
                   {challenge && challenge.action === 'REPLACE' && challenge.recommendedAlternative && (
-                    <div className="p-3.5 rounded-xl bg-[#eef6f0] border border-[#c5e0cd] text-xs text-[#16201c] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="p-3 rounded-xl bg-[#eef6f0] border border-[#c5e0cd] text-xs text-[#16201c] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="space-y-0.5">
                         <div className="font-extrabold flex items-center gap-1.5 text-[#183b2d]">
-                          <i className="fa-solid fa-fire text-amber-500" />
+                          <UiIcon name="flame" size={14} className="text-amber-500" />
                           <span>{challenge.title}</span>
                         </div>
                         <div className="text-[11px] text-[#33463c]">
@@ -1743,7 +1762,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       <button
                         type="button"
                         onClick={() => handleApplySwap(pick.id, challenge.recommendedAlternative!)}
-                        className="px-3.5 py-2 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-xs transition-colors cursor-pointer shrink-0 shadow-2xs"
+                        className="px-3 py-1.5 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-xs transition-colors cursor-pointer shrink-0 shadow-2xs"
                       >
                         Swap to {challenge.recommendedAlternative.market} (@{challenge.recommendedAlternative.odds.toFixed(2)})
                       </button>
@@ -1752,18 +1771,18 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
                   {/* Alternatives Expander */}
                   {analysis && analysis.alternativesConsidered && analysis.alternativesConsidered.length > 0 && (
-                    <div className="pt-1">
+                    <div className="pt-0.5">
                       <button
                         type="button"
                         onClick={() => handleToggleRationale(pick.id)}
                         className="text-[11px] font-bold text-zinc-500 hover:text-zinc-800 flex items-center gap-1 cursor-pointer"
                       >
-                        <i className={`fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'} text-[9px]`} />
-                        <span>{isExpanded ? 'Hide' : 'View'} alternative markets for this game ({analysis.alternativesConsidered.length})</span>
+                        <UiIcon name={isExpanded ? 'caret_up' : 'caret_down'} size={12} />
+                        <span>{isExpanded ? 'Hide' : 'Other'} markets ({analysis.alternativesConsidered.length})</span>
                       </button>
 
                       {isExpanded && (
-                        <div className="mt-2.5 space-y-1.5 pl-2 border-l-2 border-zinc-200">
+                        <div className="mt-2 space-y-1 pl-2 border-l-2 border-zinc-200">
                           {analysis.alternativesConsidered.map((alt, aIdx) => (
                             <div key={aIdx} className="text-xs text-zinc-600 flex items-center justify-between gap-2">
                               <span>{alt.market} — <b>{alt.selection}</b> (@{alt.decimalOdds.toFixed(2)})</span>
@@ -1780,33 +1799,33 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           </div>
 
           {/* Bottom Action Bar */}
-          <div className="p-5 rounded-[18px] bg-[#183b2d] text-white border border-[#2d5543] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="p-4 rounded-2xl bg-[#183b2d] text-white border border-[#2d5543] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
             <div>
               <div className="text-xs text-[#b4d4bd] font-mono">
-                Accumulator: <b className="text-white">{chosenPicks.length} Selections</b> · Multiplier: <b className="text-[#dfff46]">@{combinedOdds.toFixed(2)}x</b>
+                <b className="text-white">{chosenPicks.length} Legs</b> · <b className="text-[#dfff46]">@{combinedOdds.toFixed(2)}x</b>
               </div>
               <div className="text-sm font-black text-emerald-400">
-                ₦{stake.toLocaleString()} Stake → ₦{potentialReturn.toLocaleString()} Est. Return
+                ₦{stake.toLocaleString()} → ₦{potentialReturn.toLocaleString()}
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={handleCopySummary}
-                className="flex-1 sm:flex-initial px-4 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 border border-white/20"
+                className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 border border-white/20"
               >
-                <i className={`fa-solid ${copiedSummary ? 'fa-check text-[#dfff46]' : 'fa-copy'}`} />
-                <span>{copiedSummary ? 'Copied Slip!' : 'Copy Summary'}</span>
+                <UiIcon name={copiedSummary ? 'check' : 'copy'} size={14} className={copiedSummary ? 'text-[#dfff46]' : ''} />
+                <span>{copiedSummary ? 'Copied' : 'Copy Slip'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleGenerateRealBookingCode}
                 disabled={isBooking || chosenPicks.length === 0}
-                className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center justify-center gap-2"
+                className="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
               >
-                <i className="fa-solid fa-ticket text-sm" />
+                <UiIcon name="ticket" size={14} />
                 <span>{isBooking ? 'Booking…' : 'Get SportyBet Code'}</span>
               </button>
             </div>
@@ -1823,57 +1842,55 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           onClick={() => setShowCodeModal(false)}
         >
           <div
-            className="max-w-md w-full p-6 space-y-4 bg-white border border-[#e3e9e5] rounded-3xl shadow-xl animate-in zoom-in-95 duration-200 relative"
+            className="max-w-md w-full p-5 space-y-4 bg-white border border-[#e3e9e5] rounded-2xl shadow-xl animate-in zoom-in-95 duration-200 relative"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-3">
+            <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-2.5">
               <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-xl bg-[#183b2d] text-[#dfff46] flex items-center justify-center text-sm font-black">
-                  <i className="fa-solid fa-ticket" />
+                <span className="w-8 h-8 rounded-xl bg-[#183b2d] text-[#dfff46] flex items-center justify-center">
+                  <UiIcon name="ticket" size={16} />
                 </span>
                 <div>
-                  <h3 className="text-base font-extrabold text-[#16201c]">SportyBet Booking Code</h3>
-                  <span className="text-[10px] font-mono text-zinc-400">Direct SportyBet integration</span>
+                  <h3 className="text-sm font-extrabold text-[#16201c] m-0">SportyBet Code</h3>
+                  <span className="text-[10px] font-mono text-zinc-400">Direct booking integration</span>
                 </div>
               </div>
               <button
                 onClick={() => setShowCodeModal(false)}
-                className="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-500 flex items-center justify-center text-xs font-bold cursor-pointer"
+                className="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-500 flex items-center justify-center cursor-pointer"
+                aria-label="Close booking modal"
               >
-                ✕
+                <UiIcon name="close" size={14} />
               </button>
             </div>
 
             {isBooking ? (
-              <div className="py-8 text-center space-y-3">
-                <i className="fa-solid fa-circle-notch fa-spin text-3xl text-[#183b2d]" />
+              <div className="py-6 text-center space-y-2.5">
+                <UiIcon name="refresh" size={28} className="text-[#183b2d] mx-auto animate-spin" />
                 <div className="text-sm font-bold text-zinc-900">
-                  Booking selections with SportyBet…
+                  Booking with SportyBet…
                 </div>
-                <p className="text-xs text-zinc-500">
-                  Securing live SportyBet booking code for your accumulator.
-                </p>
               </div>
             ) : bookingCode ? (
-              <div className="space-y-4">
-                <div className="bg-[#f8faf8] border border-[#e3e9e5] rounded-2xl p-5 text-center space-y-1.5">
+              <div className="space-y-3">
+                <div className="bg-[#f8faf8] border border-[#e3e9e5] rounded-2xl p-4 text-center space-y-1">
                   <span className="text-[10px] uppercase font-bold text-zinc-400 tracking-wider">
                     Booking Code
                   </span>
-                  <div className="text-4xl font-mono font-black tracking-widest text-[#16201c] select-all">
+                  <div className="text-3xl sm:text-4xl font-mono font-black tracking-widest text-[#16201c] select-all">
                     {bookingCode}
                   </div>
                   <span className="text-[11px] text-zinc-500 font-semibold block">
-                    Valid on SportyBet App & Web
+                    Valid on SportyBet App &amp; Web
                   </span>
                 </div>
 
                 <div className="space-y-2">
                   <button
                     onClick={handleCopyCode}
-                    className="w-full py-3.5 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                    className="w-full py-3 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
                   >
-                    <i className={`fa-solid ${copiedCode ? 'fa-check' : 'fa-copy'}`} />
+                    <UiIcon name={copiedCode ? 'check' : 'copy'} size={15} />
                     <span>{copiedCode ? 'Copied Code!' : 'Copy Booking Code'}</span>
                   </button>
 
@@ -1882,10 +1899,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                       href={shareUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full py-3 px-4 bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-2 text-center shadow-xs"
+                      className="w-full py-2.5 px-4 bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-2 text-center shadow-xs"
                     >
-                      <i className="fa-solid fa-arrow-up-right-from-square text-xs" />
-                      <span>Open Direct on SportyBet</span>
+                      <UiIcon name="external" size={14} />
+                      <span>Open on SportyBet</span>
                     </a>
                   )}
 
@@ -1897,7 +1914,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     }}
                     className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
                   >
-                    <i className="fa-brands fa-whatsapp text-sm" />
+                    <UiIcon name="share" size={14} />
                     <span>Share on WhatsApp</span>
                   </button>
 
@@ -1905,27 +1922,28 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     onClick={handleSendToAudit}
                     className="w-full py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <i className="fa-solid fa-wand-magic-sparkles text-emerald-600" />
-                    <span>Open in Slip Auditor & Editor</span>
+                    <UiIcon name="audit" size={14} className="text-emerald-600" />
+                    <span>Open in Slip Auditor</span>
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="py-4 space-y-3">
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed max-h-36 overflow-y-auto">
-                  <span className="font-bold block mb-1">Notice:</span>
+              <div className="py-3 space-y-3">
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed max-h-32 overflow-y-auto">
+                  <span className="font-bold block mb-0.5">Notice:</span>
                   {bookingError
                     ? (bookingError.length > 200 ? bookingError.slice(0, 200) + '…' : bookingError)
-                    : 'Odds shifted on SportyBet. Re-roll to get an instantly active slip.'}
+                    : 'Odds shifted on SportyBet. Re-roll for fresh active lines.'}
                 </div>
                 <button
                   onClick={() => {
                     setShowCodeModal(false)
                     handleRunAnalysisAndGenerate()
                   }}
-                  className="w-full py-3 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs rounded-xl cursor-pointer"
+                  className="w-full py-2.5 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
                 >
-                  ↻ Re-Roll Fresh Active Games
+                  <UiIcon name="refresh" size={14} />
+                  <span>Re-Roll Fresh Games</span>
                 </button>
               </div>
             )}

@@ -12,6 +12,7 @@ import { ControlPanel } from './components/ControlPanel'
 import { AccaBuilderPanel } from './components/AccaBuilderPanel'
 import { ChatAssistantPanel } from './components/ChatAssistantPanel'
 import { RolloverPanel } from './components/RolloverPanel'
+import { UiIcon } from './components/ui/PremiumPrimitives'
 import { auth, db, isFirebaseConfigured } from './config/firebase'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import type { User } from 'firebase/auth'
@@ -243,10 +244,10 @@ function App() {
             </div>
             <button
               onClick={() => handleDismissBroadcast(activeBroadcast.id)}
-              className="text-[#c7d8cc] hover:text-white text-xs px-2 py-1 rounded hover:bg-black/20 transition-colors cursor-pointer shrink-0"
+              className="text-[#c7d8cc] hover:text-white text-xs p-1.5 rounded hover:bg-black/20 transition-colors cursor-pointer shrink-0"
               title="Dismiss announcement"
             >
-              <i className="fa-solid fa-xmark"></i>
+              <UiIcon name="close" size={14} />
             </button>
           </div>
         </div>
@@ -254,14 +255,14 @@ function App() {
 
       {/* ── Phone Notification Opt-In Prompt (renders only until granted/dismissed) ── */}
       {showPushPrompt && (phoneAlertStatus === 'default' || phoneAlertStatus === 'ios_needs_homescreen') && (
-        <div className="bg-[#f2f7ef] border-b border-[#dce8d5] px-4 py-2 text-xs text-[#16201c]">
-          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 flex-wrap">
+        <div className="bg-[#f2f7ef] border-b border-[#dce8d5] px-4 py-1.5 text-xs text-[#16201c]">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
-              <i className="fa-solid fa-mobile-screen-button text-[#183b2d] shrink-0" />
-              <span className="font-medium">
+              <UiIcon name="bell" size={14} className="text-[#183b2d] shrink-0" />
+              <span className="font-medium text-[11px]">
                 {phoneAlertStatus === 'ios_needs_homescreen'
-                  ? 'On iPhone/iPad: tap Share → Add to Home Screen so admin broadcasts appear in your phone notification panel.'
-                  : 'Get admin broadcasts and daily smart pick alerts directly in your phone notification panel.'}
+                  ? 'iOS: tap Share → Add to Home Screen for push alerts.'
+                  : 'Enable phone push alerts for broadcasts & Rollover updates.'}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -269,9 +270,9 @@ function App() {
                 <button
                   onClick={handleEnablePhoneAlerts}
                   disabled={enablingPhoneAlerts}
-                  className="px-3 py-1 rounded-lg bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-[11px] cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1 rounded-lg bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-[11px] cursor-pointer disabled:opacity-50"
                 >
-                  {enablingPhoneAlerts ? 'Enabling…' : 'Enable Phone Alerts'}
+                  {enablingPhoneAlerts ? 'Enabling…' : 'Enable Alerts'}
                 </button>
               )}
               <button
@@ -279,10 +280,10 @@ function App() {
                   try { sessionStorage.setItem('dismissed_push_prompt', '1') } catch {}
                   setShowPushPrompt(false)
                 }}
-                className="text-[#71807a] hover:text-[#16201c] px-1.5 py-1 cursor-pointer"
+                className="text-[#71807a] hover:text-[#16201c] p-1 cursor-pointer"
                 title="Dismiss"
               >
-                <i className="fa-solid fa-xmark" />
+                <UiIcon name="close" size={13} />
               </button>
             </div>
           </div>
@@ -305,33 +306,33 @@ function App() {
           <div className="nav">
             <div className="nav-label">Workspace</div>
             <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-solid fa-shapes"></i></span>
+              <span className="icon-slot"><UiIcon name="overview" size={16} /></span>
               Overview
             </NavLink>
             <NavLink to="/builder" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-solid fa-wand-magic-sparkles"></i></span>
-              Model picks
+              <span className="icon-slot"><UiIcon name="picks" size={16} /></span>
+              Model Picks
             </NavLink>
             <NavLink to="/rollover" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-solid fa-repeat text-emerald-700"></i></span>
+              <span className="icon-slot"><UiIcon name="rollover" size={16} className="text-emerald-700" /></span>
               Rollover
             </NavLink>
             <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-solid fa-magnifying-glass-chart"></i></span>
-              Audit a slip
+              <span className="icon-slot"><UiIcon name="audit" size={16} /></span>
+              Audit Slip
             </NavLink>
             <NavLink to="/chat" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-solid fa-comments text-emerald-700"></i></span>
-              AI Chat
+              <span className="icon-slot"><UiIcon name="chat" size={16} className="text-emerald-700" /></span>
+              AI Analyst
             </NavLink>
 
             <div className="nav-label">Library</div>
             <NavLink to="/history" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-regular fa-clock"></i></span>
+              <span className="icon-slot"><UiIcon name="history" size={16} /></span>
               History
             </NavLink>
             <NavLink to="/profile" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="icon-slot"><i className="fa-regular fa-user"></i></span>
+              <span className="icon-slot"><UiIcon name="profile" size={16} /></span>
               Profile
             </NavLink>
 
@@ -340,7 +341,7 @@ function App() {
               <>
                 <div className="nav-label">System</div>
                 <NavLink to="/control" className={({ isActive }) => (isActive ? 'active' : '')}>
-                  <span className="icon-slot"><i className="fa-solid fa-shield-halved text-emerald-600"></i></span>
+                  <span className="icon-slot"><UiIcon name="admin" size={16} className="text-emerald-600" /></span>
                   Superadmin
                 </NavLink>
               </>
@@ -370,7 +371,7 @@ function App() {
               title="Log out"
               className="text-[#8a9690] hover:text-rose-600 transition-colors p-1.5 rounded-lg hover:bg-[#edf1eb] cursor-pointer shrink-0"
             >
-              <i className="fa-solid fa-arrow-right-from-bracket text-xs"></i>
+              <UiIcon name="logout" size={15} />
             </button>
           </div>
         </aside>
@@ -386,13 +387,14 @@ function App() {
               <NotificationCenter />
               <button
                 onClick={() => navigate('/chat')}
-                className="px-3 py-2 rounded-lg border border-[#d6e0d9] bg-white hover:bg-[#eef5f0] text-[#183b2d] font-bold text-xs cursor-pointer flex items-center gap-1.5"
+                className="px-2.5 py-2 rounded-lg border border-[#d6e0d9] bg-white hover:bg-[#eef5f0] text-[#183b2d] font-bold text-xs cursor-pointer flex items-center gap-1.5"
               >
-                <i className="fa-solid fa-comments text-emerald-700" />
+                <UiIcon name="chat" size={15} className="text-emerald-700" />
                 <span className="hidden sm:inline">AI Chat</span>
               </button>
               <button onClick={() => navigate('/builder')} className="primary-btn">
-                <i>✦</i> <span>Build a slip</span>
+                <UiIcon name="sparkle" size={14} className="text-[#dfff46]" />
+                <span>Build Slip</span>
               </button>
             </div>
           </header>
@@ -441,7 +443,7 @@ function App() {
           onClick={() => setMobileMenuOpen(false)}
           className={({ isActive }) => (isActive ? 'active' : '')}
         >
-          <i className="fa-solid fa-shapes text-sm"></i>
+          <UiIcon name="overview" size={18} />
           <span>Overview</span>
         </NavLink>
         <NavLink
@@ -449,7 +451,7 @@ function App() {
           onClick={() => setMobileMenuOpen(false)}
           className={({ isActive }) => (isActive ? 'active' : '')}
         >
-          <i className="fa-solid fa-wand-magic-sparkles text-sm"></i>
+          <UiIcon name="picks" size={18} />
           <span>Picks</span>
         </NavLink>
         <NavLink
@@ -457,7 +459,7 @@ function App() {
           onClick={() => setMobileMenuOpen(false)}
           className={({ isActive }) => (isActive ? 'active' : '')}
         >
-          <i className="fa-solid fa-repeat text-sm"></i>
+          <UiIcon name="rollover" size={18} />
           <span>Rollover</span>
         </NavLink>
         <NavLink
@@ -465,8 +467,8 @@ function App() {
           onClick={() => setMobileMenuOpen(false)}
           className={({ isActive }) => (isActive ? 'active' : '')}
         >
-          <i className="fa-solid fa-comments text-sm"></i>
-          <span>AI Chat</span>
+          <UiIcon name="chat" size={18} />
+          <span>Analyst</span>
         </NavLink>
         <button
           type="button"
@@ -477,7 +479,7 @@ function App() {
               : ''
           }
         >
-          <i className={`fa-solid ${mobileMenuOpen ? 'fa-xmark' : 'fa-bars'} text-sm`}></i>
+          <UiIcon name={mobileMenuOpen ? 'close' : 'menu'} size={18} />
           <span>More</span>
         </button>
       </nav>
@@ -493,7 +495,7 @@ function App() {
             className="absolute bottom-[62px] left-3 right-3 rounded-2xl bg-white border border-[#dce4de] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
           >
             <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
-              More Tools &amp; Account
+              Workspace &amp; Account
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -502,14 +504,14 @@ function App() {
                   setMobileMenuOpen(false)
                   navigate('/audit')
                 }}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
                   location.pathname === '/audit'
                     ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                     : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
                 }`}
               >
-                <i className="fa-solid fa-magnifying-glass-chart" />
-                <span>Audit a Slip</span>
+                <UiIcon name="audit" size={16} />
+                <span>Audit Slip</span>
               </button>
               <button
                 type="button"
@@ -517,14 +519,14 @@ function App() {
                   setMobileMenuOpen(false)
                   navigate('/history')
                 }}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
                   location.pathname === '/history'
                     ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                     : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
                 }`}
               >
-                <i className="fa-regular fa-clock" />
-                <span>Saved History</span>
+                <UiIcon name="history" size={16} />
+                <span>History</span>
               </button>
               <button
                 type="button"
@@ -532,13 +534,13 @@ function App() {
                   setMobileMenuOpen(false)
                   navigate('/profile')
                 }}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
                   location.pathname === '/profile'
                     ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                     : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
                 }`}
               >
-                <i className="fa-regular fa-user" />
+                <UiIcon name="profile" size={16} />
                 <span>Profile</span>
               </button>
               {isAdmin && (
@@ -548,13 +550,13 @@ function App() {
                     setMobileMenuOpen(false)
                     navigate('/control')
                   }}
-                  className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold cursor-pointer ${
+                  className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
                     location.pathname === '/control'
                       ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
                       : 'bg-emerald-50 text-emerald-900 border-emerald-200'
                   }`}
                 >
-                  <i className="fa-solid fa-shield-halved" />
+                  <UiIcon name="admin" size={16} />
                   <span>Superadmin</span>
                 </button>
               )}

@@ -196,7 +196,7 @@ body {
 main.main-content {
   max-width: 1360px;
   width: 100%;
-  padding: 28px 44px 44px;
+  padding: 20px 28px 36px;
   margin: auto;
 }
 
@@ -204,26 +204,26 @@ main.main-content {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 35px;
+  margin-bottom: 18px;
 }
 
 .greeting h1 {
-  font-size: 23px;
-  letter-spacing: -1px;
-  margin: 3px 0 0;
+  font-size: 20px;
+  letter-spacing: -0.8px;
+  margin: 2px 0 0;
 }
 
 .actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
 }
 
 .primary-btn {
   background: var(--ink);
   color: #fff;
-  padding: 12px 17px;
-  border-radius: 9px;
+  padding: 9px 14px;
+  border-radius: 10px;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
@@ -231,7 +231,7 @@ main.main-content {
   border: none;
   cursor: pointer;
   transition: opacity 0.15s ease;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .primary-btn:hover {
@@ -255,13 +255,13 @@ main.main-content {
     display: none;
   }
   main.main-content {
-    padding: 20px 17px 88px;
+    padding: 14px 12px 84px;
   }
   .top {
-    margin-bottom: 23px;
+    margin-bottom: 14px;
   }
   .greeting h1 {
-    font-size: 19px;
+    font-size: 17px;
   }
   .bottom-nav {
     display: grid;
