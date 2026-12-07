@@ -2,13 +2,36 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users/{userId}
+    // Fields: uid, email, displayName, lastSeenAt, device, isMobile, isGuest,
+    //         createdAt, lastRoute, dailyActivity (map), rolloverState (map)
+    //
+    // Subcollections:
+    //   - users/{userId}/slips/{slipId}: saved slip tickets (legs <= 50)
+    //   - users/{userId}/fcmTokens/{tokenId}: registered device push tokens
+    //   - users/{userId}/notifications/{notifId}: user-targeted alerts
+    //   - users/{userId}/recent_optimizations/{optId}: Weak-Link & Audit history
+    //
+    // Top-level Collections:
+    //   - push_subscribers/{tokenId}: web push subscriber registry (uid bound)
+    //   - broadcasts/{broadcastId}: active global announcements (Admin managed)
+    //   - dropped_picks/{pickId}: flagged weak-link/trap telemetry
+    //   - processed_matches/{matchId}: audited match metadata
+    //   - ofi_learning_logs/{logId}: settled OFI prediction outcomes
+    //
+    // ===============================================================
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
     function isAdmin() {
-      return isAuthenticated() && 
+      return isAuthenticated() &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous' &&
         (request.auth.token.email == 'alexiusdubem7@gmail.com' ||
          request.auth.token.email == 'alexiusdubem7@GMAIL.COM');
     }
@@ -17,17 +40,30 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Punters profile telemetry & session access
+    function isValidUserWrite(userId) {
+      let data = request.resource.data;
+      return (!('uid' in data) || data.uid == userId) &&
+        (!('isAdmin' in data) || data.isAdmin == false) &&
+        (!('role' in data) || data.role == 'punter');
+    }
+
+    function isValidSlipWrite() {
+      let data = request.resource.data;
+      return (!('legs' in data) || (data.legs is list && data.legs.size() <= 50)) &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 140));
+    }
+
+    // Punters profile, rollover state, daily telemetry & subcollections
     match /users/{userId} {
-      // Admin can read and delete all users for platform telemetry; owner can read/write their own
       allow read: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) || isAdmin();
+      allow create, update: if (isOwner(userId) && isValidUserWrite(userId)) || isAdmin();
       allow delete: if isAdmin();
-      
-      // Slips subcollection
+
+      // Saved & audited slips
       match /slips/{slipId} {
         allow read: if isOwner(userId) || isAdmin();
-        allow write, delete: if isOwner(userId) || isAdmin();
+        allow create, update: if (isOwner(userId) && isValidSlipWrite()) || isAdmin();
+        allow delete: if isOwner(userId) || isAdmin();
       }
 
       // Web Push Tokens for phone notifications
@@ -35,35 +71,54 @@ service cloud.firestore {
         allow read, write, delete: if isOwner(userId) || isAdmin();
       }
 
-      // User notifications — strictly owner or admin
+      // User notifications — owner or admin (plus server Admin SDK)
       match /notifications/{notifId} {
-        allow read: if isOwner(userId) || isAdmin();
-        allow create, write, delete: if isOwner(userId) || isAdmin();
+        allow read, write, delete: if isOwner(userId) || isAdmin();
+      }
+
+      // Audit / Weak-Link optimization history
+      match /recent_optimizations/{optId} {
+        allow read, create, update, delete: if (isOwner(userId) && isValidSlipWrite()) || isAdmin();
       }
     }
 
     // Global push subscribers for phone broadcasts
     match /push_subscribers/{tokenId} {
-      allow read: if isAdmin();
-      allow create, update: if isAuthenticated();
-      allow delete: if isAuthenticated() || isAdmin();
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow create, update: if isAuthenticated() && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid);
+      allow delete: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
     }
 
-    // Global broadcasts: readable by all punters, strictly managed by superadmin
+    // Global broadcasts: active notices readable by visitors, all broadcasts managed by Admin
     match /broadcasts/{broadcastId} {
-      allow read: if true;
+      allow read: if resource.data.active == true || isAuthenticated() || isAdmin();
       allow create, update, delete: if isAdmin();
     }
 
-    // Telemetry and auditing collections
+    // Risky trap & weak-link telemetry
     match /dropped_picks/{pickId} {
       allow read: if isAdmin();
-      allow write: if isAuthenticated() || isAdmin();
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.matchLabel is string &&
+        request.resource.data.market is string;
+      allow update, delete: if isAdmin();
     }
 
+    // Processed match records
     match /processed_matches/{matchId} {
       allow read: if isAuthenticated() || isAdmin();
-      allow write: if isAuthenticated() || isAdmin();
+      allow create, update: if isAuthenticated() || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // OFI settled outcome & error-taxonomy logs (written by Rollover check, viewed by Admin)
+    match /ofi_learning_logs/{logId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create, update: if isAuthenticated() &&
+        (request.resource.data.userId == request.auth.uid || isAdmin()) &&
+        request.resource.data.market is string;
+      allow delete: if isAdmin();
     }
   }
 }

@@ -99,7 +99,8 @@ export const ControlPanel = () => {
   const [totalMatches, setTotalMatches] = useState(0)
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
-  const [userFilter, setUserFilter] = useState<'all' | 'registered' | 'guests'>('all')
+  const [userFilter, setUserFilter] = useState<'all' | 'active_today' | 'rollover' | 'registered' | 'guests'>('all')
+  const [sortBy, setSortBy] = useState<'recent' | 'slips' | 'hits' | 'rollover'>('recent')
 
   // Notification Form State
   const [notifTitle, setNotifTitle] = useState('')
@@ -210,7 +211,7 @@ export const ControlPanel = () => {
               todayTabs: Array.isArray(todayEntry.tabs) ? todayEntry.tabs : [],
               rolloverSummary: rolloverInfo,
               rolloverDetail: data.rolloverState || null,
-              slipsPreview: userSlips.slice(0, 12),
+              slipsPreview: userSlips.slice(0, 25),
               dailyActivity: dailyAct,
             })
           }
@@ -492,11 +493,13 @@ export const ControlPanel = () => {
     }
   }
 
-  // Filtered users
+  // Filtered & sorted users
   const filteredUsers = useMemo(() => {
-    return users.filter((u) => {
+    const filtered = users.filter((u) => {
       if (userFilter === 'registered' && u.isGuest) return false
       if (userFilter === 'guests' && !u.isGuest) return false
+      if (userFilter === 'active_today' && !((u.todayVisits || 0) > 0 || (u.todayHits || 0) > 0)) return false
+      if (userFilter === 'rollover' && !u.rolloverSummary?.startsWith('Day')) return false
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         return (
@@ -507,7 +510,61 @@ export const ControlPanel = () => {
       }
       return true
     })
-  }, [users, userFilter, searchQuery])
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'slips') return (b.slipCount || 0) - (a.slipCount || 0)
+      if (sortBy === 'hits') return (b.todayHits || 0) - (a.todayHits || 0)
+      if (sortBy === 'rollover') {
+        const aAct = a.rolloverSummary?.startsWith('Day') ? 1 : 0
+        const bAct = b.rolloverSummary?.startsWith('Day') ? 1 : 0
+        if (aAct !== bAct) return bAct - aAct
+      }
+      return (b.lastLoginRaw || 0) - (a.lastLoginRaw || 0)
+    })
+  }, [users, userFilter, sortBy, searchQuery])
+
+  // Platform-wide saved slip & market analytics
+  const platformSlipAnalytics = useMemo(() => {
+    const allSlips = users.flatMap((u) => u.slipsPreview || [])
+    const avgSurvival = allSlips.length > 0
+      ? Math.round(allSlips.reduce((sum, s) => sum + (s.survivalProbability || 0), 0) / allSlips.length)
+      : null
+    const marketCounts = new Map<string, number>()
+    for (const s of allSlips) {
+      for (const lg of (s.legs || [])) {
+        const mKey = String(lg.market || 'Other').split('(')[0].trim()
+        marketCounts.set(mKey, (marketCounts.get(mKey) || 0) + 1)
+      }
+    }
+    const topMarkets = [...marketCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+    return { totalAnalyzedSlips: allSlips.length, avgSurvival, topMarkets }
+  }, [users])
+
+  const handleExportTelemetryCsv = () => {
+    const headers = ['UID', 'DisplayName', 'Email', 'Type', 'Device', 'Slips', 'TodayVisits', 'TodayHits', 'Rollover', 'LastRoute', 'LastLogin']
+    const rows = filteredUsers.map((u) => [
+      u.id,
+      (u.displayName || '').replace(/"/g, '""'),
+      u.email,
+      u.isGuest ? 'Guest' : 'Registered',
+      (u.device || '').replace(/"/g, '""'),
+      u.slipCount,
+      u.todayVisits || 0,
+      u.todayHits || 0,
+      (u.rolloverSummary || 'None').replace(/"/g, '""'),
+      u.lastRoute || '/dashboard',
+      (u.lastLogin || '').replace(/"/g, '""'),
+    ])
+    const csv = [headers.join(','), ...rows.map((r) => r.map((c) => `"${c}"`).join(','))].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `odds-factory-users-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   // Device & daily telemetry breakdown
   const mobileCount = useMemo(() => users.filter((u) => u.isMobile).length, [users])
@@ -572,7 +629,15 @@ export const ControlPanel = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={handleExportTelemetryCsv}
+              className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <UiIcon name="copy" size={13} />
+              <span>Export CSV</span>
+            </button>
             <button
               onClick={fetchAdminData}
               className="py-2 px-3.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
@@ -673,44 +738,70 @@ export const ControlPanel = () => {
               </div>
 
               {/* Segmented Filter */}
-              <div className="bg-zinc-100 p-1 rounded-xl flex items-center gap-1 self-start sm:self-auto text-xs font-bold">
-                <button
-                  onClick={() => setUserFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                    userFilter === 'all' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  All ({users.length})
-                </button>
-                <button
-                  onClick={() => setUserFilter('registered')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                    userFilter === 'registered' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  Reg
-                </button>
-                <button
-                  onClick={() => setUserFilter('guests')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                    userFilter === 'guests' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  Guests
-                </button>
+              <div className="bg-zinc-100 p-1 rounded-xl flex items-center gap-1 flex-wrap text-xs font-bold">
+                {[
+                  { id: 'all', label: `All (${users.length})` },
+                  { id: 'active_today', label: `Today (${activeTodayCount})` },
+                  { id: 'rollover', label: `Rollover (${activeRolloversCount})` },
+                  { id: 'registered', label: 'Reg' },
+                  { id: 'guests', label: 'Guests' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setUserFilter(tab.id as any)}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      userFilter === tab.id ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Search Input */}
-            <div className="relative">
-              <UiIcon name="audit" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="text"
-                placeholder="Search email, name, or UID…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 transition-colors"
-              />
+            {/* Platform Slip Demand Summary Strip */}
+            {platformSlipAnalytics.totalAnalyzedSlips > 0 && (
+              <div className="p-2.5 rounded-xl bg-[#f7faf8] border border-[#dce7df] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-[#183b2d]">Top User Markets:</span>
+                  {platformSlipAnalytics.topMarkets.map(([mk, cnt]) => (
+                    <span key={mk} className="px-2 py-0.5 rounded bg-white border border-[#dce4de] font-mono text-[10px] text-[#16201c]">
+                      {mk} ({cnt})
+                    </span>
+                  ))}
+                </div>
+                {platformSlipAnalytics.avgSurvival !== null && (
+                  <span className="font-mono font-bold text-emerald-700 shrink-0">
+                    Avg User Ticket Health: {platformSlipAnalytics.avgSurvival}%
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Search & Sort Row */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <UiIcon name="audit" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="text"
+                  placeholder="Search email, name, or UID…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-4 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-medium text-zinc-800 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 transition-colors"
+                />
+              </div>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                aria-label="Sort users"
+                className="px-3 py-2 bg-zinc-50 border border-zinc-200/80 rounded-xl text-xs font-bold text-zinc-700 cursor-pointer"
+              >
+                <option value="recent">Sort: Recent Activity</option>
+                <option value="hits">Sort: Most Hits Today</option>
+                <option value="slips">Sort: Most Saved Slips</option>
+                <option value="rollover">Sort: Active Rollover</option>
+              </select>
             </div>
 
             {/* User List */}
@@ -994,7 +1085,7 @@ export const ControlPanel = () => {
       </div>
 
       {/* ── Global Broadcast Center ──────────────────────────────────────── */}
-      <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+      <div id="admin-broadcast-center" className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <div className="flex items-center gap-2 mb-0.5">
@@ -1213,14 +1304,30 @@ export const ControlPanel = () => {
                   {dashboardInspectUser.email} · {dashboardInspectUser.device} · Last: {dashboardInspectUser.lastRoute}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setDashboardInspectUser(null)}
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0"
-                aria-label="Close user dashboard"
-              >
-                <UiIcon name="close" size={14} />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const uid = dashboardInspectUser.id
+                    setDashboardInspectUser(null)
+                    setNotifTarget(uid)
+                    setTimeout(() => {
+                      document.getElementById('admin-broadcast-center')?.scrollIntoView({ behavior: 'smooth' })
+                    }, 120)
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#dfff46] hover:bg-[#d2f537] text-[#16201c] text-[11px] font-extrabold cursor-pointer transition-colors"
+                >
+                  Message User
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDashboardInspectUser(null)}
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label="Close user dashboard"
+                >
+                  <UiIcon name="close" size={14} />
+                </button>
+              </div>
             </div>
 
             {/* Scrollable Body */}
@@ -1280,6 +1387,23 @@ export const ControlPanel = () => {
                       <b>@{Number(dashboardInspectUser.rolloverDetail.config?.dailyTargetOdds || 1.5).toFixed(2)}x</b>
                     </div>
                   </div>
+                  {Array.isArray(dashboardInspectUser.rolloverDetail.daysLog) &&
+                    dashboardInspectUser.rolloverDetail.daysLog.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        {dashboardInspectUser.rolloverDetail.daysLog.slice(-10).map((d) => (
+                          <span
+                            key={d.day}
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                              d.status === 'won'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            D{d.day} {d.status === 'won' ? '✓' : '✕'} @{Number(d.odds || 1).toFixed(2)}x
+                          </span>
+                        ))}
+                      </div>
+                    )}
                 </div>
               )}
 

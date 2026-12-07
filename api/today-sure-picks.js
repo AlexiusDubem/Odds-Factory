@@ -7,6 +7,9 @@
  * - Accurate Top 10 Global Leagues detection & prioritization.
  * - Evaluates fixtures using trained OFI ML weights + Club Elo + FotMob/ESPN live stats (zero Gemini dependency).
  */
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
+
 import {
   enrichEventsWithOpta,
   EXPANDED_SPORTYBET_MARKET_IDS,
@@ -342,15 +345,17 @@ export default async function handler(req, res) {
 
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
       if (!marketParam) return []
-      const attempt = async () => {
+      const attempt = async (regionCode = 'ng') => {
         try {
           const resp = await fetch(
-            `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=60&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
+            `https://www.sportybet.com/api/${regionCode}/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=60&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
             {
               headers: {
                 'Accept': 'application/json, text/plain, */*',
+                'Accept-Language': 'en-US,en;q=0.9',
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                'Referer': 'https://www.sportybet.com/ng/',
+                'Origin': 'https://www.sportybet.com',
+                'Referer': `https://www.sportybet.com/${regionCode}/`,
               },
               signal: AbortSignal.timeout(5500),
             }
@@ -363,10 +368,13 @@ export default async function handler(req, res) {
           return null
         }
       }
-      const first = await attempt()
-      if (first !== null) return first
-      await new Promise((r) => setTimeout(r, 350))
-      return (await attempt()) || []
+      const first = await attempt('ng')
+      if (first !== null && first.length > 0) return first
+      await new Promise((r) => setTimeout(r, 250))
+      const retryNg = await attempt('ng')
+      if (retryNg !== null && retryNg.length > 0) return retryNg
+      // Regional mirror fallback if NG node is throttled on cloud datacenter IPs
+      return (await attempt('gh')) || []
     }
 
     const mergeTournamentLists = (lists) => {

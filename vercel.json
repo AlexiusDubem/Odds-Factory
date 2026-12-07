@@ -13,6 +13,12 @@
       "destination": "/index.html"
     }
   ],
+  "crons": [
+    {
+      "path": "/api/cron/monitor",
+      "schedule": "0 23 * * *"
+    }
+  ],
   "env": {
     "NODE_OPTIONS": "--no-warnings"
   },

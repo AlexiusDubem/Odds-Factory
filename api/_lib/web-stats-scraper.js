@@ -1,13 +1,18 @@
 /**
- * Node HTML & Search Web Scraper (BeautifulSoup-equivalent for Serverless + Optional OFI Python Bridge).
- * Scrapes live football pre-match context, standings/form strings, goal averages, and team news
- * BEFORE any fixture is flagged as "Limited Data". Zero extra Vercel serverless endpoints used.
+ * Node HTML, RSS & News Web Scraper (BeautifulSoup-equivalent for Serverless + Optional OFI Python Bridge).
+ * Cloud-resilient multi-source scraper: combines Bing News RSS + BBC Sport Football RSS + ESPN Soccer News API
+ * + DuckDuckGo HTML + Firecrawl + optional Python BeautifulSoup microservice so Vercel datacenter IPs stay unblocked.
  */
+
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
 
 import { researchFixtureContext } from './firecrawl-researcher.js'
 
 const SCRAPE_CACHE = new Map()
 const SCRAPE_TTL_MS = 30 * 60 * 1000 // 30 min cache
+
+let bbcRssCache = { ts: 0, items: [] }
 
 const BROWSER_HEADERS = {
   'User-Agent':
@@ -18,6 +23,7 @@ const BROWSER_HEADERS = {
 
 function decodeHtmlEntities(str = '') {
   return String(str)
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
@@ -75,7 +81,68 @@ function extractBttsAndOverHints(text = '') {
   return { over25Pct, bttsPct }
 }
 
-async function fetchDuckDuckGoHtml(query, timeoutMs = 3200) {
+/**
+ * Cloud-resilient RSS parser for Bing News (rarely CAPTCHA-gated on AWS/Vercel datacenter IPs).
+ */
+async function fetchBingNewsRss(query, timeoutMs = 2800) {
+  try {
+    const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`
+    const res = await fetch(url, {
+      headers: { ...BROWSER_HEADERS, Accept: 'application/rss+xml, application/xml, text/xml' },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!res.ok) return []
+    const xml = await res.text()
+    const hits = []
+    const itemRe = /<item>([\s\S]*?)<\/item>/gi
+    let m
+    while ((m = itemRe.exec(xml)) !== null && hits.length < 5) {
+      const block = m[1]
+      const title = decodeHtmlEntities(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '')
+      const desc = decodeHtmlEntities(block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || '')
+      if (title || desc) hits.push({ title, snippet: desc })
+    }
+    return hits
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Shared 15-minute cached BBC Sport Football RSS headlines for live UK/European injury/squad news.
+ */
+async function matchBbcFootballRss(homeTeam, awayTeam, timeoutMs = 2400) {
+  try {
+    if (Date.now() - bbcRssCache.ts > 15 * 60 * 1000) {
+      const res = await fetch('https://feeds.bbci.co.uk/sport/football/rss.xml', {
+        headers: { ...BROWSER_HEADERS, Accept: 'application/rss+xml, text/xml' },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (res.ok) {
+        const xml = await res.text()
+        const items = []
+        const itemRe = /<item>([\s\S]*?)<\/item>/gi
+        let m
+        while ((m = itemRe.exec(xml)) !== null && items.length < 40) {
+          const block = m[1]
+          const title = decodeHtmlEntities(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '')
+          const desc = decodeHtmlEntities(block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || '')
+          if (title) items.push(`${title}: ${desc}`.trim())
+        }
+        bbcRssCache = { ts: Date.now(), items }
+      }
+    }
+    const h = homeTeam.toLowerCase()
+    const a = awayTeam.toLowerCase()
+    return bbcRssCache.items
+      .filter((txt) => txt.toLowerCase().includes(h) || txt.toLowerCase().includes(a))
+      .slice(0, 3)
+  } catch {
+    return []
+  }
+}
+
+async function fetchDuckDuckGoHtml(query, timeoutMs = 2800) {
   try {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
     const res = await fetch(url, {
@@ -84,6 +151,7 @@ async function fetchDuckDuckGoHtml(query, timeoutMs = 3200) {
     })
     if (!res.ok) return []
     const html = await res.text()
+    if (/anomaly\.js|captcha|are you a robot/i.test(html)) return []
     const hits = []
 
     const anchorRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi
@@ -113,7 +181,7 @@ async function fetchDuckDuckGoHtml(query, timeoutMs = 3200) {
   }
 }
 
-async function fetchOfiPythonScraper(homeTeam, awayTeam, league, timeoutMs = 2800) {
+async function fetchOfiPythonScraper(homeTeam, awayTeam, league, timeoutMs = 2400) {
   const baseUrl = process.env.OFI_ML_URL || process.env.PYTHON_OFI_URL || ''
   if (!baseUrl) return null
   try {
@@ -134,8 +202,7 @@ async function fetchOfiPythonScraper(homeTeam, awayTeam, league, timeoutMs = 280
 }
 
 /**
- * Scrapes live football web HTML + optional BeautifulSoup Python bridge + optional Firecrawl
- * before any fixture is tagged as "Limited Data".
+ * Multi-source cloud-resilient live pre-match scraper.
  */
 export async function scrapePreMatchStatsFromWeb(homeTeam = '', awayTeam = '', league = '', options = {}) {
   const h = String(homeTeam || '').trim()
@@ -148,28 +215,30 @@ export async function scrapePreMatchStatsFromWeb(homeTeam = '', awayTeam = '', l
     return cached.data
   }
 
-  const timeoutMs = Number(options.timeoutMs) || 3400
+  const timeoutMs = Number(options.timeoutMs) || 3200
 
-  // 1. Run lightweight HTML search & optional Python BeautifulSoup microservice in parallel
-  const [pyData, htmlStatsHits, htmlNewsHits] = await Promise.all([
-    fetchOfiPythonScraper(h, a, league, Math.min(timeoutMs, 2600)),
-    fetchDuckDuckGoHtml(`"${h}" vs "${a}" football form stats goals h2h`, timeoutMs),
-    options.includeNews !== false
-      ? fetchDuckDuckGoHtml(`"${h}" "${a}" team news injury preview`, Math.min(timeoutMs, 2800))
-      : Promise.resolve([]),
+  // 1. Run RSS + HTML + optional Python BeautifulSoup in parallel with tight timeout budgets
+  const [pyData, bingHits, bbcHits, ddgHits] = await Promise.all([
+    fetchOfiPythonScraper(h, a, league, Math.min(timeoutMs, 2200)),
+    fetchBingNewsRss(`"${h}" "${a}" football preview form injury`, timeoutMs),
+    matchBbcFootballRss(h, a, Math.min(timeoutMs, 2200)),
+    fetchDuckDuckGoHtml(`"${h}" vs "${a}" football prediction form stats`, timeoutMs),
   ])
 
   let bullets = []
   if (pyData?.bullets?.length) {
     bullets.push(...pyData.bullets)
   }
-  for (const hit of [...htmlStatsHits, ...htmlNewsHits]) {
+  for (const hit of [...bingHits, ...ddgHits]) {
     const line = [hit.title, hit.snippet].filter(Boolean).join(': ')
-    if (line.length >= 24 && !bullets.includes(line)) bullets.push(line)
+    if (line.length >= 22 && !bullets.includes(line)) bullets.push(line)
     if (bullets.length >= 6) break
   }
+  for (const b of bbcHits) {
+    if (b.length >= 20 && !bullets.includes(b)) bullets.push(b)
+  }
 
-  // 2. If HTML results were sparse and Firecrawl API is available, enrich via Firecrawl
+  // 2. If RSS/HTML sources returned thin coverage and Firecrawl is configured, enrich via Firecrawl
   if (bullets.length < 2 && options.allowFirecrawl !== false) {
     const fc = await researchFixtureContext(h, a, league, { timeoutMs: 3200 }).catch(() => null)
     if (fc?.bullets?.length) {
@@ -203,7 +272,11 @@ export async function scrapePreMatchStatsFromWeb(homeTeam = '', awayTeam = '', l
 
   const payload = {
     hasScrapedData: bullets.length > 0 || homeForm.length >= 4 || goalHints.length > 0,
-    source: pyData?.hasScrapedData ? 'BEAUTIFULSOUP_HTML_SCRAPER' : 'WEB_HTML_SCRAPER',
+    source: pyData?.hasScrapedData
+      ? 'BEAUTIFULSOUP_HTML_SCRAPER'
+      : bingHits.length > 0 || bbcHits.length > 0
+      ? 'RSS_WEB_SCRAPER'
+      : 'WEB_HTML_SCRAPER',
     homeForm,
     awayForm,
     avgGoalPerTeam,
