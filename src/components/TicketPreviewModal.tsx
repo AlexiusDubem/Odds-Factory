@@ -10,8 +10,16 @@ export function TicketPreviewModal({ slip, onClose }: Props) {
   const stakeSuggestion = Math.max(1, Math.round((slip.survivalProbability / 100) * 5))
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[86vh] border border-[#e4e9e3] font-sans">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/45 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] border border-[#e4e9e3] font-sans"
+      >
         <div className="p-4 border-b border-[#e4e9e3] bg-[#fbfcf9] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <img src="/logo.png" alt="Odds Factory" className="w-7 h-7 object-contain rounded-lg shadow-2xs" />

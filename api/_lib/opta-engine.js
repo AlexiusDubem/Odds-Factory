@@ -1475,7 +1475,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     const is1UP = mId === '60200'
     if (oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase())) {
       optaProb = is1UP ? p.oneUpHome : is2UP ? p.twoUpHome : p.homeWin
-      if (opta.flags.homeOverperf) {
+      if (opta.flags?.homeOverperf) {
         optaProb -= 0.05
         trapWarning = `${homeTeam} is outperforming its expected points (+${opta.homeXPointsDiff} lucky points)`
       }
@@ -1485,7 +1485,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
       }
     } else if (oLower === 'away' || oLower === '2' || oLower.includes(awayTeam.toLowerCase())) {
       optaProb = is1UP ? p.oneUpAway : is2UP ? p.twoUpAway : p.awayWin
-      if (opta.flags.awayOverperf) {
+      if (opta.flags?.awayOverperf) {
         optaProb -= 0.05
         trapWarning = `${awayTeam} is outperforming its expected points (+${opta.awayXPointsDiff} lucky points)`
       }
@@ -1527,9 +1527,9 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     else if (spec === 'total=3' || oLower === 'over 3') optaProb = p.asianOver3_0
     else if (spec === 'total=3.5' || oLower.includes('3.5')) optaProb = p.over3_5
 
-    if (optaProb !== null && opta.flags.lowScoringGrind && !spec.includes('0.5')) {
+    if (optaProb !== null && opta.flags?.lowScoringGrind && !spec.includes('0.5')) {
       optaProb -= 0.08
-      trapWarning = `Low-scoring match alert (Opta total xG ${opta.projectedTotalXg})`
+      trapWarning = `Low-scoring match alert (OFI total xG ${opta.projectedTotalXg})`
     }
   }
   // 5. Individual Team Goals (Markets 19 Home, 20 Away) — strict line matching!
@@ -1554,9 +1554,9 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   else if (mId === '29' || mId === '30') {
     if (oLower === 'yes' || oLower.includes('gg') || oLower.includes('both')) {
       optaProb = p.bttsYes
-      if (opta.flags.lowScoringGrind) {
+      if (opta.flags?.lowScoringGrind) {
         optaProb -= 0.08
-        trapWarning = `Low combined Opta xG (${opta.projectedTotalXg})`
+        trapWarning = `Low combined OFI xG (${opta.projectedTotalXg})`
       }
     }
   } else if (mId === '36') {
@@ -2289,7 +2289,7 @@ export function scoreSportyOutcomeWithOpta(
   tournamentName,
   options = {}
 ) {
-  const { minOdds = 1.12, maxOdds = 3.20, requirePositiveOpta = true, matchContext = {} } = options
+  const { minOdds = 1.15, maxOdds = 3.20, requirePositiveOpta = true, allowOver05 = false, matchContext = {} } = options
   if (!opta || !opta.probs) return null
   if (!odds || isNaN(odds) || odds < minOdds || odds > maxOdds) return null
   if (isExcludedTriviaMarket(mDesc)) return null
@@ -2302,6 +2302,11 @@ export function scoreSportyOutcomeWithOpta(
   if (YES_ONLY_SPECIAL_IDS.has(mIdStr) && oLower === 'no') {
     return null
   }
+  // Prevent full-time Over 0.5 micro-odds flooding unless explicitly opted-in
+  const isFullTimeOver05 = mIdStr === '18' && (specifier === 'total=0.5' || oLower.includes('over 0.5'))
+  if (isFullTimeOver05 && (!allowOver05 || odds < 1.16)) {
+    return null
+  }
   // In 1X2 / 1UP / 2UP / Never Down / 1st Goal, skip Draw / No Goal as default pick unless explicit
   if ((mIdStr === '60100' || mIdStr === '60200' || mIdStr === '60210' || mIdStr === '8') && (oLower === 'draw' || oLower === 'x' || oLower === 'none' || oLower === 'no goal')) {
     return null
@@ -2310,11 +2315,15 @@ export function scoreSportyOutcomeWithOpta(
   const family = getSportyMarketFamily(mIdStr, mDesc)
   const optaEval = evaluateMarketWithOpta(opta, mIdStr, mDesc, oDesc, specifier, odds, home, away, matchContext)
 
-  // Block unsupported underdog straight wins + reject high-risk negative-edge traps
+  // Block unsupported underdog straight wins + reject negative-edge traps + low-scoring trap Overs
   if (optaEval.underdogBlocked) return null
-  if (optaEval.trapWarning && optaEval.edge < -0.02) return null
-  if (requirePositiveOpta && optaEval.edge < -0.055) return null
-  if (requirePositiveOpta && optaEval.blendedProb < 0.45) return null
+  if (optaEval.trapWarning && optaEval.edge < 0) return null
+  if (opta.flags?.lowScoringGrind && ((mIdStr === '18' && (specifier === 'total=2.5' || specifier === 'total=3')) || mIdStr === '29')) {
+    return null
+  }
+  const minEdgeAllowed = opta.isMarketConsensus ? -0.015 : -0.025
+  if (requirePositiveOpta && optaEval.edge < minEdgeAllowed) return null
+  if (requirePositiveOpta && optaEval.blendedProb < 0.48) return null
 
   const prob = optaEval.blendedProb
 

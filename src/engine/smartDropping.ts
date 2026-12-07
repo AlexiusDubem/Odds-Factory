@@ -124,7 +124,10 @@ export async function evaluateLegsWithOpta(legs: SlipLeg[], goal: OptimizationGo
     goal,
   }
 
-  const endpoints = ['/api/local/eval-legs', '/api/eval-legs', 'http://localhost:3001/eval-legs']
+  const isLocalHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  const endpoints = isLocalHost
+    ? ['/api/local/eval-legs', '/api/eval-legs', 'http://localhost:3001/eval-legs']
+    : ['/api/eval-legs']
 
   for (const ep of endpoints) {
     try {
@@ -135,6 +138,8 @@ export async function evaluateLegsWithOpta(legs: SlipLeg[], goal: OptimizationGo
       })
 
       if (res.ok) {
+        const ct = res.headers.get('content-type') || ''
+        if (!ct.includes('application/json')) continue
         const data = await res.json()
         if (data.success && Array.isArray(data.evals) && data.evals.length > 0) {
           return data.evals
@@ -145,7 +150,7 @@ export async function evaluateLegsWithOpta(legs: SlipLeg[], goal: OptimizationGo
     }
   }
 
-  // STRICT NO-FALLBACK: If Opta server is unreachable, state clearly instead of inventing numbers
+  // STRICT NO-FALLBACK: If OFI server is unreachable, state clearly instead of inventing numbers
   return legs.map(l => ({
     legId: l.id,
     hasOptaData: false,
@@ -155,7 +160,7 @@ export async function evaluateLegsWithOpta(legs: SlipLeg[], goal: OptimizationGo
     edge: null,
     volatility: 0.5,
     shouldDrop: false,
-    rationale: `Unable to reach live Opta server to verify ${l.matchLabel}.`,
+    rationale: `Unable to reach Odds Factory Intelligence (OFI) engine to verify ${l.matchLabel}.`,
   }))
 }
 
@@ -253,15 +258,14 @@ export async function analyzeSmartDrops(slip: Slip, goal: OptimizationGoal): Pro
   } else if (goal.mode === 'dreamer') {
     dropCount = droppingMetrics.filter(m => (m.hasOptaData && m.ev < -0.25) || m.volatility > 0.85).length
   } else {
-    // balanced mode
+    // balanced mode — only flag genuine OFI weak links / negative-EV traps (never force-drop clean picks)
     const optaDrops = optaEvals.filter(e => e.shouldDrop).map(e => e.legId)
     const riskyByOpta = droppingMetrics.filter(m =>
-      (m.hasOptaData && (m.ev < -0.05 || m.volatility > 0.65 || m.impactScore > 8)) || !!m.trapWarning
+      (m.hasOptaData && (m.ev < -0.025 || m.volatility > 0.62 || m.trueProbability < 0.54)) || !!m.trapWarning
     ).map(m => m.legId)
     const toDrop = new Set([...optaDrops, ...riskyByOpta])
-    const maxDrops = Math.max(1, Math.ceil(slip.legs.length * 0.4))
+    const maxDrops = Math.max(1, Math.ceil(slip.legs.length * 0.45))
     dropCount = Math.min(toDrop.size, maxDrops)
-    if (dropCount === 0 && droppingMetrics.length > 2) dropCount = 1
   }
 
   const legsToDrop = droppingMetrics.slice(0, dropCount).map(m => m.legId)

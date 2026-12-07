@@ -109,32 +109,7 @@ export const DashboardPanel = ({ }: Props) => {
           </>
         }
         title="Smart analytics. Cleaner slips."
-        subtitle="Calibrated OFI Football predictions, live news checks, and instant ticket auditing."
-        actions={
-          <>
-            <Link
-              to="/builder"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-extrabold text-xs shadow-xs"
-            >
-              <UiIcon name="picks" size={14} />
-              <span>Model Picks</span>
-            </Link>
-            <Link
-              to="/rollover"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/15"
-            >
-              <UiIcon name="rollover" size={14} />
-              <span>Rollover</span>
-            </Link>
-            <Link
-              to="/audit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-transparent hover:bg-white/10 text-white font-bold text-xs border border-[#62816d]"
-            >
-              <UiIcon name="audit" size={14} />
-              <span>Audit</span>
-            </Link>
-          </>
-        }
+        subtitle="Calibrated OFI Football predictions, live web stats & news checks, and instant ticket auditing."
       />
 
       {/* ── 3 Compact KPI Tiles ───────────────────────────────────────────── */}
@@ -253,7 +228,7 @@ export const DashboardPanel = ({ }: Props) => {
             )}
 
             <div className="p-3 bg-[#f7f8f4] text-[10px] text-[#71807a] leading-relaxed">
-              <strong className="text-[#16201c]">Copy-Trade Disclaimer:</strong> Analytical estimates combine live standings, form, and market-implied pricing{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} unverified matches were excluded)` : ''}. No outcome is guaranteed; copying any model selection is strictly voluntary and at your own risk.
+              <strong className="text-[#16201c]">Notice:</strong> Analytical estimates combine live standings, web form/news, and OFI model calibration{optaTelemetry.skipped > 0 ? ` (${optaTelemetry.skipped} unverified matches skipped)` : ''}. No outcome is guaranteed.
             </div>
           </div>
         </div>
@@ -310,8 +285,8 @@ export const DashboardPanel = ({ }: Props) => {
                 </b>
               </div>
               <div className="flex justify-between items-center py-2.5">
-                <span className="text-[#52615b]">Audit sport coverage</span>
-                <b className="font-mono text-[11px] text-[#15966a] font-bold">ALL SPORTS</b>
+                <span className="text-[#52615b]">Audit coverage</span>
+                <b className="font-mono text-[11px] text-[#15966a] font-bold">ALL FOOTBALL</b>
               </div>
             </div>
 

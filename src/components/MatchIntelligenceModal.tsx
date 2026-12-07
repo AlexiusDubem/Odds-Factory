@@ -143,10 +143,18 @@ export function MatchIntelligenceModal({
   const edge = opta?.edge ?? (effectivePick.probability - 1 / effectivePick.odds)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white border border-[#e3e9e5] rounded-2xl max-w-3xl w-full max-h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 font-sans">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white border border-[#e3e9e5] rounded-2xl max-w-3xl w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 font-sans"
+      >
         {/* ── Modal Header ────────────────────────────────────────────── */}
-        <div className="p-5 sm:p-6 border-b border-[#e3e9e5] flex items-start justify-between gap-4 bg-[#f8faf8]">
+        <div className="p-4 sm:p-5 border-b border-[#e3e9e5] flex items-start justify-between gap-3 bg-[#f8faf8] shrink-0">
           <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white border border-[#e3e9e5] text-[#33463c]">

@@ -155,26 +155,40 @@ function getRolloverStabilityBonus(p: DailySurePick, preferredMarkets: string[])
   const fam = String(p.marketFamily || '').toLowerCase()
   const userExplicitlyPickedFam = !preferredMarkets.includes('ALL') && preferredMarkets.some((x) => x.toLowerCase() === fam)
 
-  // Highest structural protection: 1X/X2 double chance, 1UP early payout, Team Over 0.5, Over 1.5 high-xG, refund lines
-  if (fam === 'double_chance' && (m.includes('home or draw') || m.includes('draw or away') || m.includes('1x') || m.includes('x2'))) {
-    return 0.16
+  // Block / heavily penalize Over 0.5 Goals micro-odds spamming unless explicitly requested
+  if (m.includes('over 0.5 goals') && !m.includes('1h') && !m.includes('2h') && String(p.marketId || '') === '18') {
+    return -0.35
   }
-  if (fam === 'early_payout' && m.includes('1up')) {
+
+  // Highest structural protection: 1X/X2 double chance, 1UP early payout, Over 1.5 high-xG, Team Over 0.5, DNB/Handicap
+  if (fam === 'double_chance' && (m.includes('home or draw') || m.includes('draw or away') || m.includes('1x') || m.includes('x2'))) {
     return 0.14
   }
-  if (m.includes('over 0.5 goals') || m.includes('over 1.5 goals') || m.includes('asian over 2.0')) {
+  if (fam === 'early_payout' && m.includes('1up')) {
+    return 0.13
+  }
+  if (m.includes('over 1.5 goals') || m.includes('asian over 2.0')) {
     return 0.12
+  }
+  if (fam === 'team_goals' && !m.includes('2.5')) {
+    return 0.10
   }
   if (fam === 'handicap' && (m.includes('+1.5') || m.includes('+2.0') || m.includes('dnb'))) {
     return 0.10
   }
   if (fam === 'early_payout' && m.includes('2up')) {
-    return 0.04
+    return 0.05
+  }
+  if (fam === 'match_result' && (p.probability || 0) >= 0.64) {
+    return 0.08
+  }
+  if ((fam === 'btts' || fam === 'corners') && (p.probability || 0) >= 0.64) {
+    return 0.05
   }
 
-  // Higher-variance props penalized unless explicitly chosen by the user
-  if (!userExplicitlyPickedFam && (fam === 'corners' || fam === 'cards' || fam === 'btts' || fam === 'combos' || m.includes('over 2.5'))) {
-    return -0.14
+  // Higher-variance props penalized unless explicitly chosen by the user or high-prob
+  if (!userExplicitlyPickedFam && (fam === 'cards' || fam === 'combos' || m.includes('over 2.5')) && (p.probability || 0) < 0.66) {
+    return -0.12
   }
   return 0
 }
@@ -200,9 +214,27 @@ function buildRolloverDailySlip(
       ? Math.sqrt(target)
       : Math.min(dynamicMaxOdds, Math.max(rp.minOdds, Math.pow(target, 1 / Math.min(dynamicMaxLegs, Math.max(3, estLegsNeeded)))))
 
+  const getRolloverLineSig = (p: DailySurePick): string => {
+    const m = String(p.market || '').toLowerCase()
+    if (m.includes('over 1.5')) return 'over_1.5'
+    if (m.includes('over 2.5')) return 'over_2.5'
+    if (m.includes('over 0.5') && !m.includes('1h') && !m.includes('2h')) return 'over_0.5'
+    if (m.includes('1up')) return '1up'
+    if (m.includes('2up')) return '2up'
+    if (m.includes('double chance') || m.includes('1x') || m.includes('x2')) return 'double_chance'
+    if (m.includes('btts') || m.includes('gg')) return 'btts'
+    if (m.includes('corner')) return 'corners'
+    if (m.includes('card')) return 'cards'
+    return String(p.marketFamily || 'other').toLowerCase()
+  }
+
   const tryAssembleWithFloor = (probFloor: number): DailySurePick[] => {
     const eligible = allPicks.filter((p) => {
       if ((p.sport || 'football').toLowerCase() !== 'football') return false
+      const mLower = String(p.market || '').toLowerCase()
+      const isFtOver05 = mLower === 'over 0.5 goals' || (mLower.includes('over 0.5') && String(p.marketId || '') === '18')
+      if (isFtOver05 && p.odds < 1.18) return false
+
       if (!config.preferredMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
         const allowed =
@@ -210,11 +242,11 @@ function buildRolloverDailySlip(
           isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets)
         if (!allowed) return false
       }
-      // Strict OFI protection: never allow flagged traps or negative-EV junk into Rollover
+      // Strict OFI protection: never allow flagged traps, unbacked coin-flips, or negative-EV junk into Rollover
       if (p.optaStats?.trapWarning) return false
-      if (typeof p.edge === 'number' && p.edge < -0.025) return false
+      if (typeof p.edge === 'number' && p.edge < -0.015) return false
       if ((p.probability || 0) < probFloor) return false
-      return p.odds >= rp.minOdds && p.odds <= dynamicMaxOdds
+      return p.odds >= Math.max(rp.minOdds, 1.16) && p.odds <= dynamicMaxOdds
     })
 
     if (eligible.length === 0) return []
@@ -227,13 +259,13 @@ function buildRolloverDailySlip(
 
     const scoreLeg = (p: DailySurePick) => {
       const prob = p.probability || 0.65
-      const edge = Math.max(-0.02, Math.min(0.14, p.edge || 0))
-      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.06 : 0
-      const leagueBonus = isTopLeague(p) ? 0.12 : 0
+      const edge = Math.max(-0.015, Math.min(0.14, p.edge || 0))
+      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.08 : 0
+      const leagueBonus = isTopLeague(p) ? 0.14 : 0
       const stability = getRolloverStabilityBonus(p, config.preferredMarkets)
-      const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealLegOdds)))
+      const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.16, idealLegOdds)))
       const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.22 : 0.14)
-      return prob * 0.76 + edge * 0.9 + formBonus + leagueBonus + stability + fitBonus
+      return prob * 0.72 + edge * 1.05 + formBonus + leagueBonus + stability + fitBonus
     }
 
     const rankedEvents = [...byEvent.values()]
@@ -247,13 +279,13 @@ function buildRolloverDailySlip(
       const single = rankedEvents
         .flatMap((l) => l)
         .filter((p) => p.odds >= target * 0.94 && p.odds <= target * 1.18)
-        .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
+        .sort((a, b) => scoreLeg(b) - scoreLeg(a))[0]
       if (single) return [single]
     }
 
-    // 2) For compact 2-leg targets (<= 3.4x), find highest combined probability 2-leg pair near target
+    // 2) For compact 2-leg targets (<= 3.4x), find highest combined probability diverse 2-leg pair near target
     if (target <= 3.4) {
-      const topLines = rankedEvents.slice(0, 16).flatMap((l) => l.slice(0, 2))
+      const topLines = rankedEvents.slice(0, 18).flatMap((l) => l.slice(0, 3))
       let bestCombo: DailySurePick[] | null = null
       let bestComboScore = -999
       for (let i = 0; i < topLines.length; i++) {
@@ -265,7 +297,8 @@ function buildRolloverDailySlip(
           if (prod >= target * 0.93 && prod <= target * 1.24) {
             const hitProb = (a.probability || 0.65) * (b.probability || 0.65)
             const err = Math.abs(prod - target) / target
-            const s = hitProb * 2.0 - err * 0.45
+            const varietyBoost = config.preferredMarkets.includes('ALL') && getRolloverLineSig(a) !== getRolloverLineSig(b) ? 0.12 : 0
+            const s = hitProb * 2.0 + varietyBoost - err * 0.45
             if (s > bestComboScore) {
               bestComboScore = s
               bestCombo = [a, b]
@@ -276,19 +309,44 @@ function buildRolloverDailySlip(
       if (bestCombo) return bestCombo
     }
 
-    // 3) Multi-leg build (especially for 4x, 5x, 10x+ rollover targets)
+    // 3) Multi-leg build with strict Market & Line-Signature Variety Enforcement
     const picked: DailySurePick[] = []
     const usedEvents = new Set<string>()
+    const sigCounts: Record<string, number> = {}
+    const famCounts: Record<string, number> = {}
+    const enforceVariety = config.preferredMarkets.includes('ALL')
+    const maxPerSig = estLegsNeeded <= 4 ? 1 : 2
+    const maxPerFam = estLegsNeeded <= 4 ? 2 : Math.max(2, Math.ceil(dynamicMaxLegs * 0.28))
     let curOdds = 1.0
 
     for (const list of rankedEvents) {
       if (picked.length >= dynamicMaxLegs) break
       if (curOdds >= target * 0.94 && picked.length >= 2) break
-      const cand = list[0]
-      if (!cand || usedEvents.has(cand.eventId)) continue
-      picked.push(cand)
-      usedEvents.add(cand.eventId)
-      curOdds *= cand.odds
+      if (usedEvents.has(list[0].eventId)) continue
+
+      let chosen = list[0]
+      if (enforceVariety) {
+        const diverseOpt = list.find((opt) => {
+          const sig = getRolloverLineSig(opt)
+          const fam = String(opt.marketFamily || 'other').toLowerCase()
+          return (sigCounts[sig] || 0) < maxPerSig && (famCounts[fam] || 0) < maxPerFam
+        })
+        if (diverseOpt) {
+          chosen = diverseOpt
+        } else if (rankedEvents.length - picked.length > 3) {
+          // Skip repeating exact same market if enough fresh fixtures remain
+          const sig0 = getRolloverLineSig(list[0])
+          if ((sigCounts[sig0] || 0) >= maxPerSig) continue
+        }
+      }
+
+      const cSig = getRolloverLineSig(chosen)
+      const cFam = String(chosen.marketFamily || 'other').toLowerCase()
+      picked.push(chosen)
+      usedEvents.add(chosen.eventId)
+      sigCounts[cSig] = (sigCounts[cSig] || 0) + 1
+      famCounts[cFam] = (famCounts[cFam] || 0) + 1
+      curOdds *= chosen.odds
     }
 
     // Upgrade pass: if curOdds is still below 93% of target, upgrade highest-upside verified lines on same events

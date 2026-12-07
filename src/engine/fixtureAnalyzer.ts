@@ -119,6 +119,7 @@ export interface FixtureAnalysisResult {
   status: FixtureAnalysisStatus
   allowedMarketFamilies: string[]
   chosenMarket: QualifiedMarketSelection | null
+  qualifiedAlternatives?: QualifiedMarketSelection[]
   alternativesConsidered: AlternativeMarket[]
   evidence: string[]
   riskFlags: string[]
@@ -348,6 +349,7 @@ export function analyzeFixtureIndependently(
     const isTeamGoals = pick.marketFamily === 'team_goals' || (nameLower.includes('over/under') && (nameLower.includes(pick.homeTeam.toLowerCase()) || nameLower.includes(pick.awayTeam.toLowerCase())))
     const isBTTS = pick.marketFamily === 'btts' || mLower.includes('btts') || mLower.includes('gg') || nameLower.includes('gg')
     const isCorners = (pick.marketFamily as string) === 'corners' || nameLower.includes('corner')
+    const isCards = (pick.marketFamily as string) === 'cards_bookings' || nameLower.includes('card')
     const isHighTeamGoals = isTeamGoals && (nameLower.includes('2.5') || outcomeLower.includes('2.5') || nameLower.includes('3.5') || outcomeLower.includes('3.5') || (pick.specifier || '').includes('2.5') || (pick.specifier || '').includes('3.5'))
     const isSafeTeamGoals = isTeamGoals && !isHighTeamGoals && !nameLower.includes('1h') && !nameLower.includes('2h') && !mLower.includes('1st half') && !mLower.includes('2nd half')
     const is1HOrTeamCorners = isCorners && (nameLower.includes('1h') || nameLower.includes('1st half') || nameLower.includes('team corner') || pick.marketId === '177' || pick.marketId === '900300' || pick.marketId === '900301' || pick.marketId === '900302' || pick.marketId === '900303')
@@ -355,61 +357,72 @@ export function analyzeFixtureIndependently(
     const isHalfProp = pick.marketFamily === 'halves' || nameLower.includes('1st half') || nameLower.includes('2nd half') || mLower.includes('1h ') || mLower.includes('2h ')
     const isAsianHandicap = (pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')
 
-    // Base score: Calibrated Probability (0-100) + Edge bonus
-    let score = (trueProb * 85) + Math.max(0, edge) * 40 + Math.max(0, ev) * 28
+    // Reject micro-odds full-time Over 0.5 Goals spamming unless user explicitly drops minOdds below 1.15
+    if (isOver0_5 && !isHalfProp && !isTeamGoals && (minOdds >= 1.15 || odds < 1.18)) {
+      disqualification = disqualification || 'Micro-odds full-time Over 0.5 Goals excluded for higher-value football markets.'
+    }
+    if (!disqualification && hasOpta && edge < -0.025) {
+      disqualification = 'Negative OFI model edge below safety floor.'
+    }
 
-    // Sweet spot of solid punter odds (1.20 to 1.85)
-    if (odds >= 1.25 && odds <= 1.75) {
+    // Base score: Calibrated Probability + Edge + EV
+    let score = (trueProb * 82) + Math.max(0, edge) * 44 + Math.max(0, ev) * 30
+
+    // Sweet spot of solid punter odds (1.22 to 1.85)
+    if (odds >= 1.24 && odds <= 1.78) {
       score += 18
-    } else if (odds >= 1.15 && odds <= 1.25) {
-      score += 12
+    } else if (odds >= 1.16 && odds < 1.24) {
+      score += 8
     } else if (odds > 2.25) {
       score -= 10
     }
 
-    // ── Boost for High-Confidence Core & Smart Football Markets ────────────────
-    if (trueProb >= 0.45) {
+    // ── Balanced Multi-Market Conviction Scoring (prevents single-market spam) ─
+    if (trueProb >= 0.48) {
       if (is1UP && trueProb >= 0.64) {
-        score += 30 // 1UP Early Payout (highest conviction early cashout edge)
+        score += 24 // 1UP Early Payout
       }
-      if (isOver1_5 && trueProb >= 0.66) {
-        score += 29 // Over 1.5 Goals
+      if (isOver1_5 && trueProb >= 0.68) {
+        score += 23 // Over 1.5 Goals
       }
       if (isDC && trueProb >= 0.70) {
-        score += 28 // Double Chance 1X / X2
+        score += 23 // Double Chance 1X / X2
       }
-      if (is2UP && trueProb >= 0.54) {
-        score += 28 // 1X2 2UP Early Payout
+      if (is2UP && trueProb >= 0.56) {
+        score += 22 // 1X2 2UP Early Payout
       }
-      if (is1X2 && trueProb >= 0.58 && odds >= 1.22 && odds <= 2.15) {
-        score += 26 // Clear Favorite Straight Win
+      if (is1X2 && trueProb >= 0.58 && odds >= 1.24 && odds <= 2.15) {
+        score += 23 // Clear Favorite Straight Win
       }
       if (isSafeTeamGoals && trueProb >= 0.62) {
-        score += 24 // Team Over 0.5 / 1.5 Goals only
+        score += 22 // Team Over 0.5 / 1.5 Goals
       }
       if (isAsianOver && trueProb >= 0.58) {
-        score += 23 // Asian Over 2.0 (with refund protection)
+        score += 21 // Asian Over 2.0 (refund protection)
       }
-      if (isBTTS && trueProb >= 0.54) {
-        score += 21 // Both teams to score (GG)
+      if (isBTTS && trueProb >= 0.55) {
+        score += 22 // Both teams to score (GG)
       }
-      if (isOver2_5 && trueProb >= 0.54) {
-        score += 20 // Over 2.5 Goals
+      if (isOver2_5 && trueProb >= 0.55) {
+        score += 21 // Over 2.5 Goals
       }
       if (isCombo && !isWeirdCombo && trueProb >= 0.58) {
         score += 19 // Clean Double Chance + Over 1.5, etc.
       }
       if (isAsianHandicap && trueProb >= 0.58) {
-        score += 19 // Asian Handicap
+        score += 19 // Asian Handicap / DNB
       }
-      if (isOver0_5 && trueProb >= 0.78) {
-        score += 18 // Over 0.5 Goals
+      if (isOver0_5 && !isHalfProp && !isTeamGoals) {
+        score -= 32 // Penalize FT Over 0.5 so stronger football markets surface
       }
       if (isMultigoals && !isHalfProp && trueProb >= 0.64) {
-        score += 16 // Full-match Multigoals
+        score += 18 // Full-match Multigoals
       }
-      if (isCorners && !is1HOrTeamCorners && trueProb >= 0.64) {
-        score += 13 // Full-Match Total Corners Over 7.5 / 8.5 only as secondary option
+      if (isCorners && !is1HOrTeamCorners && trueProb >= 0.62) {
+        score += 19 // Full-Match Total Corners
+      }
+      if (isCards && trueProb >= 0.62) {
+        score += 16 // Total Cards / Bookings
       }
 
       // Deprioritize noisy/high-variance niche props unless explicitly requested via market filter
@@ -505,9 +518,6 @@ export function analyzeFixtureIndependently(
     reasonNotChosen: e.reasonNotChosen || `Lower analytical edge (${(e.edge * 100).toFixed(1)}% vs ${(best.edge * 100).toFixed(1)}%) than chosen market.`,
   }))
 
-  const confidence: 'LOW' | 'MODERATE' | 'HIGH' =
-    best.calcProb >= 0.78 ? 'HIGH' : best.calcProb >= 0.65 ? 'MODERATE' : 'LOW'
-
   const punterReason = buildFootballPunditRationale(best.pick, homeTeam, awayTeam, league)
   const evidence: string[] = [
     punterReason,
@@ -543,6 +553,19 @@ export function analyzeFixtureIndependently(
   }
 
 
+  const toQualifiedSelection = (item: typeof best): QualifiedMarketSelection => ({
+    canonicalMarket: item.pick.marketName,
+    sportyBetMarketName: item.pick.marketName,
+    selection: cleanSelectionString(item.pick.marketName, item.pick.market),
+    decimalOdds: item.pick.odds,
+    marketFamily: item.pick.marketFamily || 'goals',
+    modelProbability: Number(item.calcProb.toFixed(4)),
+    ev: item.ev,
+    edge: item.edge,
+    confidence: item.calcProb >= 0.78 ? 'HIGH' : item.calcProb >= 0.65 ? 'MODERATE' : 'LOW',
+    rawPick: item.pick,
+  })
+
   return {
     fixtureId,
     fixture,
@@ -552,18 +575,8 @@ export function analyzeFixtureIndependently(
     kickoff,
     status: 'QUALIFIED',
     allowedMarketFamilies: allowedFamilies,
-    chosenMarket: {
-      canonicalMarket: best.pick.marketName,
-      sportyBetMarketName: best.pick.marketName,
-      selection: cleanSelectionString(best.pick.marketName, best.pick.market),
-      decimalOdds: best.pick.odds,
-      marketFamily: best.pick.marketFamily || 'goals',
-      modelProbability: Number(best.calcProb.toFixed(4)),
-      ev: best.ev,
-      edge: best.edge,
-      confidence,
-      rawPick: best.pick,
-    },
+    chosenMarket: toQualifiedSelection(best),
+    qualifiedAlternatives: qualified.slice(1, 7).map(toQualifiedSelection),
     alternativesConsidered: alternatives,
     evidence,
     riskFlags,
@@ -617,10 +630,58 @@ export function assembleTargetOddsTicket(
     return scoreB - scoreA
   })
 
-  // Case A: No target odds requested — pick top targetGamesCount
+  const diversifySelectionList = (fixtures: FixtureAnalysisResult[]): FixtureAnalysisResult[] => {
+    if (fixtures.length <= 2) return fixtures
+    const anyAllowedAll = fixtures[0]?.allowedMarketFamilies?.includes('ALL')
+    if (!anyAllowedAll) return fixtures
+
+    const maxPerFam = Math.max(2, Math.ceil(fixtures.length * 0.28))
+    const maxPerSig = Math.max(2, Math.ceil(fixtures.length * 0.22))
+    const sigOf = (m: QualifiedMarketSelection) => {
+      const txt = `${m.sportyBetMarketName} ${m.selection}`.toLowerCase()
+      if (txt.includes('over 1.5')) return 'over_1_5'
+      if (txt.includes('over 2.5')) return 'over_2_5'
+      if (txt.includes('over 0.5') && !txt.includes('1h') && !txt.includes('2h')) return 'over_0_5'
+      if (txt.includes('1up')) return '1up'
+      if (txt.includes('2up')) return '2up'
+      if (txt.includes('double chance') || txt.includes('1x') || txt.includes('x2')) return 'dc'
+      if (txt.includes('btts') || txt.includes('gg')) return 'btts'
+      if (txt.includes('corner')) return 'corners'
+      if (txt.includes('card')) return 'cards'
+      return m.marketFamily || 'other'
+    }
+
+    const famCounts: Record<string, number> = {}
+    const sigCounts: Record<string, number> = {}
+    return fixtures.map((f) => {
+      if (!f.chosenMarket) return f
+      const curFam = f.chosenMarket.marketFamily || 'other'
+      const curSig = sigOf(f.chosenMarket)
+      if ((famCounts[curFam] || 0) < maxPerFam && (sigCounts[curSig] || 0) < maxPerSig) {
+        famCounts[curFam] = (famCounts[curFam] || 0) + 1
+        sigCounts[curSig] = (sigCounts[curSig] || 0) + 1
+        return f
+      }
+      // Rotate saturated market to the best qualified alternative from a fresh family on the same match
+      const alt = (f.qualifiedAlternatives || []).find((a) => {
+        const aFam = a.marketFamily || 'other'
+        const aSig = sigOf(a)
+        const oddsDiff = Math.abs(Math.log(a.decimalOdds / Math.max(1.05, f.chosenMarket!.decimalOdds)))
+        return oddsDiff <= 0.45 && (famCounts[aFam] || 0) < maxPerFam && (sigCounts[aSig] || 0) < maxPerSig
+      })
+      const chosen = alt || f.chosenMarket
+      const rFam = chosen.marketFamily || 'other'
+      const rSig = sigOf(chosen)
+      famCounts[rFam] = (famCounts[rFam] || 0) + 1
+      sigCounts[rSig] = (sigCounts[rSig] || 0) + 1
+      return alt ? { ...f, chosenMarket: alt } : f
+    })
+  }
+
+  // Case A: No target odds requested — pick top targetGamesCount with multi-market diversity
   if (!targetOdds || targetOdds <= 1.0) {
     const count = Math.max(1, targetGamesCount || Math.min(10, pool.length))
-    const selected = pool.slice(0, Math.min(count, pool.length))
+    const selected = diversifySelectionList(pool.slice(0, Math.min(count, pool.length)))
     const totalOdds = selected.reduce((acc, f) => acc * (f.chosenMarket?.decimalOdds || 1), 1)
 
     return {
@@ -628,7 +689,7 @@ export function assembleTargetOddsTicket(
       achievedOdds: Number(totalOdds.toFixed(2)),
       targetStatus: 'EXACT',
       selectedFixtures: selected,
-      explanation: `Assembled top ${selected.length} headline selections from tonight's premier competitions based on squad form and tactical superiority.`,
+      explanation: `Assembled ${selected.length} diversified high-conviction selections across headline competitions.`,
     }
   }
 
@@ -740,7 +801,7 @@ export function assembleTargetOddsTicket(
       diverse.push(surplus.shift()!)
     }
 
-    bestCombination = diverse
+    bestCombination = diversifySelectionList(diverse)
     bestOdds = bestCombination.reduce((acc, f) => acc * (f.chosenMarket?.decimalOdds || 1.0), 1.0)
   }
 

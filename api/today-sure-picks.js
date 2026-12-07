@@ -13,6 +13,8 @@ import {
   getFotMobMatchesWindow,
   scoreSportyOutcomeWithOpta,
 } from './_lib/opta-engine.js'
+import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
+import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
 
 const MARKET_FAMILY_LABELS = {
   early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals ahead' },
@@ -494,6 +496,67 @@ export default async function handler(req, res) {
 
         const opta = optaMap.get(eventId) || null
         if (!opta) {
+          // Try OFI historical club Elo + fast HTML preview scrape before skipping fixture
+          const ofiOnly = predictFixtureWithOFI(home, away, displayLeague)
+          const webCtx = ofiOnly?.knownClubsMatched
+            ? null
+            : await scrapePreMatchStatsFromWeb(home, away, displayLeague, { timeoutMs: 2200, includeNews: false, allowFirecrawl: false }).catch(() => null)
+          if (!ofiOnly?.knownClubsMatched && !webCtx?.hasScrapedData) {
+            skippedNoDataFixtures++
+            continue
+          }
+          const expH = ofiOnly?.expectedHomeGoals ?? (webCtx?.avgGoalPerTeam || 1.35)
+          const expA = ofiOnly?.expectedAwayGoals ?? (webCtx?.avgGoalPerTeam || 1.15)
+          const p = ofiOnly?.probs || {}
+          optaMap.set(eventId, {
+            source: webCtx?.hasScrapedData ? `${webCtx.source}_PLUS_OFI` : 'OFI_HISTORICAL_CLUB_MODEL',
+            ofiProfile: ofiOnly,
+            homeRank: null,
+            awayRank: null,
+            homeXgPerGame: Number(expH.toFixed(2)),
+            awayXgPerGame: Number(expA.toFixed(2)),
+            homeXgaPerGame: Number(expA.toFixed(2)),
+            awayXgaPerGame: Number(expH.toFixed(2)),
+            projectedTotalXg: Number((expH + expA).toFixed(2)),
+            projectedCorners: ofiOnly?.projectedCorners ?? 9.4,
+            homeFormStr: webCtx?.homeForm?.join('-') || 'N/A',
+            awayFormStr: webCtx?.awayForm?.join('-') || 'N/A',
+            h2hSummary: webCtx?.bullets?.[0] || null,
+            optaInsights: webCtx?.bullets || [],
+            flags: {
+              homeOverperf: false,
+              awayOverperf: false,
+              lowScoringGrind: (expH + expA) < 2.05,
+            },
+            probs: {
+              homeWin: p.homeWin ?? 0.42,
+              draw: p.draw ?? 0.27,
+              awayWin: p.awayWin ?? 0.31,
+              dc1X: p.dc1X ?? 0.69,
+              dcX2: p.dcX2 ?? 0.58,
+              dc12: p.dc12 ?? 0.73,
+              oneUpHome: Math.min(0.84, (p.homeWin ?? 0.42) + 0.16),
+              oneUpAway: Math.min(0.80, (p.awayWin ?? 0.31) + 0.16),
+              twoUpHome: Math.min(0.75, (p.homeWin ?? 0.42) + 0.04),
+              twoUpAway: Math.min(0.70, (p.awayWin ?? 0.31) + 0.04),
+              over0_5: 0.91,
+              over1_5: p.over15 ?? 0.72,
+              over2_5: p.over25 ?? 0.48,
+              over3_5: p.over35 ?? 0.27,
+              asianOver2_0: p.over15 ? Math.max(0.45, p.over15 - 0.10) : 0.60,
+              bttsYes: p.bttsYes ?? 0.50,
+              bttsNo: 1 - (p.bttsYes ?? 0.50),
+              homeOver05: 0.76,
+              awayOver05: 0.68,
+              homeOver15: 0.42,
+              awayOver15: 0.32,
+              cornersOver8_5: 0.58,
+              cornersOver9_5: 0.46,
+            },
+          })
+        }
+        const resolvedOpta = optaMap.get(eventId)
+        if (!resolvedOpta) {
           skippedNoDataFixtures++
           continue
         }
@@ -517,11 +580,11 @@ export default async function handler(req, res) {
               String(o.id),
               (o.desc || '').trim(),
               odds,
-              opta,
+              resolvedOpta,
               home,
               away,
               displayLeague,
-              { minOdds: 1.12, maxOdds: 3.25, requirePositiveOpta: true, matchContext }
+              { minOdds: 1.15, maxOdds: 3.25, requirePositiveOpta: true, allowOver05: false, matchContext }
             )
             if (!scored) continue
 

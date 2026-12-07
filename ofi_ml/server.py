@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from .continuous_learning import record_settled_outcomes, retrain_champion_if_improved
 from .features import FEATURE_NAMES, normalize_team
 from .train import CHAMPION_PKL, run_training
+from .web_scraper import scrape_match_context
 
 app = FastAPI(
     title="Odds Factory Intelligence (OFI) API",
@@ -94,6 +95,12 @@ class SettledItem(BaseModel):
 class LearnBatchRequest(BaseModel):
     items: List[SettledItem]
     trigger_retrain: bool = False
+
+
+class ScrapeMatchRequest(BaseModel):
+    home_team: str
+    away_team: str
+    league: str = ""
 
 
 def _score_fixture(req: FixtureRequest, bundle: Dict[str, Any]) -> Dict[str, Any]:
@@ -230,3 +237,8 @@ def settle_learning(req: LearnBatchRequest, _api_key: str = Depends(_verify_api_
         retrain_info = retrain_champion_if_improved()
         _BUNDLE = None
     return {"success": True, "settlement": res, "retrain": retrain_info}
+
+
+@app.post("/v1/scrape/match")
+def scrape_match(req: ScrapeMatchRequest, _api_key: str = Depends(_verify_api_key)) -> Dict[str, Any]:
+    return scrape_match_context(req.home_team, req.away_team, req.league)

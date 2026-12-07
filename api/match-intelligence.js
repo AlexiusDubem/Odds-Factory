@@ -8,6 +8,7 @@
 import { getLiveMatchStats } from './_lib/real-sports-stats.js'
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
 import { researchFixtureContext } from './_lib/firecrawl-researcher.js'
+import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
 import { callGemini } from './_lib/gemini-client.js'
 
 export default async function handler(req, res) {
@@ -23,15 +24,17 @@ export default async function handler(req, res) {
     odds = 1.5,
   } = req.body || {}
 
-  const [realStats, ofiPred, newsCtx] = await Promise.all([
+  const [realStats, ofiPred, newsCtx, webScrape] = await Promise.all([
     getLiveMatchStats(homeTeam, awayTeam, league),
     Promise.resolve(predictFixtureWithOFI(homeTeam, awayTeam, league)),
     researchFixtureContext(homeTeam, awayTeam, league, { timeoutMs: 3800 }),
+    scrapePreMatchStatsFromWeb(homeTeam, awayTeam, league, { timeoutMs: 3200, allowFirecrawl: false }),
   ])
 
   const numOdds = parseFloat(odds) || 1.5
 
-  if ((!realStats || !realStats.hasRealData) && !ofiPred) {
+  const hasAnyStats = Boolean((realStats && realStats.hasRealData) || ofiPred || webScrape?.hasScrapedData)
+  if (!hasAnyStats) {
     return res.status(200).json({
       success: true,
       hasRealData: false,
@@ -50,7 +53,12 @@ export default async function handler(req, res) {
 
   const hEloStr = ofiPred ? ` · OFI Elo ${Math.round(ofiPred.homeElo)}` : ''
   const aEloStr = ofiPred ? ` · OFI Elo ${Math.round(ofiPred.awayElo)}` : ''
-  const newsLine = newsCtx?.bullets?.length ? ` News: ${newsCtx.bullets.join(' | ')}` : ''
+  const mergedNews = [
+    ...(newsCtx?.bullets || []),
+    ...(webScrape?.injuries || []),
+    ...(webScrape?.bullets || []),
+  ].filter((v, i, arr) => v && arr.indexOf(v) === i).slice(0, 5)
+  const newsLine = mergedNews.length ? ` Live Web & Injuries: ${mergedNews.slice(0, 2).join(' | ')}` : ''
 
   const isStraightWin = /1x2|win|straight/i.test(market)
   const bestAlt = isStraightWin && numOdds > 1.70
@@ -78,7 +86,7 @@ export default async function handler(req, res) {
     aiEvidenceRationale: `${homeTeamName}${hEloStr} vs ${awayTeamName}${aEloStr}: OFI projects ${expGoals} match goals.${newsLine}`,
     bestAlternativeMarket: bestAlt,
     alternativeRationale: `${bestAlt} aligns cleanly with OFI probability calibration and lower match variance.`,
-    liveNews: newsCtx?.bullets || [],
+    liveNews: mergedNews,
     ofiVersion: ofiPred?.version || 'ofi-v1',
   }
 
@@ -114,5 +122,10 @@ export default async function handler(req, res) {
     }
   }
 
-  return res.status(200).json({ success: true, intelligence: baseIntelligence, source: 'ofi_ml' })
+  return res.status(200).json({
+    success: true,
+    hasRealData: true,
+    intelligence: baseIntelligence,
+    source: realStats?.hasRealData ? realStats.source : webScrape?.hasScrapedData ? webScrape.source : 'ofi_ml',
+  })
 }

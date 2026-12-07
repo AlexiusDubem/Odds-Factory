@@ -54,10 +54,10 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     badgeBorder: 'border-emerald-200',
     trackColor: '#10B981',
     tiers: [1],
-    minOdds: 1.15,
-    maxOdds: 1.55,
-    minProb: 0.61,
-    desc: 'Max Safety: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP Favorites & Team Over 0.5.',
+    minOdds: 1.18,
+    maxOdds: 1.58,
+    minProb: 0.63,
+    desc: 'High Conviction: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP, Team Goals & Corners.',
   },
   2: {
     label: 'Balanced Play',
@@ -576,10 +576,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               const evBook = fixtureMap.get(cur.eventId) || []
               const cand = evBook
                 .filter(p =>
+                  !(String(p.market || '').toLowerCase() === 'over 0.5 goals' && String(p.marketId || '') === '18') &&
                   isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [wantedFam]) &&
-                  p.odds >= risk.minOdds * 0.88 &&
+                  p.odds >= Math.max(1.16, risk.minOdds * 0.94) &&
                   p.odds <= risk.maxOdds * 1.18 &&
-                  (p.probability || 0) >= risk.minProb * 0.88 &&
+                  (p.probability || 0) >= risk.minProb * 0.90 &&
                   !p.optaStats?.trapWarning
                 )
                 .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
@@ -593,8 +594,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           finalPicks = mixed
         } else if (explicitFamilies.length === 0) {
           const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result'])
-          const maxCore = Math.max(3, Math.ceil(finalPicks.length * 0.36))
-          const maxNiche = 2
+          const diversePoolFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'btts', 'team_goals', 'corners', 'handicap'])
+          const maxCore = Math.max(2, Math.ceil(finalPicks.length * 0.28))
+          const maxNiche = Math.max(2, Math.ceil(finalPicks.length * 0.22))
           const familyCounts: Record<string, number> = {}
           const diverse: DailySurePick[] = []
           const deferred: DailySurePick[] = []
@@ -606,14 +608,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               familyCounts[fam] = (familyCounts[fam] || 0) + 1
               diverse.push(p)
             } else {
-              // Before deferring, try picking an under-represented core market ON THIS SAME FIXTURE!
+              // Before deferring, try picking an under-represented diversified market ON THIS SAME FIXTURE!
               const evBook = fixtureMap.get(p.eventId) || []
               const altOnSameMatch = evBook
                 .filter(c =>
+                  !(String(c.market || '').toLowerCase() === 'over 0.5 goals' && String(c.marketId || '') === '18') &&
                   (c.marketFamily || 'other') !== fam &&
-                  coreFamilies.has(c.marketFamily || 'other') &&
-                  (familyCounts[c.marketFamily || 'other'] || 0) < maxCore &&
-                  c.odds >= risk.minOdds * 0.90 &&
+                  diversePoolFamilies.has(c.marketFamily || 'other') &&
+                  (familyCounts[c.marketFamily || 'other'] || 0) < (coreFamilies.has(c.marketFamily || 'other') ? maxCore : maxNiche) &&
+                  c.odds >= Math.max(1.16, risk.minOdds * 0.94) &&
                   c.odds <= risk.maxOdds * 1.12 &&
                   (c.probability || 0) >= risk.minProb * 0.92 &&
                   !c.optaStats?.trapWarning
@@ -1826,11 +1829,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
           onClick={() => setShowCodeModal(false)}
         >
           <div
-            className="max-w-md w-full p-5 space-y-4 bg-white border border-[#e3e9e5] rounded-2xl shadow-xl animate-in zoom-in-95 duration-200 relative"
+            className="max-w-md w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-5 space-y-4 bg-white border border-[#e3e9e5] rounded-2xl shadow-xl animate-in zoom-in-95 duration-200 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#e3e9e5] pb-2.5">

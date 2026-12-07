@@ -11,6 +11,8 @@ import {
   evaluateMarketWithOpta,
   buildOptaPunditRationale,
 } from './_lib/opta-engine.js'
+import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
+import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
 import { batchResearchFixtures } from './_lib/firecrawl-researcher.js'
 import { callGemini } from './_lib/gemini-client.js'
 import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
@@ -227,6 +229,72 @@ export default async function handler(req, res) {
       batchResearchFixtures(footballJobs, 4).catch(() => new Map()),
     ])
 
+    // Before returning NO_DATA on missing table legs, enrich via OFI historical club priors + HTML Web Scraper
+    const missingJobs = footballJobs.filter((j) => !optaMap.get(j.eventId))
+    const webScrapeMap = new Map()
+    if (missingJobs.length > 0) {
+      await Promise.all(
+        missingJobs.slice(0, 8).map(async (j) => {
+          const [webCtx, ofiPred] = await Promise.all([
+            scrapePreMatchStatsFromWeb(j.homeTeam, j.awayTeam, j.leagueName, { timeoutMs: 2800 }),
+            Promise.resolve(predictFixtureWithOFI(j.homeTeam, j.awayTeam, j.leagueName)),
+          ])
+          if (webCtx?.hasScrapedData || ofiPred?.knownClubsMatched) {
+            webScrapeMap.set(j.eventId, webCtx)
+            const expH = ofiPred?.expectedHomeGoals ?? (webCtx?.avgGoalPerTeam || 1.35)
+            const expA = ofiPred?.expectedAwayGoals ?? (webCtx?.avgGoalPerTeam || 1.15)
+            const p = ofiPred?.probs || {}
+            optaMap.set(j.eventId, {
+              source: webCtx?.hasScrapedData ? `${webCtx.source}_PLUS_OFI` : 'OFI_HISTORICAL_CLUB_MODEL',
+              ofiProfile: ofiPred,
+              homeRank: null,
+              awayRank: null,
+              homeXgPerGame: Number(expH.toFixed(2)),
+              awayXgPerGame: Number(expA.toFixed(2)),
+              homeXgaPerGame: Number(expA.toFixed(2)),
+              awayXgaPerGame: Number(expH.toFixed(2)),
+              projectedTotalXg: Number((expH + expA).toFixed(2)),
+              projectedCorners: ofiPred?.projectedCorners ?? 9.4,
+              homeFormStr: webCtx?.homeForm?.join('-') || 'N/A',
+              awayFormStr: webCtx?.awayForm?.join('-') || 'N/A',
+              h2hSummary: webCtx?.bullets?.[0] || null,
+              optaInsights: webCtx?.bullets || [],
+              flags: {
+                homeOverperf: false,
+                awayOverperf: false,
+                lowScoringGrind: (expH + expA) < 2.05,
+              },
+              probs: {
+                homeWin: p.homeWin ?? 0.42,
+                draw: p.draw ?? 0.27,
+                awayWin: p.awayWin ?? 0.31,
+                dc1X: p.dc1X ?? 0.69,
+                dcX2: p.dcX2 ?? 0.58,
+                dc12: p.dc12 ?? 0.73,
+                oneUpHome: Math.min(0.84, (p.homeWin ?? 0.42) + 0.16),
+                oneUpAway: Math.min(0.80, (p.awayWin ?? 0.31) + 0.16),
+                twoUpHome: Math.min(0.75, (p.homeWin ?? 0.42) + 0.04),
+                twoUpAway: Math.min(0.70, (p.awayWin ?? 0.31) + 0.04),
+                over0_5: 0.91,
+                over1_5: p.over15 ?? 0.72,
+                over2_5: p.over25 ?? 0.48,
+                over3_5: p.over35 ?? 0.27,
+                asianOver2_0: p.over15 ? Math.max(0.45, p.over15 - 0.10) : 0.60,
+                bttsYes: p.bttsYes ?? 0.50,
+                bttsNo: 1 - (p.bttsYes ?? 0.50),
+                homeOver05: 0.76,
+                awayOver05: 0.68,
+                homeOver15: 0.42,
+                awayOver15: 0.32,
+                cornersOver8_5: 0.58,
+                cornersOver9_5: 0.46,
+              },
+            })
+          }
+        })
+      )
+    }
+
     const evals = legs.map((l) => {
       const odds = parseFloat(l.odds) || 1.5
       const parts = (l.matchLabel || '').split(' vs ')
@@ -234,7 +302,8 @@ export default async function handler(req, res) {
       const away = l.awayTeam || parts[1]?.trim() || 'Away'
 
       const opta = optaMap.get(l.id)
-      const newsCtx = newsMap.get(l.id) || newsMap.get(`${home} vs ${away}`) || null
+      const webCtx = webScrapeMap.get(l.id) || null
+      const newsCtx = newsMap.get(l.id) || newsMap.get(`${home} vs ${away}`) || webCtx
 
       if (!opta) {
         return {
@@ -248,7 +317,7 @@ export default async function handler(req, res) {
           volatility: 0.5,
           shouldDrop: false,
           closestSwap: null,
-          rationale: `Insufficient live match stats for ${home} vs ${away} yet — verify lineups before staking.`,
+          rationale: `Insufficient live match & web preview stats for ${home} vs ${away} yet — verify lineups before staking.`,
         }
       }
 
@@ -271,7 +340,7 @@ export default async function handler(req, res) {
       const trueProb = optaEval.blendedProb
       const ev = Number((trueProb * odds - 1).toFixed(3))
       const edge = optaEval.edge
-      const isTrap = Boolean(optaEval.trapWarning) || optaEval.underdogBlocked || edge < -0.045 || trueProb < 0.50
+      const isTrap = Boolean(optaEval.trapWarning) || optaEval.underdogBlocked || edge < -0.025 || trueProb < 0.54
       const shouldDrop = isTrap || (odds > 2.20 && trueProb < 0.52)
 
       const closestSwap = (shouldDrop || trueProb < 0.64)

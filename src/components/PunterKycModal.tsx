@@ -37,8 +37,16 @@ export function PunterKycModal({ isOpen, currentDna, onSave, onClose }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white border border-zinc-200 rounded-[28px] max-w-lg w-full p-6 sm:p-7 shadow-2xl relative space-y-6 animate-in zoom-in-95 duration-200 font-sans max-h-[90vh] overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-zinc-950/60 backdrop-blur-xs animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white border border-zinc-200 rounded-2xl sm:rounded-[28px] max-w-lg w-full p-4 sm:p-6 shadow-2xl relative space-y-5 animate-in zoom-in-95 duration-200 font-sans max-h-[92dvh] overflow-y-auto"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-4">
           <div className="space-y-1">

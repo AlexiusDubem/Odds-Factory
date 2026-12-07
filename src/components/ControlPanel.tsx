@@ -11,6 +11,30 @@ interface DailyActivityEntry {
   tabs?: string[]
 }
 
+interface UserSlipPreview {
+  id: string
+  name: string
+  combinedOdds: number
+  survivalProbability: number
+  legCount: number
+  createdAt?: string
+  legs: Array<{ matchLabel: string; market: string; odds: number }>
+}
+
+interface UserRolloverPreview {
+  status: string
+  currentDay: number
+  currentStake: number
+  config?: {
+    planName?: string
+    initialStake?: number
+    dailyTargetOdds?: number
+    totalDays?: number
+    riskLevel?: string
+  }
+  daysLog?: Array<{ day: number; odds: number; stakeBefore: number; stakeAfter: number; status: string }>
+}
+
 interface UserStats {
   id: string
   email: string
@@ -27,6 +51,8 @@ interface UserStats {
   todayHits?: number
   todayTabs?: string[]
   rolloverSummary?: string | null
+  rolloverDetail?: UserRolloverPreview | null
+  slipsPreview?: UserSlipPreview[]
   dailyActivity?: Record<string, DailyActivityEntry>
 }
 
@@ -65,6 +91,7 @@ export const ControlPanel = () => {
 
   const [users, setUsers] = useState<UserStats[]>([])
   const [selectedUser, setSelectedUser] = useState<UserStats | null>(null)
+  const [dashboardInspectUser, setDashboardInspectUser] = useState<UserStats | null>(null)
   const [learningLogs, setLearningLogs] = useState<OfiLearningLogItem[]>([])
   const [droppedPicks, setDroppedPicks] = useState<DroppedPickStats[]>([])
   const [broadcasts, setBroadcasts] = useState<BroadcastItem[]>([])
@@ -117,12 +144,32 @@ export const ControlPanel = () => {
           for (const userDoc of userSnap.docs) {
             const data = userDoc.data()
             let userSlipCount = 0
+            const userSlips: UserSlipPreview[] = []
 
             try {
               const slipsRef = collection(db, 'users', userDoc.id, 'slips')
               const slipsSnap = await getDocs(slipsRef)
               userSlipCount = slipsSnap.size
               allSlipsCount += userSlipCount
+              slipsSnap.docs.forEach((sDoc) => {
+                const sd = sDoc.data() as any
+                userSlips.push({
+                  id: sDoc.id,
+                  name: sd.name || 'Saved Ticket',
+                  combinedOdds: Number(sd.combinedOdds || 1),
+                  survivalProbability: Number(sd.survivalProbability || 0),
+                  legCount: Array.isArray(sd.legs) ? sd.legs.length : 0,
+                  createdAt: sd.createdAt || undefined,
+                  legs: Array.isArray(sd.legs)
+                    ? sd.legs.slice(0, 8).map((l: any) => ({
+                        matchLabel: l.matchLabel || 'Match',
+                        market: l.market || 'Selection',
+                        odds: Number(l.odds || 1),
+                      }))
+                    : [],
+                })
+              })
+              userSlips.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
             } catch {
               // Subcollection read may be restricted
             }
@@ -142,6 +189,8 @@ export const ControlPanel = () => {
               ? `Day ${data.rolloverState.currentDay}/${data.rolloverState.config?.totalDays || '?'} (@${data.rolloverState.config?.dailyTargetOdds || '?'}x)`
               : data.rolloverState?.status === 'busted'
               ? 'Rollover Ended'
+              : data.rolloverState?.status === 'completed'
+              ? 'Rollover Completed'
               : null
 
             userData.push({
@@ -160,6 +209,8 @@ export const ControlPanel = () => {
               todayHits: todayEntry.pageHits || 0,
               todayTabs: Array.isArray(todayEntry.tabs) ? todayEntry.tabs : [],
               rolloverSummary: rolloverInfo,
+              rolloverDetail: data.rolloverState || null,
+              slipsPreview: userSlips.slice(0, 12),
               dailyActivity: dailyAct,
             })
           }
@@ -733,7 +784,7 @@ export const ControlPanel = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                       <div className="text-right hidden sm:block">
                         <div className="text-xs font-black text-zinc-900">
                           {u.slipCount} slips · {u.todayHits || 0} hits today
@@ -742,6 +793,17 @@ export const ControlPanel = () => {
                           {u.lastLogin}
                         </div>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setDashboardInspectUser(u)
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] text-[10px] font-extrabold cursor-pointer transition-colors"
+                      >
+                        Dashboard
+                      </button>
 
                       <button
                         onClick={(e) => {
@@ -1125,6 +1187,175 @@ export const ControlPanel = () => {
           </div>
         )}
       </div>
+
+      {/* ── Responsive User Dashboard Inspector Modal ────────────────────── */}
+      {dashboardInspectUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDashboardInspectUser(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 backdrop-blur-xs animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[92dvh] bg-white rounded-2xl border border-[#dce4de] shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Modal Header */}
+            <div className="px-4 sm:px-5 py-3.5 bg-[#183b2d] text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-[#dfff46] font-bold">
+                  Admin User Dashboard View
+                </div>
+                <h3 className="text-sm sm:text-base font-extrabold truncate m-0">
+                  {dashboardInspectUser.displayName || dashboardInspectUser.email}
+                </h3>
+                <div className="text-[11px] text-[#c7d8cc] truncate">
+                  {dashboardInspectUser.email} · {dashboardInspectUser.device} · Last: {dashboardInspectUser.lastRoute}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDashboardInspectUser(null)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="Close user dashboard"
+              >
+                <UiIcon name="close" size={14} />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4 bg-[#f7faf8]">
+              {/* KPI Overview */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="p-3 rounded-xl bg-white border border-[#e3e9e5]">
+                  <span className="text-[10px] font-mono text-[#71807a] uppercase block">Saved Slips</span>
+                  <strong className="text-lg font-black text-[#16201c]">{dashboardInspectUser.slipCount}</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-[#e3e9e5]">
+                  <span className="text-[10px] font-mono text-[#71807a] uppercase block">Avg Win Chance</span>
+                  <strong className="text-lg font-black text-emerald-700">
+                    {dashboardInspectUser.slipsPreview && dashboardInspectUser.slipsPreview.length > 0
+                      ? `${Math.round(
+                          dashboardInspectUser.slipsPreview.reduce((s, sl) => s + (sl.survivalProbability || 0), 0) /
+                            dashboardInspectUser.slipsPreview.length
+                        )}%`
+                      : '—'}
+                  </strong>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-[#e3e9e5]">
+                  <span className="text-[10px] font-mono text-[#71807a] uppercase block">Today Hits</span>
+                  <strong className="text-lg font-black text-[#16201c]">{dashboardInspectUser.todayHits || 0}</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-[#e3e9e5]">
+                  <span className="text-[10px] font-mono text-[#71807a] uppercase block">Rollover Status</span>
+                  <strong className="text-xs font-extrabold text-amber-800 block mt-0.5 truncate">
+                    {dashboardInspectUser.rolloverSummary || 'None active'}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Rollover Snapshot */}
+              {dashboardInspectUser.rolloverDetail && (
+                <div className="p-3.5 rounded-xl bg-white border border-[#dce4de] space-y-2">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h4 className="text-xs font-extrabold text-[#16201c] m-0">
+                      Rollover: {dashboardInspectUser.rolloverDetail.config?.planName || 'Plan'}
+                    </h4>
+                    <span className="px-2 py-0.5 rounded bg-[#eef5f0] text-[#183b2d] font-mono text-[10px] font-bold uppercase">
+                      {dashboardInspectUser.rolloverDetail.status} · Day {dashboardInspectUser.rolloverDetail.currentDay}/
+                      {dashboardInspectUser.rolloverDetail.config?.totalDays || '?'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                    <div className="p-2 rounded-lg bg-[#f8faf8]">
+                      <span className="text-[10px] text-[#71807a] block">Start Stake</span>
+                      <b>₦{(dashboardInspectUser.rolloverDetail.config?.initialStake || 0).toLocaleString()}</b>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#f8faf8]">
+                      <span className="text-[10px] text-[#71807a] block">Current Stake</span>
+                      <b className="text-emerald-700">₦{(dashboardInspectUser.rolloverDetail.currentStake || 0).toLocaleString()}</b>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#f8faf8]">
+                      <span className="text-[10px] text-[#71807a] block">Daily Target</span>
+                      <b>@{Number(dashboardInspectUser.rolloverDetail.config?.dailyTargetOdds || 1.5).toFixed(2)}x</b>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Saved Slips Mirror */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold text-[#16201c] uppercase tracking-wider m-0">
+                  User&apos;s Saved Slips ({dashboardInspectUser.slipsPreview?.length || 0})
+                </h4>
+                {!dashboardInspectUser.slipsPreview || dashboardInspectUser.slipsPreview.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-white border border-[#e3e9e5] text-xs text-[#71807a] text-center">
+                    No saved slips found for this user yet.
+                  </div>
+                ) : (
+                  dashboardInspectUser.slipsPreview.map((sl) => (
+                    <div key={sl.id} className="p-3 rounded-xl bg-white border border-[#e3e9e5] space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div>
+                          <div className="text-xs font-extrabold text-[#16201c]">{sl.name}</div>
+                          <div className="text-[10px] font-mono text-[#71807a]">
+                            {sl.legCount} legs · {sl.createdAt ? new Date(sl.createdAt).toLocaleString() : 'Saved'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-xs">
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                            {Math.round(sl.survivalProbability)}% win
+                          </span>
+                          <span className="font-black text-[#16201c]">@{sl.combinedOdds.toFixed(2)}x</span>
+                        </div>
+                      </div>
+                      {sl.legs.length > 0 && (
+                        <div className="space-y-1 pt-1.5 border-t border-[#eef2ee]">
+                          {sl.legs.map((lg, idx) => (
+                            <div key={idx} className="flex items-center justify-between text-[11px] gap-2">
+                              <span className="text-[#2b3a32] truncate">{lg.matchLabel}</span>
+                              <span className="font-mono font-bold text-[#183b2d] shrink-0">
+                                {lg.market} @{lg.odds.toFixed(2)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Daily Activity Timeline */}
+              {dashboardInspectUser.dailyActivity && Object.keys(dashboardInspectUser.dailyActivity).length > 0 && (
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-extrabold text-[#16201c] uppercase tracking-wider m-0">
+                    Daily Activity History
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {Object.entries(dashboardInspectUser.dailyActivity)
+                      .sort(([a], [b]) => b.localeCompare(a))
+                      .slice(0, 8)
+                      .map(([dStr, act]) => (
+                        <div key={dStr} className="p-2.5 rounded-xl bg-white border border-[#e3e9e5] text-[11px] space-y-1">
+                          <div className="flex items-center justify-between font-mono">
+                            <b className="text-[#16201c]">{dStr}</b>
+                            <span className="text-emerald-700 font-bold">{act.visits || 0}v / {act.pageHits || 0}h</span>
+                          </div>
+                          {act.tabs && act.tabs.length > 0 && (
+                            <div className="text-[10px] text-[#71807a] truncate">
+                              Tabs: {act.tabs.join(', ')}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -361,20 +361,26 @@ async function runBuildTicket(intent, userMessage) {
     const leagueBonus = p.isTop10League || isTopCompetitionName(p.league) ? 0.08 : 0
     const probWeight = targetOdds && targetOdds >= 100 ? 0.48 : 0.56
     const fitWeight = targetOdds && targetOdds >= 100 ? 0.42 : 0.30
-    return prob * probWeight + oddsFit * fitWeight + edge * 1.1 + formBonus + leagueBonus
+    const isOver05Market = String(p.market || '').toLowerCase().includes('over 0.5')
+    const microPenalty = isOver05Market && !wantsMicroOdds ? -0.35 : 0
+    return prob * probWeight + oddsFit * fitWeight + edge * 1.1 + formBonus + leagueBonus + microPenalty
   }
 
   const groupEligibleByEvent = (sourcePicks, floorOdds) => {
     const matches = sourcePicks.filter((p) => {
       if (intent.top10Only && !p.isTop10League && !isTopCompetitionName(p.league)) return false
-      if (exactPhrase && !String(p.market || '').toLowerCase().includes(exactPhrase)) return false
+      const mText = String(p.market || '').toLowerCase()
+      if (!wantsMicroOdds && (mText === 'over 0.5 goals' || (mText.includes('over 0.5') && !mText.includes('1h') && !mText.includes('2h') && String(p.marketId || '') === '18'))) {
+        return false
+      }
+      if (exactPhrase && !mText.includes(exactPhrase)) return false
       if (strictIds.length > 0 && !strictIds.includes(String(p.marketId || ''))) return false
       if (!wantedMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
         if (!wantedMarkets.some((w) => w.toLowerCase() === fam)) return false
       }
-      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.54) return false
-      if (intent.riskProfile === 'safe' && (p.odds > 1.80 || (p.probability || 0) < 0.60)) return false
+      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.56) return false
+      if (intent.riskProfile === 'safe' && (p.odds > 1.80 || (p.probability || 0) < 0.62)) return false
       return p.odds >= floorOdds && p.odds <= maxLegOdds
     })
 
@@ -435,18 +441,34 @@ async function runBuildTicket(intent, userMessage) {
 
   const selected = []
   const familyCounts = {}
+  const badgeCounts = {}
   let accOdds = 1.0
 
   for (const cand of pool) {
     if (selected.length >= maxLegs) break
     const fam = String(cand.marketFamily || 'other')
-    // Keep 'ALL' market builds cleanly mixed rather than repeating 20 props of the same family
-    const famCap = wantedMarkets.includes('ALL') ? Math.max(4, Math.ceil(maxLegs * 0.34)) : maxLegs
-    if ((familyCounts[fam] || 0) >= famCap && pool.length - selected.length > 4) continue
+    const badge = String(cand.badgeLabel || cand.market || fam).toLowerCase()
+    const famCap = wantedMarkets.includes('ALL') ? Math.max(2, Math.ceil(maxLegs * 0.25)) : maxLegs
+    const badgeCap = wantedMarkets.includes('ALL') ? Math.max(2, Math.ceil(maxLegs * 0.20)) : maxLegs
+    // If default line hits family/badge cap, rotate to the event's best alternative from a fresher market
+    let chosen = cand
+    if (wantedMarkets.includes('ALL') && ((familyCounts[fam] || 0) >= famCap || (badgeCounts[badge] || 0) >= badgeCap)) {
+      const evAlts = byEvent.get(cand.eventId) || []
+      const diverseAlt = evAlts.find((alt) => {
+        const aFam = String(alt.marketFamily || 'other')
+        const aBadge = String(alt.badgeLabel || alt.market || aFam).toLowerCase()
+        return (familyCounts[aFam] || 0) < famCap && (badgeCounts[aBadge] || 0) < badgeCap
+      })
+      if (diverseAlt) chosen = diverseAlt
+      else if (pool.length - selected.length > 4) continue
+    }
 
-    selected.push(cand)
-    familyCounts[fam] = (familyCounts[fam] || 0) + 1
-    accOdds *= cand.odds
+    const cFam = String(chosen.marketFamily || 'other')
+    const cBadge = String(chosen.badgeLabel || chosen.market || cFam).toLowerCase()
+    selected.push(chosen)
+    familyCounts[cFam] = (familyCounts[cFam] || 0) + 1
+    badgeCounts[cBadge] = (badgeCounts[cBadge] || 0) + 1
+    accOdds *= chosen.odds
     if (targetOdds && !targetLegs && accOdds >= targetOdds * 0.94 && selected.length >= 2) break
   }
 
