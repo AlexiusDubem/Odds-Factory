@@ -2175,25 +2175,35 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
     ])
   }
 
-  // Fill ALL remaining ESPN/FotMob matched fixtures + full SportyBet multi-market consensus profiles
-  await Promise.all(
-    matchedPairs.map(async ({ ev }) => {
-      if (optaMap.has(ev.eventId)) return
-      try {
-        const profile = await buildFixtureOptaProfile(ev, fmMatches, true, espnMatches)
-        if (profile) {
-          optaMap.set(ev.eventId, profile)
-          return
-        }
-      } catch {}
+  // Fill ALL remaining ESPN/FotMob matched fixtures within bounded 3.5s budget, then fall back cleanly to SportyBet market consensus
+  await Promise.race([
+    Promise.all(
+      matchedPairs.map(async ({ ev }) => {
+        if (optaMap.has(ev.eventId)) return
+        try {
+          const profile = await buildFixtureOptaProfile(ev, fmMatches, true, espnMatches)
+          if (profile) {
+            optaMap.set(ev.eventId, profile)
+            return
+          }
+        } catch {}
 
-      // If external ESPN/FotMob lacks a domestic cup/tier-2 table, invert live SportyBet 1X2+Over/Under consensus
-      if (ev.eventObj?.markets) {
-        const mktProfile = buildMarketDerivedFootballProfile(ev)
-        if (mktProfile) optaMap.set(ev.eventId, mktProfile)
-      }
-    })
-  )
+        if (ev.eventObj?.markets) {
+          const mktProfile = buildMarketDerivedFootballProfile(ev)
+          if (mktProfile) optaMap.set(ev.eventId, mktProfile)
+        }
+      })
+    ),
+    new Promise((resolve) => setTimeout(resolve, 3500)),
+  ])
+
+  for (const { ev } of matchedPairs) {
+    if (optaMap.has(ev.eventId)) continue
+    if (ev.eventObj?.markets) {
+      const mktProfile = buildMarketDerivedFootballProfile(ev)
+      if (mktProfile) optaMap.set(ev.eventId, mktProfile)
+    }
+  }
 
   return optaMap
 }
