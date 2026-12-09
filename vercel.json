@@ -19,6 +19,13 @@
       "schedule": "0 23 * * *"
     }
   ],
+  "functions": {
+    "api/today-sure-picks.js": { "maxDuration": 60 },
+    "api/cron/monitor.ts": { "maxDuration": 60 },
+    "api/send-push.js": { "maxDuration": 30 },
+    "api/book.js": { "maxDuration": 20 },
+    "api/load.js": { "maxDuration": 20 }
+  },
   "env": {
     "NODE_OPTIONS": "--no-warnings"
   },

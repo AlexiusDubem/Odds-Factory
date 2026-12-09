@@ -325,7 +325,10 @@ export const ControlPanel = () => {
 
       // 5. Probe live SportyBet + Opta backend health cleanly
       let probeOk = false
-      for (const ep of ['/api/local/today-sure-picks?duration=today', '/api/today-sure-picks?duration=today']) {
+      const healthEndpoints = import.meta.env.PROD
+        ? ['/api/today-sure-picks?duration=today']
+        : ['/api/local/today-sure-picks?duration=today', '/api/today-sure-picks?duration=today']
+      for (const ep of healthEndpoints) {
         try {
           const r = await fetch(ep)
           if (r.ok) {

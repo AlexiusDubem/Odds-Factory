@@ -19,6 +19,8 @@ import {
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
 import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
 
+export const config = { maxDuration: 60 }
+
 const MARKET_FAMILY_LABELS = {
   early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals ahead' },
   match_result: { label: 'Match Result, DNB & HT/FT', desc: '1X2, Home/Away Draw No Bet, Half-Time/Full-Time' },
@@ -674,21 +676,12 @@ export default async function handler(req, res) {
       }
     }
 
-    const allPicks = result.extractedPicks
+    const rankedPicks = selectFeedPicks(result.extractedPicks)
     const discoveredCompetitions = [...result.verifiedCompCounts.values()].sort(
       (a, b) => (b.priority || 0) - (a.priority || 0)
     )
 
-    const discoveredMarkets = [...result.dynamicMarketMap.values()]
-      .map((m) => ({
-        id: m.id,
-        label: m.label,
-        desc: m.desc,
-        pickCount: m.pickCount,
-        fixtureCount: m.eventIds.size,
-        examples: [...m.sampleBadges],
-      }))
-      .sort((a, b) => b.fixtureCount - a.fixtureCount)
+    const discoveredMarkets = rebuildDiscoveredMarkets(rankedPicks)
 
     const payload = {
       success: true,
@@ -698,17 +691,17 @@ export default async function handler(req, res) {
       autoExpandedFrom,
       maxHours: effectiveMaxHours,
       totalScannedFixtures: validEventJobs.length,
-      count: allPicks.length,
+      count: rankedPicks.length,
       optaVerifiedFixtures: result.verifiedCount,
       skippedNoDataFixtures: result.skippedNoDataFixtures,
       competitionsCount: discoveredCompetitions.length,
       competitions: discoveredCompetitions,
       discoveredMarkets,
       fetchedAt: new Date().toISOString(),
-      picks: allPicks,
+      picks: rankedPicks,
     }
 
-    if (allPicks.length > 0) {
+    if (rankedPicks.length > 0) {
       responseCache.set(cacheKey, { ts: Date.now(), payload })
     }
 
@@ -716,6 +709,92 @@ export default async function handler(req, res) {
     return res.status(200).json(payload)
   } catch (error) {
     console.error('Error fetching today sure picks:', error)
-    return res.status(500).json({ error: 'Failed to fetch live OFI football picks' })
+    const stale = responseCache.get(cacheKey)
+    if (stale?.payload) {
+      res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=300')
+      return res.status(200).json({ ...stale.payload, cached: true, stale: true })
+    }
+    return res.status(200).json({
+      success: true,
+      duration: requestedDuration,
+      requestedDuration,
+      sport: 'football',
+      totalScannedFixtures: 0,
+      count: 0,
+      optaVerifiedFixtures: 0,
+      skippedNoDataFixtures: 0,
+      competitionsCount: 0,
+      competitions: [],
+      discoveredMarkets: [],
+      fetchedAt: new Date().toISOString(),
+      picks: [],
+      error: 'Live feed temporarily unavailable',
+    })
   }
+}
+
+function existingPickRank(p) {
+  const edge = p?.optaStats?.edge ?? p?.ev ?? 0
+  const leagueBonus = p?.isTop10League ? 0.04 : (Number(p?.leaguePriority || 0) >= 620 ? 0.015 : 0)
+  return (Number(p?.probability || 0) * 0.65) + (Number(edge) * 1.1) + leagueBonus
+}
+
+function slimPick(p) {
+  const insights = Array.isArray(p?.optaStats?.optaInsights) ? p.optaStats.optaInsights.slice(0, 2) : []
+  if (!p?.optaStats) return p
+  return {
+    ...p,
+    optaStats: {
+      ...p.optaStats,
+      optaInsights: insights,
+    },
+  }
+}
+
+function selectFeedPicks(picks = []) {
+  const byEvent = new Map()
+  for (const pick of picks) {
+    const key = pick.eventId || pick.id
+    if (!byEvent.has(key)) byEvent.set(key, [])
+    byEvent.get(key).push(pick)
+  }
+  const bestPerFixture = []
+  for (const group of byEvent.values()) {
+    group.sort((a, b) => existingPickRank(b) - existingPickRank(a))
+    bestPerFixture.push(...group.slice(0, 6).map(slimPick))
+  }
+  bestPerFixture.sort((a, b) => existingPickRank(b) - existingPickRank(a))
+  return bestPerFixture.slice(0, 480)
+}
+
+function rebuildDiscoveredMarkets(picks = []) {
+  const map = new Map()
+  for (const p of picks) {
+    const fam = p.marketFamily || 'specials'
+    if (!map.has(fam)) {
+      const meta = MARKET_FAMILY_LABELS[fam] || { label: fam, desc: 'OFI verified markets' }
+      map.set(fam, {
+        id: fam,
+        label: meta.label,
+        desc: meta.desc,
+        pickCount: 0,
+        eventIds: new Set(),
+        sampleBadges: new Set(),
+      })
+    }
+    const dm = map.get(fam)
+    dm.pickCount++
+    if (p.eventId) dm.eventIds.add(p.eventId)
+    if (p.badgeLabel && dm.sampleBadges.size < 4) dm.sampleBadges.add(p.badgeLabel)
+  }
+  return [...map.values()]
+    .map((m) => ({
+      id: m.id,
+      label: m.label,
+      desc: m.desc,
+      pickCount: m.pickCount,
+      fixtureCount: m.eventIds.size,
+      examples: [...m.sampleBadges],
+    }))
+    .sort((a, b) => b.fixtureCount - a.fixtureCount)
 }

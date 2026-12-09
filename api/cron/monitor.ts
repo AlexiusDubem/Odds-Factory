@@ -1,20 +1,7 @@
 // @ts-nocheck
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import * as admin from 'firebase-admin'
+import { loadAdminApp } from '../_lib/firebase-admin-app.js'
 import { verifyRolloverLegsResults } from '../_lib/rollover-settlement.js'
-
-if (!admin.apps.length) {
-  try {
-    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}')
-    if (serviceAccount.project_id) {
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-      })
-    }
-  } catch (error) {
-    console.error('Firebase Admin Init Error:', error)
-  }
-}
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
@@ -22,7 +9,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'Unauthorized' })
   }
 
-  if (!admin.apps.length) {
+  let app
+  try {
+    app = await loadAdminApp()
+  } catch (error) {
+    console.error('Firebase Admin Init Error:', error)
     return res.status(200).json({
       success: false,
       skipped: true,
@@ -31,7 +22,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const db = admin.firestore()
+    const { getFirestore, FieldValue } = await import('firebase-admin/firestore')
+    const { getMessaging } = await import('firebase-admin/messaging')
+    const db = getFirestore(app)
     const activeSlipsSnapshot = await db
       .collectionGroup('slips')
       .where('status', '==', 'active')
@@ -89,7 +82,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           message: `"${slip.name || 'Your Slip'}" cleared cleanly at @${Number(settlement.effectiveOdds || slip.combinedOdds || 1).toFixed(2)}x.`,
           url: '/saved',
           read: false,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          createdAt: FieldValue.serverTimestamp(),
         }).catch(() => {})
 
         // Send FCM push if token registered
@@ -97,7 +90,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const fcmToken = userDoc?.data()?.fcmToken
         if (fcmToken) {
           try {
-            await admin.messaging().send({
+            await getMessaging(app).send({
               notification: {
                 title: 'Ticket Cashed!',
                 body: `"${slip.name || 'Saved Slip'}" won cleanly at @${Number(settlement.effectiveOdds || slip.combinedOdds || 1).toFixed(2)}x.`,
@@ -127,6 +120,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     })
   } catch (error: any) {
     console.error('Cron Monitor Error:', error)
-    return res.status(500).json({ success: false, error: error?.message || 'Cron execution failed' })
+    return res.status(200).json({ success: false, error: error?.message || 'Cron execution failed' })
   }
 }

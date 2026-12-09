@@ -40,11 +40,13 @@ export const DashboardPanel = ({ }: Props) => {
 
     // 2. Fetch live Opta-verified SportyBet sure picks (STRICT NO-FALLBACK)
     try {
-      const endpoints = [
-        '/api/local/today-sure-picks?duration=today',
-        '/api/today-sure-picks?duration=today',
-        'http://localhost:3001/today-sure-picks?duration=today',
-      ]
+      const endpoints = import.meta.env.PROD
+        ? ['/api/today-sure-picks?duration=today']
+        : [
+            '/api/local/today-sure-picks?duration=today',
+            '/api/today-sure-picks?duration=today',
+            'http://localhost:3001/today-sure-picks?duration=today',
+          ]
       for (const url of endpoints) {
         const res = await fetch(url).catch(() => null)
         if (res && res.ok) {

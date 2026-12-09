@@ -8,6 +8,26 @@ export function validateSelections(selections) {
   };
 }
 
+async function postShare(selections, device, source, regionCode = 'ng') {
+  const response = await fetch(`https://www.sportybet.com/api/${regionCode}/orders/share`, {
+    method: 'POST',
+    headers: {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+      'Origin': 'https://www.sportybet.com',
+      'Referer': `https://www.sportybet.com/${regionCode}/`
+    },
+    body: JSON.stringify({ selections, device, source }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const text = await response.text();
+  if (!text || !text.trim().startsWith('{')) {
+    return { ok: false, status: response.status, data: null };
+  }
+  return { ok: true, status: response.status, data: JSON.parse(text) };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
   
@@ -46,19 +66,19 @@ export default async function handler(req, res) {
   }
 
   try {
-    const response = await fetch('https://www.sportybet.com/api/ng/orders/share', {
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        'Origin': 'https://www.sportybet.com',
-        'Referer': 'https://www.sportybet.com/ng/'
-      },
-      body: JSON.stringify({ selections, device, source })
-    });
-
-    const data = await response.json();
+    let posted = await postShare(selections, device, source, 'ng');
+    if (!posted.data) {
+      await new Promise((r) => setTimeout(r, 250));
+      posted = await postShare(selections, device, source, 'ng');
+    }
+    const data = posted.data;
+    if (!data) {
+      return res.status(200).json({
+        success: false,
+        error: 'Failed to fetch from SportyBet: empty or invalid response',
+        message: 'Failed to fetch from SportyBet: empty or invalid response',
+      });
+    }
     const shareCode = data?.data?.shareCode || data?.shareCode;
     const shareURL = data?.data?.shareURL || (shareCode ? `https://www.sportybet.com/ng/?shareCode=${shareCode}` : null);
 
@@ -72,7 +92,7 @@ export default async function handler(req, res) {
     }
 
     const errorMsg = data?.message || data?.msg || data?.bizCode ? `SportyBet error (${data?.bizCode}): ${data?.message || 'Rejected selections'}` : 'SportyBet could not book these selections';
-    return res.status(response.status >= 200 && response.status < 300 ? 200 : response.status || 400).json({
+    return res.status(200).json({
       success: false,
       error: errorMsg,
       message: errorMsg,
@@ -80,6 +100,6 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     console.error('Book error:', error);
-    return res.status(500).json({ error: 'Failed to fetch from SportyBet: ' + (error?.message || 'Network error') });
+    return res.status(200).json({ error: 'Failed to fetch from SportyBet: ' + (error?.message || 'Network error'), success: false });
   }
 }

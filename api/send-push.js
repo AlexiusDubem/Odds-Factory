@@ -1,20 +1,4 @@
-import { getApps, initializeApp, cert } from 'firebase-admin/app'
-import { getAuth } from 'firebase-admin/auth'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
-import { getMessaging } from 'firebase-admin/messaging'
-
-function getAdminApp() {
-  const existing = getApps()
-  if (existing.length > 0) return existing[0]
-  const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT
-  if (!rawServiceAccount) {
-    const err = new Error('FIREBASE_SERVICE_ACCOUNT is not configured in server environment variables.')
-    err.code = 'MISSING_SERVICE_ACCOUNT'
-    throw err
-  }
-  const serviceAccount = JSON.parse(rawServiceAccount)
-  return initializeApp({ credential: cert(serviceAccount) })
-}
+import { loadAdminApp } from './_lib/firebase-admin-app.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -22,7 +6,13 @@ export default async function handler(req, res) {
   }
 
   try {
-    const app = getAdminApp()
+    const app = await loadAdminApp()
+    const [{ getAuth }, { getFirestore, FieldValue }, { getMessaging }] = await Promise.all([
+      import('firebase-admin/auth'),
+      import('firebase-admin/firestore'),
+      import('firebase-admin/messaging'),
+    ])
+
     const authorization = req.headers.authorization || ''
     const idToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
     if (!idToken) {
