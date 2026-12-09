@@ -11,15 +11,19 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const WEIGHTS_PATH = path.join(__dirname, 'ofi_model_weights.json')
+const WEIGHTS_CANDIDATES = [
+  path.join(__dirname, 'ofi_model_weights.json'),
+  path.join(process.cwd(), 'api', '_lib', 'ofi_model_weights.json'),
+]
 
 let cachedWeights = null
 
 export function loadOfiWeights() {
   if (cachedWeights) return cachedWeights
   try {
-    if (fs.existsSync(WEIGHTS_PATH)) {
-      cachedWeights = JSON.parse(fs.readFileSync(WEIGHTS_PATH, 'utf8'))
+    const weightsPath = WEIGHTS_CANDIDATES.find((p) => fs.existsSync(p))
+    if (weightsPath) {
+      cachedWeights = JSON.parse(fs.readFileSync(weightsPath, 'utf8'))
       return cachedWeights
     }
   } catch (err) {

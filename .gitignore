@@ -35,3 +35,4 @@ ofi_ml/data/*.db
 ofi_ml/data/*.csv
 ofi_ml/data/raw/
 ofi_ml/artifacts/*.pkl
+.netlify
