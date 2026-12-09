@@ -11,6 +11,7 @@ import dns from 'node:dns'
 try { dns.setDefaultResultOrder('ipv4first') } catch {}
 
 import {
+  computeDixonColesProbs,
   enrichEventsWithOpta,
   EXPANDED_SPORTYBET_MARKET_IDS,
   getFotMobMatchesWindow,
@@ -346,7 +347,7 @@ export default async function handler(req, res) {
     const CHUNK_TAIL = CHUNK_EXPANDED.slice(18).join('%2C')
 
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
-      if (!marketParam) return []
+      if (!marketParam) return { tournaments: [], totalNum: 0 }
       const attempt = async (regionCode = 'ng') => {
         try {
           const resp = await fetch(
@@ -365,18 +366,24 @@ export default async function handler(req, res) {
           const text = await resp.text()
           if (!text || !text.trim().startsWith('{')) return null
           const body = JSON.parse(text)
-          return body.data?.tournaments || []
+          if (body?.bizCode === 19411) return { rateLimited: true, tournaments: [], totalNum: 0 }
+          if (body?.bizCode !== 10000 && !body?.data?.tournaments) return null
+          return {
+            ok: true,
+            tournaments: body.data?.tournaments || [],
+            totalNum: Number(body.data?.totalNum || 0),
+          }
         } catch {
           return null
         }
       }
       const first = await attempt('ng')
-      if (first !== null && first.length > 0) return first
-      await new Promise((r) => setTimeout(r, 250))
+      if (first?.ok) return first
+      await new Promise((r) => setTimeout(r, first?.rateLimited ? 350 : 200))
       const retryNg = await attempt('ng')
-      if (retryNg !== null && retryNg.length > 0) return retryNg
-      // Regional mirror fallback if NG node is throttled on cloud datacenter IPs
-      return (await attempt('gh')) || []
+      if (retryNg?.ok) return retryNg
+      const gh = await attempt('gh')
+      return gh?.ok ? gh : { tournaments: [], totalNum: 0 }
     }
 
     const mergeTournamentLists = (lists) => {
@@ -416,21 +423,25 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
-      // Expand discovery across pages 1..6 (360+ events) + specials/combos cleanly
-      const [p1Core, p2Core, p3Core] = await Promise.all([
+      // Fetch page 1 across Core, Mid, and Tail markets first, then only remaining valid pages up to 6
+      const [p1CoreRes, p1MidRes, p1TailRes] = await Promise.all([
         fetchChunk(CHUNK_CORE, queryTimeline, 1),
-        fetchChunk(CHUNK_CORE, queryTimeline, 2),
-        fetchChunk(CHUNK_CORE, queryTimeline, 3),
-      ])
-      await new Promise((r) => setTimeout(r, 200))
-      const [p4Core, p5Core, p6Core, p1Mid, p1Tail] = await Promise.all([
-        fetchChunk(CHUNK_CORE, queryTimeline, 4),
-        fetchChunk(CHUNK_CORE, queryTimeline, 5),
-        fetchChunk(CHUNK_CORE, queryTimeline, 6),
         fetchChunk(CHUNK_MID, queryTimeline, 1),
         fetchChunk(CHUNK_TAIL, queryTimeline, 1),
       ])
-      return mergeTournamentLists([p1Core, p2Core, p3Core, p4Core, p5Core, p6Core, p1Mid, p1Tail])
+      const totalNum = Number(p1CoreRes?.totalNum || 0)
+      const totalPages = totalNum > 0 ? Math.min(6, Math.max(1, Math.ceil(totalNum / 60))) : 3
+      const extraPages = []
+      for (let pg = 2; pg <= totalPages; pg++) {
+        extraPages.push(fetchChunk(CHUNK_CORE, queryTimeline, pg))
+      }
+      const extraRes = extraPages.length > 0 ? await Promise.all(extraPages) : []
+      return mergeTournamentLists([
+        p1CoreRes.tournaments || [],
+        p1MidRes.tournaments || [],
+        p1TailRes.tournaments || [],
+        ...extraRes.map((r) => r.tournaments || []),
+      ])
     }
 
     const effectiveQueryTimeline = requestedDuration === 'today' ? '24' : timeline
@@ -488,6 +499,34 @@ export default async function handler(req, res) {
       let verifiedCount = 0
       let skippedNoDataFixtures = 0
 
+      // Batch pre-scrape only up to 6 unmatched non-OFI fixtures concurrently (2.4s cap) to prevent serial timeouts
+      const unmatchedForWeb = []
+      const ofiFallbackMap = new Map()
+      for (const job of jobs) {
+        if (optaMap.has(job.eventId)) continue
+        const ofiOnly = predictFixtureWithOFI(job.homeTeam, job.awayTeam, job.tournamentName)
+        ofiFallbackMap.set(job.eventId, ofiOnly)
+        if (!ofiOnly?.knownClubsMatched && unmatchedForWeb.length < 6) {
+          unmatchedForWeb.push(job)
+        }
+      }
+      const webScrapeMap = new Map()
+      if (unmatchedForWeb.length > 0) {
+        await Promise.race([
+          Promise.all(
+            unmatchedForWeb.map(async (job) => {
+              const ctx = await scrapePreMatchStatsFromWeb(job.homeTeam, job.awayTeam, job.tournamentName, {
+                timeoutMs: 2200,
+                includeNews: false,
+                allowFirecrawl: false,
+              }).catch(() => null)
+              if (ctx) webScrapeMap.set(job.eventId, ctx)
+            })
+          ),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ])
+      }
+
       for (const job of jobs) {
         const {
           eventId,
@@ -504,13 +543,9 @@ export default async function handler(req, res) {
           eventObj: e,
         } = job
 
-        const opta = optaMap.get(eventId) || null
-        if (!opta) {
-          // Try OFI historical club Elo + fast HTML preview scrape before skipping fixture
-          const ofiOnly = predictFixtureWithOFI(home, away, displayLeague)
-          const webCtx = ofiOnly?.knownClubsMatched
-            ? null
-            : await scrapePreMatchStatsFromWeb(home, away, displayLeague, { timeoutMs: 2200, includeNews: false, allowFirecrawl: false }).catch(() => null)
+        if (!optaMap.has(eventId)) {
+          const ofiOnly = ofiFallbackMap.get(eventId) || predictFixtureWithOFI(home, away, displayLeague)
+          const webCtx = webScrapeMap.get(eventId) || null
           if (!ofiOnly?.knownClubsMatched && !webCtx?.hasScrapedData) {
             skippedNoDataFixtures++
             continue
@@ -518,6 +553,7 @@ export default async function handler(req, res) {
           const expH = ofiOnly?.expectedHomeGoals ?? (webCtx?.avgGoalPerTeam || 1.35)
           const expA = ofiOnly?.expectedAwayGoals ?? (webCtx?.avgGoalPerTeam || 1.15)
           const p = ofiOnly?.probs || {}
+          const dc = computeDixonColesProbs(expH, expA)
           optaMap.set(eventId, {
             source: webCtx?.hasScrapedData ? `${webCtx.source}_PLUS_OFI` : 'OFI_HISTORICAL_CLUB_MODEL',
             ofiProfile: ofiOnly,
@@ -539,29 +575,17 @@ export default async function handler(req, res) {
               lowScoringGrind: (expH + expA) < 2.05,
             },
             probs: {
-              homeWin: p.homeWin ?? 0.42,
-              draw: p.draw ?? 0.27,
-              awayWin: p.awayWin ?? 0.31,
-              dc1X: p.dc1X ?? 0.69,
-              dcX2: p.dcX2 ?? 0.58,
-              dc12: p.dc12 ?? 0.73,
-              oneUpHome: Math.min(0.84, (p.homeWin ?? 0.42) + 0.16),
-              oneUpAway: Math.min(0.80, (p.awayWin ?? 0.31) + 0.16),
-              twoUpHome: Math.min(0.75, (p.homeWin ?? 0.42) + 0.04),
-              twoUpAway: Math.min(0.70, (p.awayWin ?? 0.31) + 0.04),
-              over0_5: 0.91,
-              over1_5: p.over15 ?? 0.72,
-              over2_5: p.over25 ?? 0.48,
-              over3_5: p.over35 ?? 0.27,
-              asianOver2_0: p.over15 ? Math.max(0.45, p.over15 - 0.10) : 0.60,
-              bttsYes: p.bttsYes ?? 0.50,
-              bttsNo: 1 - (p.bttsYes ?? 0.50),
-              homeOver05: 0.76,
-              awayOver05: 0.68,
-              homeOver15: 0.42,
-              awayOver15: 0.32,
-              cornersOver8_5: 0.58,
-              cornersOver9_5: 0.46,
+              ...dc,
+              homeWin: p.homeWin ?? dc.homeWin,
+              draw: p.draw ?? dc.draw,
+              awayWin: p.awayWin ?? dc.awayWin,
+              dc1X: p.dc1X ?? dc.dc1X,
+              dcX2: p.dcX2 ?? dc.dcX2,
+              dc12: p.dc12 ?? dc.dc12,
+              over1_5: p.over15 ?? dc.over1_5,
+              over2_5: p.over25 ?? dc.over2_5,
+              over3_5: p.over35 ?? dc.over3_5,
+              bttsYes: p.bttsYes ?? dc.bttsYes,
             },
           })
         }
@@ -635,9 +659,9 @@ export default async function handler(req, res) {
               kickoffTag: ko.tag,
               estimateStartTime: e.estimateStartTime || null,
               hoursFromNow: ko.diffHours,
-              ofiVersion: opta.ofiProfile?.version || null,
-              homeElo: opta.ofiProfile?.homeElo || null,
-              awayElo: opta.ofiProfile?.awayElo || null,
+              ofiVersion: resolvedOpta.ofiProfile?.version || null,
+              homeElo: resolvedOpta.ofiProfile?.homeElo || null,
+              awayElo: resolvedOpta.ofiProfile?.awayElo || null,
               ...scored,
             })
           }
@@ -761,10 +785,30 @@ function selectFeedPicks(picks = []) {
   const bestPerFixture = []
   for (const group of byEvent.values()) {
     group.sort((a, b) => existingPickRank(b) - existingPickRank(a))
-    bestPerFixture.push(...group.slice(0, 6).map(slimPick))
+    // Preserve top pick from each distinct market family first so 1X2, Corners, Goals, BTTS, DC, Specials stay available
+    const chosen = []
+    const chosenIds = new Set()
+    const seenFamilies = new Set()
+    for (const pick of group) {
+      const fam = pick.marketFamily || 'specials'
+      if (!seenFamilies.has(fam)) {
+        seenFamilies.add(fam)
+        chosen.push(slimPick(pick))
+        chosenIds.add(pick.id)
+      }
+      if (chosen.length >= 12) break
+    }
+    for (const pick of group) {
+      if (chosen.length >= 12) break
+      if (!chosenIds.has(pick.id)) {
+        chosen.push(slimPick(pick))
+        chosenIds.add(pick.id)
+      }
+    }
+    bestPerFixture.push(...chosen)
   }
   bestPerFixture.sort((a, b) => existingPickRank(b) - existingPickRank(a))
-  return bestPerFixture.slice(0, 480)
+  return bestPerFixture.slice(0, 720)
 }
 
 function rebuildDiscoveredMarkets(picks = []) {

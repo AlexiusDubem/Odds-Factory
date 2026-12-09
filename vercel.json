@@ -21,8 +21,14 @@
   ],
   "functions": {
     "api/today-sure-picks.js": { "maxDuration": 60 },
+    "api/chat.js": { "maxDuration": 60 },
     "api/cron/monitor.ts": { "maxDuration": 60 },
+    "api/eval-legs.js": { "maxDuration": 30 },
     "api/send-push.js": { "maxDuration": 30 },
+    "api/event-markets.js": { "maxDuration": 25 },
+    "api/match-intelligence.js": { "maxDuration": 25 },
+    "api/batch-rationales.js": { "maxDuration": 25 },
+    "api/fixture-analysis.js": { "maxDuration": 25 },
     "api/book.js": { "maxDuration": 20 },
     "api/load.js": { "maxDuration": 20 }
   },

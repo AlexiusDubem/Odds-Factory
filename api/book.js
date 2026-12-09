@@ -1,3 +1,6 @@
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
+
 export function validateSelections(selections) {
   const invalid = selections.filter(
     (s) => !s.eventId || !s.marketId || !s.outcomeId
@@ -9,23 +12,30 @@ export function validateSelections(selections) {
 }
 
 async function postShare(selections, device, source, regionCode = 'ng') {
-  const response = await fetch(`https://www.sportybet.com/api/${regionCode}/orders/share`, {
-    method: 'POST',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-      'Origin': 'https://www.sportybet.com',
-      'Referer': `https://www.sportybet.com/${regionCode}/`
-    },
-    body: JSON.stringify({ selections, device, source }),
-    signal: AbortSignal.timeout(10000),
-  });
-  const text = await response.text();
-  if (!text || !text.trim().startsWith('{')) {
-    return { ok: false, status: response.status, data: null };
+  try {
+    const response = await fetch(`https://www.sportybet.com/api/${regionCode}/orders/share`, {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json, text/plain, */*',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Origin': 'https://www.sportybet.com',
+        'Referer': `https://www.sportybet.com/${regionCode}/`,
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      body: JSON.stringify({ selections, device, source }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const text = await response.text();
+    if (!text || !text.trim().startsWith('{')) {
+      return { ok: false, status: response.status, data: null };
+    }
+    return { ok: true, status: response.status, data: JSON.parse(text) };
+  } catch {
+    return { ok: false, status: 0, data: null };
   }
-  return { ok: true, status: response.status, data: JSON.parse(text) };
 }
 
 export default async function handler(req, res) {
@@ -48,12 +58,13 @@ export default async function handler(req, res) {
 
   const selections = rawSelections.map(s => {
     const item = {
-      eventId: String(s.eventId),
-      marketId: String(s.marketId),
-      outcomeId: String(s.outcomeId),
+      eventId: s?.eventId != null ? String(s.eventId).trim() : '',
+      marketId: s?.marketId != null ? String(s.marketId).trim() : '',
+      outcomeId: s?.outcomeId != null ? String(s.outcomeId).trim() : '',
     };
-    if (s.specifier && String(s.specifier).trim() !== '') {
-      item.specifier = String(s.specifier).trim();
+    const spec = s?.specifier != null ? String(s.specifier).trim() : '';
+    if (spec && spec !== 'undefined' && spec !== 'null') {
+      item.specifier = spec;
     }
     return item;
   });
@@ -67,8 +78,8 @@ export default async function handler(req, res) {
 
   try {
     let posted = await postShare(selections, device, source, 'ng');
-    if (!posted.data) {
-      await new Promise((r) => setTimeout(r, 250));
+    if (!posted.data || posted.data?.bizCode === 19411) {
+      await new Promise((r) => setTimeout(r, posted.data?.bizCode === 19411 ? 450 : 250));
       posted = await postShare(selections, device, source, 'ng');
     }
     const data = posted.data;
@@ -91,7 +102,9 @@ export default async function handler(req, res) {
       });
     }
 
-    const errorMsg = data?.message || data?.msg || data?.bizCode ? `SportyBet error (${data?.bizCode}): ${data?.message || 'Rejected selections'}` : 'SportyBet could not book these selections';
+    const errorMsg = data?.bizCode
+      ? `SportyBet error (${data.bizCode}): ${data?.message || data?.msg || 'Rejected selections'}`
+      : (data?.message || data?.msg || 'SportyBet could not book these selections');
     return res.status(200).json({
       success: false,
       error: errorMsg,

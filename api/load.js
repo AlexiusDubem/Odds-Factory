@@ -3,32 +3,42 @@
  * Loads SportyBet booking code data directly from the SportyBet API.
  */
 
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
+
 async function fetchShareCode(code, regionCode = 'ng') {
-  const response = await fetch(`https://www.sportybet.com/api/${regionCode}/orders/share/${code}`, {
-    method: 'GET',
-    headers: {
-      'Accept': 'application/json, text/plain, */*',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Origin': 'https://www.sportybet.com',
-      'Referer': `https://www.sportybet.com/${regionCode}/`,
-      'Sec-Fetch-Dest': 'empty',
-      'Sec-Fetch-Mode': 'cors',
-      'Sec-Fetch-Site': 'same-origin',
-    },
-    signal: AbortSignal.timeout(8000),
-  })
-  const text = await response.text()
-  if (!text || !text.trim().startsWith('{')) return null
-  return JSON.parse(text)
+  try {
+    const response = await fetch(`https://www.sportybet.com/api/${regionCode}/orders/share/${code}`, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json, text/plain, */*',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Origin': 'https://www.sportybet.com',
+        'Referer': `https://www.sportybet.com/${regionCode}/`,
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      signal: AbortSignal.timeout(8000),
+    })
+    const text = await response.text()
+    if (!text || !text.trim().startsWith('{')) return null
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 export default async function handler(req, res) {
-  // Allow GET with ?code=... or POST with { code: "..." }
+  let body = req.body || {}
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body) } catch { body = {} }
+  }
   let code = ''
   if (req.method === 'GET') {
     code = req.query?.code || ''
   } else if (req.method === 'POST') {
-    code = req.body?.code || req.query?.code || ''
+    code = body?.code || req.query?.code || ''
   } else {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
@@ -40,9 +50,12 @@ export default async function handler(req, res) {
 
   try {
     let data = await fetchShareCode(code, 'ng')
-    if (!data) {
-      await new Promise((r) => setTimeout(r, 250))
+    if (!data || data.bizCode === 19411) {
+      await new Promise((r) => setTimeout(r, data?.bizCode === 19411 ? 400 : 250))
       data = await fetchShareCode(code, 'ng')
+    }
+    if (!data) {
+      data = await fetchShareCode(code, 'gh')
     }
     if (!data) {
       return res.status(200).json({

@@ -42,7 +42,9 @@ export interface EventMarketsResponse {
 export async function fetchLiveMatchIntelligence(
   pick: DailySurePick
 ): Promise<LiveMatchIntelligence | null> {
-  const endpoints = ['/api/local/match-intelligence', '/api/match-intelligence', 'http://localhost:3001/match-intelligence']
+  const endpoints = import.meta.env.PROD
+    ? ['/api/match-intelligence']
+    : ['/api/local/match-intelligence', '/api/match-intelligence', 'http://localhost:3001/match-intelligence']
 
   for (const endpoint of endpoints) {
     try {
@@ -104,11 +106,13 @@ export async function fetchEventMarketsWithOpta(
 ): Promise<EventMarketsResponse | null> {
   if (!eventId) return null
   const qs = new URLSearchParams({ eventId, homeTeam, awayTeam, league }).toString()
-  const endpoints = [
-    `/api/local/event-markets?${qs}`,
-    `/api/event-markets?${qs}`,
-    `http://localhost:3001/event-markets?${qs}`,
-  ]
+  const endpoints = import.meta.env.PROD
+    ? [`/api/event-markets?${qs}`]
+    : [
+        `/api/local/event-markets?${qs}`,
+        `/api/event-markets?${qs}`,
+        `http://localhost:3001/event-markets?${qs}`,
+      ]
 
   for (const endpoint of endpoints) {
     try {
@@ -132,7 +136,9 @@ export async function batchGenerateEvidenceRationales(
 ): Promise<Record<string, string>> {
   if (picks.length === 0) return {}
 
-  const endpoints = ['/api/local/batch-rationales', '/api/batch-rationales']
+  const endpoints = import.meta.env.PROD
+    ? ['/api/batch-rationales']
+    : ['/api/local/batch-rationales', '/api/batch-rationales']
 
   for (const endpoint of endpoints) {
     try {

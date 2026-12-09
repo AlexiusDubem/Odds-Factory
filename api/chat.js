@@ -8,6 +8,9 @@
  * 3. "qa": Grounded conversational Q&A & analysis on matches, odds, and risk.
  */
 
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
+
 import { callGemini } from './_lib/gemini-client.js'
 import picksHandler from './today-sure-picks.js'
 import { batchResearchFixtures } from './_lib/firecrawl-researcher.js'
@@ -638,7 +641,8 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
         `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(matchedEv.eventId)}&productId=3&_t=${Date.now()}`,
         { headers: SB_HEADERS, signal: AbortSignal.timeout(6000) }
       )
-      const evJson = await evResp.json()
+      const txt = await evResp.text()
+      const evJson = txt && txt.trim().startsWith('{') ? JSON.parse(txt) : null
       if (evJson?.data?.markets) fullEvData = evJson.data
     } catch {}
 
@@ -768,7 +772,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { message = '', history = [], currentPicks = [] } = req.body || {}
+  let body = req.body || {}
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body) } catch { body = {} }
+  }
+  const { message = '', history = [], currentPicks = [] } = body
   const userText = String(message || '').trim()
   if (!userText) {
     return res.status(400).json({ success: false, error: 'Missing message' })

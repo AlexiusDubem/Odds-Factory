@@ -240,8 +240,8 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         console.warn('/api/load failed:', e?.message || e);
       }
 
-      // Tier 2: Local Playwright Booking Server (/api/local/load or localhost:3001/load)
-      if (!json) {
+      // Tier 2: Local Playwright Booking Server (/api/local/load or localhost:3001/load) - dev only
+      if (!json && !import.meta.env.PROD) {
         try {
           const localUrls = ['/api/local/load', 'http://localhost:3001/load'];
           for (const url of localUrls) {
@@ -266,8 +266,8 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         }
       }
 
-      // Tier 3: Vite Dev Proxy (/api/sportybet/orders/share/)
-      if (!json) {
+      // Tier 3: Vite Dev Proxy (/api/sportybet/orders/share/) - dev only
+      if (!json && !import.meta.env.PROD) {
         try {
           const directResp = await fetch(`/api/sportybet/orders/share/${code}`, {
             headers: { 'Accept': 'application/json' }
@@ -554,9 +554,11 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     }
 
     try {
-      // Waterfall booking: Local Playwright -> Vercel Serverless /api/book -> Direct Dev Proxy -> Localhost:3001
+      // Waterfall booking: Local Playwright (dev) -> Vercel Serverless /api/book -> Direct Dev Proxy
       let res = null;
-      const endpoints = ['/api/local/book', '/api/book', '/api/sportybet/orders/share', 'http://localhost:3001/book'];
+      const endpoints = import.meta.env.PROD
+        ? ['/api/book']
+        : ['/api/local/book', '/api/book', '/api/sportybet/orders/share', 'http://localhost:3001/book'];
 
       for (const ep of endpoints) {
         try {

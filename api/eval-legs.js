@@ -6,6 +6,9 @@
  * - Returns the closest high-reliability swap (`closestSwap`) for every weak/risky leg so 1-click & Aggressive Auto-Swap work seamlessly.
  * - Handles Rollover settlement checks & computes OFI continuous-learning error classifications.
  */
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
+
 import {
   enrichEventsWithOpta,
   evaluateMarketWithOpta,
@@ -145,7 +148,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { legs = [], mode, issuedDate } = req.body || {}
+  let body = req.body || {}
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body) } catch { body = {} }
+  }
+  const { legs = [], mode, issuedDate } = body
   if (!Array.isArray(legs) || legs.length === 0) {
     return res.status(200).json({ success: true, evals: [] })
   }

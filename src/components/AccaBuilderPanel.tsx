@@ -808,34 +808,20 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     const payload = { selections, outcomes: selections, device: 'web', source: 'betslip' }
 
     try {
-      let res = await fetch('/api/local/book', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }).catch(() => null)
-
-      if (!res || !res.ok) {
-        res = await fetch('/api/book', {
+      const bookEndpoints = import.meta.env.PROD
+        ? ['/api/book']
+        : ['/api/local/book', '/api/book', '/api/sportybet/orders/share', 'http://localhost:3001/book']
+      let res: Response | null = null
+      for (const ep of bookEndpoints) {
+        const candidate = await fetch(ep, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         }).catch(() => null)
-      }
-
-      if (!res || !res.ok) {
-        res = await fetch('/api/sportybet/orders/share', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }).catch(() => null)
-      }
-
-      if (!res || !res.ok) {
-        res = await fetch('http://localhost:3001/book', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }).catch(() => null)
+        if (candidate && candidate.ok) {
+          res = candidate
+          break
+        }
       }
 
       if (res) {

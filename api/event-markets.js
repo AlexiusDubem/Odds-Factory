@@ -4,6 +4,9 @@
  * Fetches ALL live SportyBet markets for a single Football fixture (factsCenter/event)
  * and computes OFI calibrated probabilities + clear factual reasons.
  */
+import dns from 'node:dns'
+try { dns.setDefaultResultOrder('ipv4first') } catch {}
+
 import {
   getFotMobMatchesWindow,
   getEspnMatchesWindow,
@@ -50,11 +53,32 @@ export default async function handler(req, res) {
       'Referer': 'https://www.sportybet.com/ng/',
     }
 
-    const evResp = await fetch(
-      `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(String(eventId))}&productId=3`,
-      { headers: hdrs, signal: AbortSignal.timeout(8000) }
-    )
-    const evJson = await evResp.json()
+    const fetchEventJson = async (regionCode = 'ng') => {
+      try {
+        const evResp = await fetch(
+          `https://www.sportybet.com/api/${regionCode}/factsCenter/event?eventId=${encodeURIComponent(String(eventId))}&productId=3`,
+          {
+            headers: {
+              ...hdrs,
+              Origin: 'https://www.sportybet.com',
+              Referer: `https://www.sportybet.com/${regionCode}/`,
+            },
+            signal: AbortSignal.timeout(8000),
+          }
+        )
+        const text = await evResp.text()
+        if (!text || !text.trim().startsWith('{')) return null
+        return JSON.parse(text)
+      } catch {
+        return null
+      }
+    }
+
+    let evJson = await fetchEventJson('ng')
+    if (!evJson) {
+      await new Promise((r) => setTimeout(r, 250))
+      evJson = await fetchEventJson('gh')
+    }
     const evData = evJson?.data
     if (!evData) {
       return res.status(200).json({

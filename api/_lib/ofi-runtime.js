@@ -167,6 +167,8 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
     awayElo: aElo,
     knownHome: Boolean(hc),
     knownAway: Boolean(ac),
+    knownClubsMatched: Boolean(hc && ac),
+    knownAnyClub: Boolean(hc || ac),
     expectedHomeGoals: Number(expH.toFixed(2)),
     expectedAwayGoals: Number(expA.toFixed(2)),
     expectedTotalGoals: Number((expH + expA).toFixed(2)),
