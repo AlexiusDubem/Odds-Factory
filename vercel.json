@@ -1,4 +1,11 @@
 {
+  "redirects": [
+    {
+      "source": "/((?!api/|sw\\.js|workbox-.*|manifest\\.webmanifest).*)",
+      "destination": "https://oddsfactorybetsai.netlify.app/$1",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/sportybet/:match*",

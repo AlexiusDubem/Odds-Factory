@@ -27,6 +27,7 @@ import { doc, setDoc, serverTimestamp, collection, query, where, orderBy, limit,
 import { UpdatePrompt } from './components/UpdatePrompt'
 
 const ADMIN_EMAIL = 'alexiusdubem7@gmail.com'
+const NEW_SITE_ORIGIN = 'https://oddsfactorybetsai.netlify.app'
 
 interface ActiveBroadcast {
   id: string
@@ -34,7 +35,82 @@ interface ActiveBroadcast {
   message: string
 }
 
+function DomainMovedNotice({ targetUrl, sourceHost }: { targetUrl: string; sourceHost: string }) {
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => regs.forEach((r) => r.unregister().catch(() => {})))
+        .catch(() => {})
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        window.location.replace(targetUrl)
+      } catch {
+        window.location.href = targetUrl
+      }
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [targetUrl])
+
+  return (
+    <div className="min-h-screen bg-[#f7f8f4] text-[#16201c] flex items-center justify-center p-4 font-sans">
+      <div className="w-full max-w-md bg-white rounded-3xl shadow-[0_2px_24px_rgba(0,0,0,0.05)] border border-[#e5e9e5] p-8 sm:p-10 text-center space-y-5">
+        <img
+          src="/logo.png"
+          alt="Odds Factory"
+          className="w-14 h-14 object-contain rounded-2xl mx-auto shadow-xs"
+        />
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#f2f7ef] border border-[#dce8d5] text-[#183b2d] text-[11px] font-mono font-bold uppercase tracking-wider">
+          Domain Moved
+        </div>
+        <div className="space-y-2">
+          <h1 className="text-xl font-extrabold text-[#16201c] tracking-tight m-0">
+            We moved to oddsfactorybetsai.netlify.app
+          </h1>
+          <p className="text-xs text-[#64786c] leading-relaxed m-0">
+            <span className="font-mono font-semibold text-[#16201c]">{sourceHost}</span> has moved to{' '}
+            <span className="font-mono font-semibold text-[#183b2d]">oddsfactorybetsai.netlify.app</span>.
+            Redirecting you automatically...
+          </p>
+        </div>
+        <a
+          href={targetUrl}
+          className="w-full py-3 px-4 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs no-underline"
+        >
+          <span>Continue to oddsfactorybetsai.netlify.app</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <p className="text-[11px] text-[#8a9690] m-0">
+          If you are not redirected automatically, click the button above.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function App() {
+  const isVercelHost =
+    typeof window !== 'undefined' && window.location.hostname.toLowerCase().endsWith('.vercel.app')
+  const redirectTargetUrl =
+    typeof window !== 'undefined'
+      ? `${NEW_SITE_ORIGIN}${window.location.pathname}${window.location.search}${window.location.hash}`
+      : NEW_SITE_ORIGIN
+
+  if (isVercelHost) {
+    return (
+      <DomainMovedNotice
+        targetUrl={redirectTargetUrl}
+        sourceHost={typeof window !== 'undefined' ? window.location.hostname : 'oddsfactorybetsai.vercel.app'}
+      />
+    )
+  }
+
+  return <OddsFactoryWorkspace />
+}
+
+function OddsFactoryWorkspace() {
   const navigate = useNavigate()
   const location = useLocation()
   const [user, setUser] = useState<User | null>(null)

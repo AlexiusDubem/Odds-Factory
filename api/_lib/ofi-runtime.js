@@ -10,9 +10,12 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const OFI_MODULE_DIR =
+  typeof import.meta?.url === 'string' && import.meta.url
+    ? path.dirname(fileURLToPath(import.meta.url))
+    : process.cwd()
 const WEIGHTS_CANDIDATES = [
-  path.join(__dirname, 'ofi_model_weights.json'),
+  path.join(OFI_MODULE_DIR, 'ofi_model_weights.json'),
   path.join(process.cwd(), 'api', '_lib', 'ofi_model_weights.json'),
 ]
 

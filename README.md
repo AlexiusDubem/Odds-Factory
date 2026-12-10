@@ -5,7 +5,7 @@
   
   **Turn Booking Codes Into Better Opportunities**
   
-  [![Vercel Deployment](https://img.shields.io/badge/Deployment-Live-brightgreen?style=for-the-badge&logo=vercel)](https://oddsfactorybetsai.vercel.app/)
+  [![Netlify Deployment](https://img.shields.io/badge/Deployment-Live-brightgreen?style=for-the-badge&logo=netlify)](https://oddsfactorybetsai.netlify.app/)
   [![React](https://img.shields.io/badge/Frontend-React-blue?style=for-the-badge&logo=react)](https://reactjs.org/)
   [![Tailwind CSS](https://img.shields.io/badge/Styling-Tailwind-38B2AC?style=for-the-badge&logo=tailwind-css)](https://tailwindcss.com/)
   [![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
@@ -39,7 +39,7 @@ Instead of playing risky booking codes blindly, OddsFactory analyzes every selec
 ## ⚡ How To Use (Novice Friendly)
 
 ### 1. Visit the Platform
-Navigate to the live site: [https://oddsfactorybetsai.vercel.app/](https://oddsfactorybetsai.vercel.app/)
+Navigate to the live site: [https://oddsfactorybetsai.netlify.app/](https://oddsfactorybetsai.netlify.app/)
 
 ### 2. Paste Your Booking Code
 Enter your SportyBet code (e.g., `RSF4H3`) into the import box.
@@ -73,7 +73,7 @@ Click the button to receive a fresh, optimized SportyBet booking code ready to u
 ## 🛠️ Technical Setup (For Developers)
 
 ### Production Mode
-The application is live and managed via **Vercel**. No installation or downloads are required for general users.
+The application is live and managed via **Netlify** at [https://oddsfactorybetsai.netlify.app/](https://oddsfactorybetsai.netlify.app/). No installation or downloads are required for general users.
 
 ### Local Development
 To run the project locally on your machine:
