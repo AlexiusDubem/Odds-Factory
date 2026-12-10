@@ -1070,12 +1070,28 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
 }
 
 function poissonOverCorners(lambdaCorners, threshold) {
+  if (!Number.isFinite(threshold) || threshold < 0) return 0.5
   let cdf = 0
-  const kMax = Math.floor(threshold)
+  const kMax = Math.min(80, Math.floor(threshold))
   for (let k = 0; k <= kMax; k++) {
     cdf += poissonPmf(lambdaCorners, k)
   }
   return Math.max(0.05, Math.min(0.95, 1 - cdf))
+}
+
+function extractMarketLine(spec = '', oLower = '', fallback = null) {
+  const totalMatch = String(spec || '').match(/total=(\d+(?:\.\d+)?)/)
+  if (totalMatch) {
+    const val = parseFloat(totalMatch[1])
+    if (Number.isFinite(val) && val <= 60) return val
+  }
+  const cleanSpec = String(spec || '').includes('playerprops') ? '' : String(spec || '')
+  const numMatch = `${cleanSpec} ${oLower || ''}`.match(/(\d+(?:\.\d+)?)/)
+  if (numMatch) {
+    const val = parseFloat(numMatch[1])
+    if (Number.isFinite(val) && val <= 60) return val
+  }
+  return fallback
 }
 
 /**
@@ -1766,15 +1782,13 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : 0.5
     optaProb = line <= 0.5 ? p.fhAwayCornersOver0_5 : p.fhAwayCornersOver1_5
-  } else if (mId === '136' || mId === '137' || mLower.includes('booking') || mLower.includes('card')) {
-    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
-    const line = lineMatch ? parseFloat(lineMatch[1]) : 3.5
+  } else if ((mId === '136' || mId === '137' || mLower.includes('booking') || mLower.includes('card')) && !mLower.includes('player') && !spec.includes('playerprops')) {
+    const line = extractMarketLine(spec, oLower, 3.5)
     const expCards = opta?.ofiProfile?.projectedCards ?? 4.1
     const baseOver = poissonOverCorners(expCards, line)
     optaProb = oLower.includes('under') ? Math.max(0.05, 1 - baseOver) : baseOver
-  } else if (mId === '900546' || mId === '900547' || mId === '900393' || mId === '900552' || mId === '900553' || mId === '900394') {
-    const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
-    const line = lineMatch ? parseFloat(lineMatch[1]) : null
+  } else if ((mId === '900546' || mId === '900547' || mId === '900393' || mId === '900552' || mId === '900553' || mId === '900394') && !mLower.includes('player') && !spec.includes('playerprops')) {
+    const line = extractMarketLine(spec, oLower, null)
     if (line !== null) {
       const lam =
         mId === '900546' ? p.lambdaHomeSot

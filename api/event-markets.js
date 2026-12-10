@@ -101,11 +101,22 @@ export default async function handler(req, res) {
 
     let opta = null
     if (isFootball) {
-      const [fmMatches, espnMatches] = await Promise.all([
-        getFotMobMatchesWindow(4).catch(() => []),
-        getEspnMatchesWindow(4).catch(() => []),
+      const lookupWithBudget = async () => {
+        const [fmMatches, espnMatches] = await Promise.all([
+          getFotMobMatchesWindow(4).catch(() => []),
+          getEspnMatchesWindow(4).catch(() => []),
+        ])
+        return buildFixtureOptaProfile(
+          { homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName },
+          fmMatches,
+          false,
+          espnMatches
+        ).catch(() => null)
+      }
+      opta = await Promise.race([
+        lookupWithBudget(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 4500)),
       ])
-      opta = await buildFixtureOptaProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName }, fmMatches, false, espnMatches).catch(() => null)
       if (!opta) {
         opta = buildMarketDerivedFootballProfile({ homeTeam: hTeam, awayTeam: aTeam, leagueName: lgName, eventObj: evData })
       }
