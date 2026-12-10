@@ -118,14 +118,6 @@ function buildClosestSafeSwap(opta, home, away, currentMarket, currentProb) {
       prob: p.oneUpAway,
       estOdds: Number(Math.max(1.15, Math.min(1.85, 0.945 / Math.max(0.45, p.oneUpAway))).toFixed(2)),
     },
-    {
-      market: 'Over 0.5 Goals',
-      marketId: '18',
-      outcomeId: '12',
-      specifier: 'total=0.5',
-      prob: p.over0_5,
-      estOdds: Number(Math.max(1.06, Math.min(1.22, 0.945 / Math.max(0.70, p.over0_5))).toFixed(2)),
-    },
   ]
 
   const best = pool
