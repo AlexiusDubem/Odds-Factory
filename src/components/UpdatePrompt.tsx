@@ -33,7 +33,7 @@ export function UpdatePrompt() {
     <div
       role="alert"
       aria-live="polite"
-      className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-2rem)] max-w-sm"
+      className="fixed bottom-32 sm:bottom-8 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-2rem)] max-w-sm"
       style={{ animation: 'slideUpFade 0.35s cubic-bezier(0.34,1.56,0.64,1) both' }}
     >
       <style>{`

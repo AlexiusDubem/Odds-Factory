@@ -588,7 +588,7 @@ function OddsFactoryWorkspace() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-[62px] left-3 right-3 rounded-2xl bg-white border border-[#dce4de] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+            className="absolute bottom-[120px] left-3 right-3 rounded-2xl bg-white border border-[#dce4de] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
           >
             <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
               Workspace &amp; Account
