@@ -160,7 +160,7 @@ async function handleHelp(chatId, fromUser = null, command = '/start') {
     `Web App: <a href="${escapeHtml(SITE_URL)}">oddsfactorybetsai.netlify.app</a>`,
   ].join('\n')
   await sendTelegramMessage(chatId, msg, { reply_markup: START_KEYBOARD })
-  recordBotTelemetry({ chatId, fromUser, command })
+  await recordBotTelemetry({ chatId, fromUser, command })
 }
 
 async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
@@ -175,7 +175,7 @@ async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
   const picks = res.data?.picks || []
   if (!res.data?.success || picks.length === 0) {
     await sendTelegramMessage(chatId, 'Unable to reach the live SportyBet &amp; stats feed right now. Try again shortly.')
-    recordBotTelemetry({ chatId, fromUser, command: '/picks', detail: `${duration} (empty)` })
+    await recordBotTelemetry({ chatId, fromUser, command: '/picks', detail: `${duration} (empty)` })
     return
   }
 
@@ -213,7 +213,7 @@ async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
       ],
     },
   })
-  recordBotTelemetry({ chatId, fromUser, command: '/picks', detail: duration, legsCount: top.length })
+  await recordBotTelemetry({ chatId, fromUser, command: '/picks', detail: duration, legsCount: top.length })
 }
 
 async function handleBuildAndBook(
@@ -301,7 +301,7 @@ async function handleBuildAndBook(
   buttons.push([{ text: '🔄 Fresh Different Matches', callback_data: nextCb }])
 
   await sendTelegramMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: buttons } })
-  recordBotTelemetry({
+  await recordBotTelemetry({
     chatId,
     fromUser,
     command,
@@ -340,13 +340,13 @@ async function handleToggleAlerts(chatId, fromUser = {}, argText = '') {
         ? '🔔 <b>Telegram Alerts Enabled!</b>\nYou will receive daily top picks and admin push broadcasts directly here.\n\nSend <code>/alerts off</code> anytime to pause.'
         : '🔕 <b>Telegram Alerts Paused.</b>\nSend <code>/alerts on</code> anytime to resume alerts.'
     )
-    recordBotTelemetry({ chatId, fromUser, command: '/alerts', detail: nextActive ? 'enabled' : 'paused' })
+    await recordBotTelemetry({ chatId, fromUser, command: '/alerts', detail: nextActive ? 'enabled' : 'paused' })
   } catch (err) {
     await sendTelegramMessage(
       chatId,
       `⚠️ Alert subscription requires Firebase Admin credentials on the server (${escapeHtml(err?.message || 'not configured')}). You can still run <code>/picks</code>, <code>/safe</code>, and <code>/rollover</code> anytime!`
     )
-    recordBotTelemetry({ chatId, fromUser, command: '/alerts', detail: 'unconfigured' })
+    await recordBotTelemetry({ chatId, fromUser, command: '/alerts', detail: 'unconfigured' })
   }
 }
 
@@ -420,7 +420,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
           ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
           : {}
       )
-      recordBotTelemetry({ chatId, fromUser, command: '/audit_rebook', detail: code, shareCode: booked.shareCode, legsCount: safeSelections.length })
+      await recordBotTelemetry({ chatId, fromUser, command: '/audit_rebook', detail: code, shareCode: booked.shareCode, legsCount: safeSelections.length })
     } else {
       await sendTelegramMessage(chatId, `Could not re-book audited slip: ${escapeHtml(booked?.error || 'SportyBet rejected selections')}`)
     }
@@ -468,7 +468,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
     keyboard.push([{ text: '🛡️ Book Audited Safe Version', callback_data: `auditbook:${code}` }])
   }
   await sendTelegramMessage(chatId, lines.join('\n'), keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
-  recordBotTelemetry({ chatId, fromUser, command: '/audit', detail: code, legsCount: legs.length, combinedOdds })
+  await recordBotTelemetry({ chatId, fromUser, command: '/audit', detail: code, legsCount: legs.length, combinedOdds })
 }
 
 async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser = null, command = '/ask' } = {}) {
@@ -537,7 +537,7 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   }
 
   await sendTelegramMessage(chatId, lines.join('\n'), markup)
-  recordBotTelemetry({
+  await recordBotTelemetry({
     chatId,
     fromUser,
     command,
@@ -564,7 +564,7 @@ async function handleBookingFromCache(chatId, cacheId, fromUser = null) {
         ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
         : {}
     )
-    recordBotTelemetry({ chatId, fromUser, command: '/book_button', detail: `cached ${cached.length} legs`, shareCode: booked.shareCode, legsCount: cached.length })
+    await recordBotTelemetry({ chatId, fromUser, command: '/book_button', detail: `cached ${cached.length} legs`, shareCode: booked.shareCode, legsCount: cached.length })
   } else {
     await sendTelegramMessage(chatId, `Could not book selections: ${escapeHtml(booked?.error || 'SportyBet rejected one or more legs.')}`)
   }

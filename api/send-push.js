@@ -1,4 +1,4 @@
-import { loadAdminApp } from './_lib/firebase-admin-app.js'
+import { loadAdminApp, verifyFirebaseIdToken } from './_lib/firebase-admin-app.js'
 import { escapeHtml, sendTelegramMessage } from './_lib/telegram-client.js'
 
 const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.netlify.app').replace(/\/$/, '')
@@ -9,23 +9,22 @@ export default async function handler(req, res) {
   }
 
   try {
-    const app = await loadAdminApp()
-    const [{ getAuth }, { getFirestore, FieldValue }, { getMessaging }] = await Promise.all([
-      import('firebase-admin/auth'),
-      import('firebase-admin/firestore'),
-      import('firebase-admin/messaging'),
-    ])
-
     const authorization = req.headers.authorization || ''
     const idToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
     if (!idToken) {
       return res.status(401).json({ success: false, error: 'Authentication is required.' })
     }
 
-    const decoded = await getAuth(app).verifyIdToken(idToken)
+    const decoded = await verifyFirebaseIdToken(idToken)
     if (decoded.email?.toLowerCase() !== 'alexiusdubem7@gmail.com') {
       return res.status(403).json({ success: false, error: 'Only the administrator can send phone alerts.' })
     }
+
+    const app = await loadAdminApp()
+    const [{ getFirestore, FieldValue }, { getMessaging }] = await Promise.all([
+      import('firebase-admin/firestore'),
+      import('firebase-admin/messaging'),
+    ])
 
     const {
       title,

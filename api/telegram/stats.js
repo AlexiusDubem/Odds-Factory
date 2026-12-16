@@ -4,7 +4,7 @@
  * Requires Firebase ID token for alexiusdubem7@gmail.com.
  */
 
-import { loadAdminApp } from '../_lib/firebase-admin-app.js'
+import { loadAdminApp, verifyFirebaseIdToken } from '../_lib/firebase-admin-app.js'
 import { getWarmTelemetrySummary } from '../_lib/telegram-client.js'
 
 const ADMIN_EMAIL = 'alexiusdubem7@gmail.com'
@@ -38,20 +38,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const [{ getAuth }, { getFirestore }] = await Promise.all([
-      import('firebase-admin/auth'),
-      import('firebase-admin/firestore'),
-    ])
-
     const authHeader = String(req.headers?.authorization || '')
     const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
     if (!idToken) {
       return res.status(401).json({ success: false, error: 'Authentication required' })
     }
-    const decoded = await getAuth(app).verifyIdToken(idToken)
+    const decoded = await verifyFirebaseIdToken(idToken)
     if (decoded.email?.toLowerCase().trim() !== ADMIN_EMAIL) {
       return res.status(403).json({ success: false, error: 'Admin access required' })
     }
+
+    const { getFirestore } = await import('firebase-admin/firestore')
 
     const db = getFirestore(app)
     const [usersSnap, eventsSnap, subsSnap] = await Promise.all([

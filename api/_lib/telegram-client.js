@@ -58,8 +58,8 @@ export function recordBotTelemetry({
   })
   if (warmTelemetry.recentEvents.length > 25) warmTelemetry.recentEvents.length = 25
 
-  // Fire-and-forget Firestore persistence when FIREBASE_SERVICE_ACCOUNT is configured
-  ;(async () => {
+  // Persist to Firestore with bounded wait so serverless runtime doesn't freeze mid-write
+  const persistPromise = (async () => {
     const app = await loadAdminApp()
     const { getFirestore, FieldValue } = await import('firebase-admin/firestore')
     const db = getFirestore(app)
@@ -91,7 +91,13 @@ export function recordBotTelemetry({
         createdAt: FieldValue.serverTimestamp(),
       }),
     ])
-  })().catch(() => {})
+  })().catch((err) => {
+    if (err?.code !== 'MISSING_SERVICE_ACCOUNT') {
+      console.warn('[Telegram Telemetry] Firestore write warning:', err?.message || err)
+    }
+  })
+
+  return Promise.race([persistPromise, new Promise((resolve) => setTimeout(resolve, 1800))])
 }
 
 export function rememberChatEvents(chatId, eventIds = []) {
