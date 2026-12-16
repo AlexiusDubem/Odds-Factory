@@ -120,5 +120,16 @@ service cloud.firestore {
         request.resource.data.market is string;
       allow delete: if isAdmin();
     }
+
+    // Telegram Bot analytics & subscribers (Admin-only reads)
+    match /telegram_users/{chatId} {
+      allow read, write, delete: if isAdmin();
+    }
+    match /telegram_events/{eventId} {
+      allow read, write, delete: if isAdmin();
+    }
+    match /telegram_subscribers/{chatId} {
+      allow read, write, delete: if isAdmin();
+    }
   }
 }

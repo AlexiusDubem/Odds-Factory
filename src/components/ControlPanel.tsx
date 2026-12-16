@@ -83,6 +83,43 @@ interface BroadcastItem {
   author?: string
 }
 
+interface BotAnalyticsData {
+  loading: boolean
+  online: boolean
+  persistentReady: boolean
+  configMissing: boolean
+  secretProtected: boolean
+  botLink: string
+  totalUsers: number
+  active24h: number
+  totalCommands: number
+  codesBooked: number
+  alertSubscribers: number
+  commandCounts: Record<string, number>
+  topUsers: Array<{
+    chatId: string
+    username: string | null
+    firstName: string | null
+    lastCommand: string
+    totalCommands: number
+    codesBooked: number
+    lastShareCode: string | null
+    lastSeenAt: string | null
+  }>
+  recentEvents: Array<{
+    id?: string
+    chatId: string
+    username: string | null
+    firstName: string | null
+    command: string
+    detail: string
+    shareCode: string | null
+    legsCount: number
+    combinedOdds: number | null
+    createdAt: string | null
+  }>
+}
+
 const ADMIN_EMAIL = 'alexiusdubem7@gmail.com'
 
 export const ControlPanel = () => {
@@ -119,6 +156,22 @@ export const ControlPanel = () => {
     fixtures: 0,
     skipped: 0,
     detail: 'Checking…',
+  })
+  const [botStats, setBotStats] = useState<BotAnalyticsData>({
+    loading: true,
+    online: false,
+    persistentReady: false,
+    configMissing: false,
+    secretProtected: false,
+    botLink: 'https://t.me/OddsFactoryBetsBot',
+    totalUsers: 0,
+    active24h: 0,
+    totalCommands: 0,
+    codesBooked: 0,
+    alertSubscribers: 0,
+    commandCounts: {},
+    topUsers: [],
+    recentEvents: [],
   })
 
   // Fetch genuine admin, telemetry, and broadcast data
@@ -353,6 +406,50 @@ export const ControlPanel = () => {
           skipped: 0,
           detail: 'Offline or unreachable right now',
         })
+      }
+
+      // 6. Fetch Telegram Bot Analytics (/api/telegram/stats with Admin token -> fallback /api/telegram/webhook)
+      try {
+        const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : ''
+        const statsResp = idToken
+          ? await fetch('/api/telegram/stats', { headers: { Authorization: `Bearer ${idToken}` } })
+          : null
+        if (statsResp && statsResp.ok) {
+          const st = await statsResp.json()
+          setBotStats({
+            loading: false,
+            online: Boolean(st.botConfigured),
+            persistentReady: Boolean(st.persistentReady),
+            configMissing: Boolean(st.configMissing),
+            secretProtected: Boolean(st.secretProtected),
+            botLink: st.botLink || 'https://t.me/OddsFactoryBetsBot',
+            totalUsers: Number(st.totalUsers || 0),
+            active24h: Number(st.active24h || 0),
+            totalCommands: Number(st.totalCommands || 0),
+            codesBooked: Number(st.codesBooked || 0),
+            alertSubscribers: Number(st.alertSubscribers || 0),
+            commandCounts: st.commandCounts || {},
+            topUsers: Array.isArray(st.topUsers) ? st.topUsers : [],
+            recentEvents: Array.isArray(st.recentEvents) ? st.recentEvents : [],
+          })
+        } else {
+          const wh = await fetch('/api/telegram/webhook').then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          setBotStats((prev) => ({
+            ...prev,
+            loading: false,
+            online: Boolean(wh?.botConfigured),
+            secretProtected: Boolean(wh?.secretProtected),
+            botLink: wh?.botLink || prev.botLink,
+            totalUsers: Number(wh?.warmStats?.uniqueChats || 0),
+            active24h: Number(wh?.warmStats?.uniqueChats || 0),
+            totalCommands: Number(wh?.warmStats?.totalCommands || 0),
+            codesBooked: Number(wh?.warmStats?.codesBooked || 0),
+            commandCounts: wh?.warmStats?.commandCounts || {},
+            recentEvents: Array.isArray(wh?.warmStats?.recentEvents) ? wh.warmStats.recentEvents : [],
+          }))
+        }
+      } catch {
+        setBotStats((prev) => ({ ...prev, loading: false }))
       }
     } catch (err: any) {
       console.error('Failed to fetch admin data:', err)
@@ -1085,6 +1182,137 @@ export const ControlPanel = () => {
             )}
           </div>
         </div>
+      </div>
+
+      {/* ── Telegram Bot Analytics (@OddsFactoryBetsBot) ─────────────────── */}
+      <div className="bg-white border border-zinc-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <div className="flex items-center gap-2 mb-0.5">
+              <div className="w-6 h-6 rounded-lg bg-[#183b2d] text-[#dfff46] flex items-center justify-center">
+                <UiIcon name="send" size={13} />
+              </div>
+              <h3 className="text-base sm:text-lg font-black text-zinc-950 tracking-tight m-0">
+                Telegram Bot Analytics
+              </h3>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  botStats.online
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-zinc-100 text-zinc-600 border-zinc-200'
+                }`}
+              >
+                {botStats.loading
+                  ? 'Checking…'
+                  : botStats.online
+                  ? botStats.secretProtected
+                    ? 'Online · Protected'
+                    : 'Online'
+                  : 'Offline'}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 font-medium m-0">
+              Live command usage, booked SportyBet codes &amp; subscriber alerts for @OddsFactoryBetsBot.
+            </p>
+          </div>
+          <a
+            href={botStats.botLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-xl bg-[#f4f7f5] hover:bg-[#e8f0eb] text-[#183b2d] border border-[#dce4de] self-start sm:self-auto shrink-0 no-underline"
+          >
+            <span>Open @OddsFactoryBetsBot</span>
+            <UiIcon name="external" size={12} />
+          </a>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 space-y-0.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Bot Users</div>
+            <div className="text-xl font-black text-zinc-950">{botStats.totalUsers}</div>
+            <div className="text-[11px] text-zinc-500">{botStats.active24h} active in 24h</div>
+          </div>
+          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 space-y-0.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Commands Run</div>
+            <div className="text-xl font-black text-zinc-950">{botStats.totalCommands}</div>
+            <div className="text-[11px] text-zinc-500">
+              {Object.keys(botStats.commandCounts).length} command types
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 space-y-0.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Codes Booked</div>
+            <div className="text-xl font-black text-emerald-700">{botStats.codesBooked}</div>
+            <div className="text-[11px] text-zinc-500">Live SportyBet shares</div>
+          </div>
+          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 space-y-0.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Alert Subs</div>
+            <div className="text-xl font-black text-zinc-950">{botStats.alertSubscribers}</div>
+            <div className="text-[11px] text-zinc-500">Opted-in via /alerts</div>
+          </div>
+        </div>
+
+        {!botStats.loading && !botStats.persistentReady && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+            <UiIcon name="warning" size={15} className="shrink-0 mt-0.5 text-amber-600" />
+            <span>
+              Showing current warm-instance counters only. Add <code>FIREBASE_SERVICE_ACCOUNT</code> in Netlify
+              Environment Variables to persist full Telegram bot history across serverless restarts.
+            </span>
+          </div>
+        )}
+
+        {Object.keys(botStats.commandCounts).length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[11px] font-bold text-zinc-600 mr-1">Command Mix:</span>
+            {Object.entries(botStats.commandCounts)
+              .sort((a, b) => b[1] - a[1])
+              .map(([cmd, count]) => (
+                <span
+                  key={cmd}
+                  className="px-2.5 py-0.5 rounded-lg bg-[#f4f7f5] border border-[#dce4de] font-mono text-[11px] font-bold text-[#183b2d]"
+                >
+                  {cmd} ({count})
+                </span>
+              ))}
+          </div>
+        )}
+
+        {botStats.recentEvents.length > 0 ? (
+          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+            {botStats.recentEvents.slice(0, 10).map((ev, idx) => (
+              <div
+                key={ev.id || `${ev.chatId}-${idx}`}
+                className="p-2.5 bg-zinc-50 border border-zinc-200/60 rounded-xl flex items-center justify-between gap-3 text-[11px]"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono font-bold text-[#183b2d]">{ev.command}</span>
+                    <span className="text-zinc-500">
+                      by {ev.username ? `@${ev.username}` : ev.firstName || `Chat ${ev.chatId.slice(-4)}`}
+                    </span>
+                    {ev.detail && <span className="text-zinc-400 truncate max-w-[220px]">· {ev.detail}</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                  {ev.combinedOdds ? (
+                    <span className="px-1.5 py-0.5 rounded bg-white border border-zinc-200 text-[10px] text-zinc-700">
+                      @{Number(ev.combinedOdds).toFixed(2)}x
+                    </span>
+                  ) : null}
+                  {ev.shareCode ? (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                      {ev.shareCode}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-4 text-xs text-zinc-400">
+            No bot commands logged yet — send /picks or /rollover in @OddsFactoryBetsBot to populate telemetry.
+          </div>
+        )}
       </div>
 
       {/* ── Global Broadcast Center ──────────────────────────────────────── */}

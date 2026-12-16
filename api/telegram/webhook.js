@@ -24,7 +24,9 @@ import {
   escapeHtml,
   getCachedSelections,
   getRecentChatEvents,
+  getWarmTelemetrySummary,
   invokeLocalHandler,
+  recordBotTelemetry,
   rememberChatEvents,
   sendTelegramMessage,
   sendTelegramTyping,
@@ -142,7 +144,7 @@ async function bookSelectionsList(selections = []) {
   return res.data || { success: false, error: 'Booking failed.' }
 }
 
-async function handleHelp(chatId) {
+async function handleHelp(chatId, fromUser = null, command = '/start') {
   const msg = [
     '<b>Odds Factory Bets AI</b> — Live Football Intelligence',
     '',
@@ -158,9 +160,10 @@ async function handleHelp(chatId) {
     `Web App: <a href="${escapeHtml(SITE_URL)}">oddsfactorybetsai.netlify.app</a>`,
   ].join('\n')
   await sendTelegramMessage(chatId, msg, { reply_markup: START_KEYBOARD })
+  recordBotTelemetry({ chatId, fromUser, command })
 }
 
-async function handlePicks(chatId, durationArg = 'today') {
+async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
   await sendTelegramTyping(chatId)
   const allowedDurations = new Set(['today', 'today_tomorrow', '3days', 'weekend', '1week'])
   const duration = allowedDurations.has(durationArg) ? durationArg : 'today'
@@ -172,6 +175,7 @@ async function handlePicks(chatId, durationArg = 'today') {
   const picks = res.data?.picks || []
   if (!res.data?.success || picks.length === 0) {
     await sendTelegramMessage(chatId, 'Unable to reach the live SportyBet &amp; stats feed right now. Try again shortly.')
+    recordBotTelemetry({ chatId, fromUser, command: '/picks', detail: `${duration} (empty)` })
     return
   }
 
@@ -209,12 +213,13 @@ async function handlePicks(chatId, durationArg = 'today') {
       ],
     },
   })
+  recordBotTelemetry({ chatId, fromUser, command: '/picks', detail: duration, legsCount: top.length })
 }
 
 async function handleBuildAndBook(
   chatId,
   targetOdds = 2.0,
-  { modeLabel = 'Rollover', minProb = 0.71, rolloverSafe = true, rotateFresh = true } = {}
+  { modeLabel = 'Rollover', minProb = 0.71, rolloverSafe = true, rotateFresh = true, fromUser = null, command = '/rollover' } = {}
 ) {
   await sendTelegramTyping(chatId)
   const target = Math.max(1.25, Math.min(2500, Number(targetOdds) || 2.0))
@@ -296,6 +301,15 @@ async function handleBuildAndBook(
   buttons.push([{ text: '🔄 Fresh Different Matches', callback_data: nextCb }])
 
   await sendTelegramMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: buttons } })
+  recordBotTelemetry({
+    chatId,
+    fromUser,
+    command,
+    detail: `@${target.toFixed(2)}x target`,
+    shareCode: booked?.shareCode || null,
+    legsCount: assembled.legs.length,
+    combinedOdds: assembled.combinedOdds,
+  })
 }
 
 async function handleToggleAlerts(chatId, fromUser = {}, argText = '') {
@@ -326,15 +340,17 @@ async function handleToggleAlerts(chatId, fromUser = {}, argText = '') {
         ? '🔔 <b>Telegram Alerts Enabled!</b>\nYou will receive daily top picks and admin push broadcasts directly here.\n\nSend <code>/alerts off</code> anytime to pause.'
         : '🔕 <b>Telegram Alerts Paused.</b>\nSend <code>/alerts on</code> anytime to resume alerts.'
     )
+    recordBotTelemetry({ chatId, fromUser, command: '/alerts', detail: nextActive ? 'enabled' : 'paused' })
   } catch (err) {
     await sendTelegramMessage(
       chatId,
       `⚠️ Alert subscription requires Firebase Admin credentials on the server (${escapeHtml(err?.message || 'not configured')}). You can still run <code>/picks</code>, <code>/safe</code>, and <code>/rollover</code> anytime!`
     )
+    recordBotTelemetry({ chatId, fromUser, command: '/alerts', detail: 'unconfigured' })
   }
 }
 
-async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false } = {}) {
+async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, fromUser = null } = {}) {
   const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
   if (!code || code.length < 4 || code.length > 10) {
     await sendTelegramMessage(chatId, 'Send a valid SportyBet booking code, e.g. <code>/audit XGJSW3</code>.')
@@ -404,6 +420,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false }
           ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
           : {}
       )
+      recordBotTelemetry({ chatId, fromUser, command: '/audit_rebook', detail: code, shareCode: booked.shareCode, legsCount: safeSelections.length })
     } else {
       await sendTelegramMessage(chatId, `Could not re-book audited slip: ${escapeHtml(booked?.error || 'SportyBet rejected selections')}`)
     }
@@ -451,9 +468,10 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false }
     keyboard.push([{ text: '🛡️ Book Audited Safe Version', callback_data: `auditbook:${code}` }])
   }
   await sendTelegramMessage(chatId, lines.join('\n'), keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
+  recordBotTelemetry({ chatId, fromUser, command: '/audit', detail: code, legsCount: legs.length, combinedOdds })
 }
 
-async function handleChatPrompt(chatId, promptText, { autoBook = false } = {}) {
+async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser = null, command = '/ask' } = {}) {
   const clean = String(promptText || '').trim()
   if (!clean) {
     await sendTelegramMessage(chatId, 'Send a question or request, e.g. <code>/book 100 odds over goals, 1x2, double chance</code>.')
@@ -490,9 +508,11 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false } = {}) {
   const bookable = slipPicks.map(toBookSelection).filter((s) => s.eventId && s.marketId && s.outcomeId)
   let markup = {}
 
+  let bookedShareCode = null
   if (bookable.length > 0 && autoBook) {
     const booked = await bookSelectionsList(bookable)
     if (booked?.shareCode) {
+      bookedShareCode = booked.shareCode
       lines.push('', `🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
       if (booked.shareURL) {
         markup = {
@@ -517,9 +537,18 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false } = {}) {
   }
 
   await sendTelegramMessage(chatId, lines.join('\n'), markup)
+  recordBotTelemetry({
+    chatId,
+    fromUser,
+    command,
+    detail: clean,
+    shareCode: bookedShareCode,
+    legsCount: slipPicks.length,
+    combinedOdds: data.slip?.combinedOdds || null,
+  })
 }
 
-async function handleBookingFromCache(chatId, cacheId) {
+async function handleBookingFromCache(chatId, cacheId, fromUser = null) {
   await sendTelegramTyping(chatId)
   const cached = getCachedSelections(cacheId)
   if (!cached || cached.length === 0) {
@@ -535,6 +564,7 @@ async function handleBookingFromCache(chatId, cacheId) {
         ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
         : {}
     )
+    recordBotTelemetry({ chatId, fromUser, command: '/book_button', detail: `cached ${cached.length} legs`, shareCode: booked.shareCode, legsCount: cached.length })
   } else {
     await sendTelegramMessage(chatId, `Could not book selections: ${escapeHtml(booked?.error || 'SportyBet rejected one or more legs.')}`)
   }
@@ -547,6 +577,8 @@ export default async function handler(req, res) {
       service: 'Odds Factory Telegram Bot Webhook',
       botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
       secretProtected: Boolean(process.env.TELEGRAM_WEBHOOK_SECRET),
+      botLink: 'https://t.me/OddsFactoryBetsBot',
+      warmStats: getWarmTelemetrySummary(),
     })
   }
 
@@ -579,8 +611,9 @@ export default async function handler(req, res) {
       await answerTelegramCallback(cq.id)
 
       if (chatId) {
+        const cqUser = cq.from || null
         if (data.startsWith('cmd:picks:')) {
-          await handlePicks(chatId, data.slice('cmd:picks:'.length))
+          await handlePicks(chatId, data.slice('cmd:picks:'.length), cqUser)
         } else if (data.startsWith('cmd:safe:') || data.startsWith('safenext:')) {
           const val = parseFloat(data.split(':')[1]) || 1.8
           await handleBuildAndBook(chatId, val, {
@@ -588,6 +621,8 @@ export default async function handler(req, res) {
             minProb: 0.72,
             rolloverSafe: true,
             rotateFresh: true,
+            fromUser: cqUser,
+            command: '/safe',
           })
         } else if (data.startsWith('cmd:rollover:') || data.startsWith('rollnext:')) {
           const val = parseFloat(data.split(':')[1]) || 2.0
@@ -596,6 +631,8 @@ export default async function handler(req, res) {
             minProb: 0.71,
             rolloverSafe: true,
             rotateFresh: true,
+            fromUser: cqUser,
+            command: '/rollover',
           })
         } else if (data.startsWith('cmd:book:')) {
           await handleBuildAndBook(chatId, parseFloat(data.slice('cmd:book:'.length)) || 5.0, {
@@ -603,13 +640,15 @@ export default async function handler(req, res) {
             minProb: 0.62,
             rolloverSafe: false,
             rotateFresh: true,
+            fromUser: cqUser,
+            command: '/book',
           })
         } else if (data === 'cmd:alerts:toggle') {
-          await handleToggleAlerts(chatId, cq.from)
+          await handleToggleAlerts(chatId, cqUser)
         } else if (data.startsWith('auditbook:')) {
-          await auditAndReportCode(chatId, data.slice('auditbook:'.length), { autoBookSafe: true })
+          await auditAndReportCode(chatId, data.slice('auditbook:'.length), { autoBookSafe: true, fromUser: cqUser })
         } else if (data.startsWith('bcache:')) {
-          await handleBookingFromCache(chatId, data.slice('bcache:'.length))
+          await handleBookingFromCache(chatId, data.slice('bcache:'.length), cqUser)
         }
       }
       return res.status(200).json({ ok: true })
@@ -617,6 +656,7 @@ export default async function handler(req, res) {
 
     const msg = update.message
     const chatId = msg?.chat?.id
+    const fromUser = msg?.from || null
     const text = String(msg?.text || '').trim()
     if (!chatId || !text) {
       return res.status(200).json({ ok: true })
@@ -627,39 +667,39 @@ export default async function handler(req, res) {
     const argText = text.slice(parts[0].length).trim()
 
     if (rawCmd === '/start' || rawCmd === '/help') {
-      await handleHelp(chatId)
+      await handleHelp(chatId, fromUser, rawCmd)
     } else if (rawCmd === '/picks') {
-      await handlePicks(chatId, argText.toLowerCase() || 'today')
+      await handlePicks(chatId, argText.toLowerCase() || 'today', fromUser)
     } else if (rawCmd === '/safe') {
       const target = parseFloat(argText) || 1.8
-      await handleBuildAndBook(chatId, target, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true })
+      await handleBuildAndBook(chatId, target, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
     } else if (rawCmd === '/rollover') {
       const target = parseFloat(argText) || 2.0
-      await handleBuildAndBook(chatId, target, { modeLabel: 'Rollover', minProb: 0.71, rolloverSafe: true })
+      await handleBuildAndBook(chatId, target, { modeLabel: 'Rollover', minProb: 0.71, rolloverSafe: true, fromUser, command: '/rollover' })
     } else if (rawCmd === '/book') {
       const isPlainNumber = !argText || /^\d+(?:\.\d+)?x?$/i.test(argText)
       if (isPlainNumber) {
         const target = parseFloat(argText) || 5.0
-        await handleBuildAndBook(chatId, target, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false })
+        await handleBuildAndBook(chatId, target, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false, fromUser, command: '/book' })
       } else {
-        await handleChatPrompt(chatId, `book ${argText}`, { autoBook: true })
+        await handleChatPrompt(chatId, `book ${argText}`, { autoBook: true, fromUser, command: '/book' })
       }
     } else if (rawCmd === '/audit') {
-      await auditAndReportCode(chatId, argText)
+      await auditAndReportCode(chatId, argText, { fromUser })
     } else if (rawCmd === '/ask') {
-      await handleChatPrompt(chatId, argText, { autoBook: /^\s*book\b/i.test(argText) })
+      await handleChatPrompt(chatId, argText, { autoBook: /^\s*book\b/i.test(argText), fromUser, command: '/ask' })
     } else if (rawCmd === '/alerts') {
-      await handleToggleAlerts(chatId, msg?.from, argText)
+      await handleToggleAlerts(chatId, fromUser, argText)
     } else {
       // Check if user pasted a SportyBet share URL or raw 5-8 char booking code directly
       const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
       const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) ? text : null
       if (urlCode || bareCode) {
-        await auditAndReportCode(chatId, urlCode || bareCode)
+        await auditAndReportCode(chatId, urlCode || bareCode, { fromUser })
       } else if (!text.startsWith('/')) {
-        await handleChatPrompt(chatId, text, { autoBook: /^\s*book\b/i.test(text) })
+        await handleChatPrompt(chatId, text, { autoBook: /^\s*book\b/i.test(text), fromUser, command: '/chat' })
       } else {
-        await handleHelp(chatId)
+        await handleHelp(chatId, fromUser, rawCmd)
       }
     }
   } catch (err) {

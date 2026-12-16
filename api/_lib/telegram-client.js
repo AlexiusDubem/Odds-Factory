@@ -3,11 +3,96 @@
  * Uses native Node fetch (zero extra dependencies) and reuses existing OFI / SportyBet handlers.
  */
 
+import { loadAdminApp } from './firebase-admin-app.js'
+
 const TELEGRAM_API_BASE = 'https://api.telegram.org'
 const BOOK_CACHE_TTL_MS = 15 * 60 * 1000
 const CHAT_HISTORY_TTL_MS = 6 * 60 * 60 * 1000
 const bookCache = new Map()
 const recentChatEvents = new Map()
+const warmTelemetry = {
+  totalCommands: 0,
+  codesBooked: 0,
+  commandCounts: {},
+  uniqueChats: new Set(),
+  recentEvents: [],
+}
+
+export function getWarmTelemetrySummary() {
+  return {
+    totalCommands: warmTelemetry.totalCommands,
+    codesBooked: warmTelemetry.codesBooked,
+    uniqueChats: warmTelemetry.uniqueChats.size,
+    commandCounts: { ...warmTelemetry.commandCounts },
+    recentEvents: warmTelemetry.recentEvents.slice(0, 15),
+  }
+}
+
+export function recordBotTelemetry({
+  chatId,
+  fromUser = null,
+  command = 'unknown',
+  detail = '',
+  shareCode = null,
+  legsCount = 0,
+  combinedOdds = null,
+} = {}) {
+  const cid = String(chatId || '').trim()
+  if (!cid) return
+  const cmd = String(command || 'unknown').toLowerCase()
+
+  warmTelemetry.totalCommands += 1
+  if (shareCode) warmTelemetry.codesBooked += 1
+  warmTelemetry.commandCounts[cmd] = (warmTelemetry.commandCounts[cmd] || 0) + 1
+  warmTelemetry.uniqueChats.add(cid)
+  warmTelemetry.recentEvents.unshift({
+    chatId: cid,
+    username: fromUser?.username || null,
+    firstName: fromUser?.first_name || null,
+    command: cmd,
+    detail: String(detail || '').slice(0, 120),
+    shareCode: shareCode || null,
+    legsCount: Number(legsCount || 0),
+    combinedOdds: combinedOdds ? Number(combinedOdds) : null,
+    createdAt: new Date().toISOString(),
+  })
+  if (warmTelemetry.recentEvents.length > 25) warmTelemetry.recentEvents.length = 25
+
+  // Fire-and-forget Firestore persistence when FIREBASE_SERVICE_ACCOUNT is configured
+  ;(async () => {
+    const app = await loadAdminApp()
+    const { getFirestore, FieldValue } = await import('firebase-admin/firestore')
+    const db = getFirestore(app)
+    const userPayload = {
+      chatId: cid,
+      username: fromUser?.username || null,
+      firstName: fromUser?.first_name || null,
+      lastName: fromUser?.last_name || null,
+      lastCommand: cmd,
+      lastDetail: String(detail || '').slice(0, 120),
+      lastSeenAt: FieldValue.serverTimestamp(),
+      totalCommands: FieldValue.increment(1),
+    }
+    if (shareCode) {
+      userPayload.codesBooked = FieldValue.increment(1)
+      userPayload.lastShareCode = shareCode
+    }
+    await Promise.all([
+      db.collection('telegram_users').doc(cid).set(userPayload, { merge: true }),
+      db.collection('telegram_events').add({
+        chatId: cid,
+        username: fromUser?.username || null,
+        firstName: fromUser?.first_name || null,
+        command: cmd,
+        detail: String(detail || '').slice(0, 140),
+        shareCode: shareCode || null,
+        legsCount: Number(legsCount || 0),
+        combinedOdds: combinedOdds ? Number(combinedOdds) : null,
+        createdAt: FieldValue.serverTimestamp(),
+      }),
+    ])
+  })().catch(() => {})
+}
 
 export function rememberChatEvents(chatId, eventIds = []) {
   const key = String(chatId || '')
