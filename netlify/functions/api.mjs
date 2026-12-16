@@ -11,6 +11,8 @@ import fixtureAnalysisHandler from '../../api/fixture-analysis.js'
 import loadHandler from '../../api/load.js'
 import matchIntelligenceHandler from '../../api/match-intelligence.js'
 import sendPushHandler from '../../api/send-push.js'
+import telegramSetupHandler from '../../api/telegram/setup.js'
+import telegramWebhookHandler from '../../api/telegram/webhook.js'
 import todaySurePicksHandler from '../../api/today-sure-picks.js'
 import cronMonitorHandler from '../../api/cron/monitor.ts'
 
@@ -25,6 +27,8 @@ const ROUTES = {
   '/api/batch-rationales': batchRationalesHandler,
   '/api/chat': chatHandler,
   '/api/send-push': sendPushHandler,
+  '/api/telegram/webhook': telegramWebhookHandler,
+  '/api/telegram/setup': telegramSetupHandler,
   '/api/cron/monitor': cronMonitorHandler,
 }
 
@@ -40,6 +44,8 @@ export const config = {
     '/api/batch-rationales',
     '/api/chat',
     '/api/send-push',
+    '/api/telegram/webhook',
+    '/api/telegram/setup',
     '/api/cron/monitor',
   ],
 }

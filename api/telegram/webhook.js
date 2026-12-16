@@ -1,0 +1,558 @@
+/**
+ * Odds Factory Bets AI — Telegram Bot Webhook Handler
+ * Route: POST /api/telegram/webhook (GET returns health status)
+ *
+ * Commands:
+ * - /start, /help
+ * - /picks [today|today_tomorrow|3days|weekend]
+ * - /rollover [targetOdds]
+ * - /audit <SPORTYBET_CODE> (or paste any 5-8 char booking code directly)
+ * - /book [targetOdds]
+ * - /ask <question or custom slip> (or send any plain text message)
+ */
+
+import todaySurePicksHandler from '../today-sure-picks.js'
+import loadHandler from '../load.js'
+import evalLegsHandler from '../eval-legs.js'
+import bookHandler from '../book.js'
+import chatHandler from '../chat.js'
+import {
+  answerTelegramCallback,
+  assembleSlipNearTarget,
+  cacheSelectionsForBooking,
+  escapeHtml,
+  getCachedSelections,
+  invokeLocalHandler,
+  sendTelegramMessage,
+  sendTelegramTyping,
+  toBookSelection,
+} from '../_lib/telegram-client.js'
+
+const SITE_URL = process.env.URL || 'https://oddsfactorybetsai.netlify.app'
+
+const START_KEYBOARD = {
+  inline_keyboard: [
+    [
+      { text: "🎯 Today's Picks", callback_data: 'cmd:picks:today' },
+      { text: '📈 2.0x Rollover', callback_data: 'cmd:rollover:2' },
+    ],
+    [
+      { text: '⚡ Quick 3x Acca', callback_data: 'cmd:book:3' },
+      { text: '🌐 Open Web App', url: SITE_URL },
+    ],
+  ],
+}
+
+function isSimulatedMatch(text = '') {
+  const l = String(text || '').toLowerCase()
+  return l.includes('srl') || l.includes('simulated') || l.includes('virtual') || l.includes('electronic')
+}
+
+function extractLegsFromShareData(shareJson = {}) {
+  const data = shareJson?.data || shareJson || {}
+  const outcomes = Array.isArray(data.outcomes) ? data.outcomes : []
+  const selections = Array.isArray(data.ticket?.selections)
+    ? data.ticket.selections
+    : Array.isArray(data.selections)
+      ? data.selections
+      : []
+
+  const byEvent = new Map()
+  for (const o of outcomes) {
+    if (o?.eventId) byEvent.set(String(o.eventId), o)
+  }
+
+  const rawItems = selections.length > 0 ? selections : outcomes
+  const legs = []
+
+  for (let i = 0; i < rawItems.length; i++) {
+    const sel = rawItems[i] || {}
+    const eventId = String(sel.eventId || sel.matchId || '')
+    const ev = byEvent.get(eventId) || sel
+
+    const homeTeam = ev.homeTeamName || ev.homeTeam || sel.homeTeamName || sel.homeTeam || ''
+    const awayTeam = ev.awayTeamName || ev.awayTeam || sel.awayTeamName || sel.awayTeam || ''
+    if (!homeTeam || !awayTeam || isSimulatedMatch(homeTeam) || isSimulatedMatch(awayTeam)) continue
+
+    const targetMktId = sel.marketId != null ? String(sel.marketId) : ''
+    const targetOutId = sel.outcomeId != null ? String(sel.outcomeId) : ''
+    const targetSpec = sel.specifier != null ? String(sel.specifier) : ''
+
+    const markets = Array.isArray(ev.markets) ? ev.markets : []
+    const matchedMkt =
+      markets.find(
+        (m) =>
+          String(m.id ?? '') === targetMktId &&
+          (!targetSpec || String(m.specifier ?? '') === targetSpec)
+      ) ||
+      markets.find((m) => String(m.id ?? '') === targetMktId) ||
+      markets[0]
+
+    const matchedOut =
+      matchedMkt?.outcomes?.find((o) => String(o.id ?? '') === targetOutId) ||
+      matchedMkt?.outcomes?.[0]
+
+    const mDesc = matchedMkt?.desc || sel.marketName || 'Market'
+    const oDesc = matchedOut?.desc || sel.outcomeName || ''
+    const marketLabel = oDesc ? `${mDesc}: ${oDesc}` : mDesc
+    const odds = parseFloat(matchedOut?.odds ?? sel.odds ?? '1.5') || 1.5
+    const league = ev.sport?.category?.tournament?.name || sel.league || 'Football'
+
+    legs.push({
+      id: `tg-leg-${i}-${eventId}`,
+      eventId,
+      matchLabel: `${homeTeam} vs ${awayTeam}`,
+      homeTeam,
+      awayTeam,
+      league,
+      sport: 'football',
+      market: marketLabel,
+      marketId: targetMktId || String(matchedMkt?.id || '1'),
+      outcomeId: targetOutId || String(matchedOut?.id || '1'),
+      specifier: targetSpec || String(matchedMkt?.specifier || ''),
+      odds,
+      rawSelection: {
+        eventId,
+        marketId: targetMktId || String(matchedMkt?.id || '1'),
+        outcomeId: targetOutId || String(matchedOut?.id || '1'),
+        specifier: targetSpec || String(matchedMkt?.specifier || ''),
+      },
+    })
+  }
+
+  return legs
+}
+
+async function bookSelectionsList(selections = []) {
+  const valid = selections.map(toBookSelection).filter((s) => s.eventId && s.marketId && s.outcomeId)
+  if (valid.length === 0) {
+    return { success: false, error: 'No bookable selections found.' }
+  }
+  const res = await invokeLocalHandler(bookHandler, {
+    method: 'POST',
+    body: { selections: valid, device: 'web', source: 'betslip' },
+  })
+  return res.data || { success: false, error: 'Booking failed.' }
+}
+
+async function handleHelp(chatId) {
+  const msg = [
+    '<b>Odds Factory Bets AI</b> — Live Football Intelligence',
+    '',
+    '<b>Commands you can use right here:</b>',
+    '• /picks — Top OFI-verified picks for today',
+    '• /rollover <i>[odds]</i> — Build &amp; book a disciplined Rollover slip (default 2.0x)',
+    '• /audit <i>&lt;CODE&gt;</i> — Audit any SportyBet booking code (or just paste the code)',
+    '• /book <i>[odds]</i> — Auto-build &amp; book an accumulator near target odds (e.g. <code>/book 5</code>)',
+    '• /ask <i>&lt;prompt&gt;</i> — Chat with the AI Analyst or paste matches to audit/book',
+    '',
+    `Web App: <a href="${escapeHtml(SITE_URL)}">oddsfactorybetsai.netlify.app</a>`,
+  ].join('\n')
+  await sendTelegramMessage(chatId, msg, { reply_markup: START_KEYBOARD })
+}
+
+async function handlePicks(chatId, durationArg = 'today') {
+  await sendTelegramTyping(chatId)
+  const allowedDurations = new Set(['today', 'today_tomorrow', '3days', 'weekend', '1week'])
+  const duration = allowedDurations.has(durationArg) ? durationArg : 'today'
+
+  const res = await invokeLocalHandler(todaySurePicksHandler, {
+    method: 'GET',
+    query: { duration },
+  })
+  const picks = res.data?.picks || []
+  if (!res.data?.success || picks.length === 0) {
+    await sendTelegramMessage(chatId, 'Unable to reach the live SportyBet &amp; stats feed right now. Try again shortly.')
+    return
+  }
+
+  // Pick top 6 distinct fixtures sorted by probability + edge
+  const seenEvents = new Set()
+  const top = []
+  for (const p of picks) {
+    if (seenEvents.has(p.eventId)) continue
+    seenEvents.add(p.eventId)
+    top.push(p)
+    if (top.length >= 6) break
+  }
+
+  const lines = [
+    `<b>🎯 Top Live OFI Picks</b> (${escapeHtml(res.data.duration || duration)} · ${picks.length} scanned)`,
+    '',
+  ]
+  top.forEach((p, idx) => {
+    const probPct = Math.round((p.probability || 0.65) * 100)
+    lines.push(
+      `<b>${idx + 1}. ${escapeHtml(p.matchLabel)}</b>`,
+      `   Pick: <b>${escapeHtml(p.market)}</b> @<b>${Number(p.odds).toFixed(2)}</b> (${probPct}% win chance)`,
+      `   <i>${escapeHtml(p.league)} · ${escapeHtml(p.kickoff || 'Upcoming')}</i>`
+    )
+  })
+
+  const cacheId = cacheSelectionsForBooking(top.map(toBookSelection))
+  await sendTelegramMessage(chatId, lines.join('\n'), {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: `🎟️ Book Top ${top.length} on SportyBet`, callback_data: `bcache:${cacheId}` },
+          { text: '📈 2.0x Rollover', callback_data: 'cmd:rollover:2' },
+        ],
+      ],
+    },
+  })
+}
+
+async function handleBuildAndBook(chatId, targetOdds = 2.0, { modeLabel = 'Rollover', minProb = 0.68 } = {}) {
+  await sendTelegramTyping(chatId)
+  const target = Math.max(1.25, Math.min(2500, Number(targetOdds) || 2.0))
+
+  const res = await invokeLocalHandler(todaySurePicksHandler, {
+    method: 'GET',
+    query: { duration: 'today' },
+  })
+  let picks = res.data?.picks || []
+  let assembled = assembleSlipNearTarget(picks, target, {
+    minProb,
+    maxLegs: target >= 10 ? 14 : 8,
+  })
+
+  if (assembled.legs.length === 0 || assembled.combinedOdds < target * 0.85) {
+    const wider = await invokeLocalHandler(todaySurePicksHandler, {
+      method: 'GET',
+      query: { duration: 'today_tomorrow' },
+    })
+    const widerPicks = wider.data?.picks || []
+    if (widerPicks.length > 0) {
+      const candidate = assembleSlipNearTarget(widerPicks, target, {
+        minProb: Math.max(0.56, minProb - 0.08),
+        maxLegs: target >= 10 ? 16 : 10,
+      })
+      if (candidate.legs.length > 0 && candidate.combinedOdds >= assembled.combinedOdds) {
+        assembled = candidate
+      }
+    }
+  }
+
+  if (assembled.legs.length === 0) {
+    await sendTelegramMessage(
+      chatId,
+      `No qualifying football fixtures currently hit <b>@${target.toFixed(2)}x</b> safely. Try <code>/rollover 1.8</code> or <code>/picks</code>.`
+    )
+    return
+  }
+
+  const booked = await bookSelectionsList(assembled.legs.map(toBookSelection))
+  const lines = [
+    `<b>${modeLabel === 'Rollover' ? '📈' : '⚡'} Odds Factory ${escapeHtml(modeLabel)} Slip</b>`,
+    `Combined Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit Chance: <b>${assembled.survivalPct}%</b>`,
+    '',
+  ]
+
+  assembled.legs.forEach((p, idx) => {
+    const pct = Math.round((p.probability || 0.65) * 100)
+    lines.push(
+      `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b>`,
+      `   ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${pct}%)`
+    )
+  })
+
+  if (booked?.shareCode) {
+    lines.push('', `🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
+  } else if (booked?.error) {
+    lines.push('', `⚠️ Booking note: ${escapeHtml(booked.error)}`)
+  }
+
+  const buttons = []
+  if (booked?.shareURL) {
+    buttons.push([{ text: `Open Code ${booked.shareCode} on SportyBet`, url: booked.shareURL }])
+  }
+  await sendTelegramMessage(chatId, lines.join('\n'), buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {})
+}
+
+async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false } = {}) {
+  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (!code || code.length < 4 || code.length > 10) {
+    await sendTelegramMessage(chatId, 'Send a valid SportyBet booking code, e.g. <code>/audit XGJSW3</code>.')
+    return
+  }
+
+  await sendTelegramTyping(chatId)
+  const loadRes = await invokeLocalHandler(loadHandler, {
+    method: 'GET',
+    query: { code },
+  })
+  const shareJson = loadRes.data
+  if (!shareJson || shareJson.error || shareJson.bizCode === 19000) {
+    await sendTelegramMessage(
+      chatId,
+      `Could not load booking code <code>${escapeHtml(code)}</code>. Verify it is active on SportyBet.`
+    )
+    return
+  }
+
+  const legs = extractLegsFromShareData(shareJson)
+  if (legs.length === 0) {
+    await sendTelegramMessage(
+      chatId,
+      `No real-sport football selections found in <code>${escapeHtml(code)}</code> (simulated/ended slips are excluded).`
+    )
+    return
+  }
+
+  const evalRes = await invokeLocalHandler(evalLegsHandler, {
+    method: 'POST',
+    body: { legs, goal: { mode: 'balanced' } },
+  })
+  const evals = evalRes.data?.evals || []
+  const evalById = new Map(evals.map((e) => [e.legId, e]))
+
+  if (autoBookSafe) {
+    const safeSelections = []
+    let upgradedCount = 0
+    for (const leg of legs) {
+      const ev = evalById.get(leg.id)
+      const isRisky = Boolean(ev?.shouldDrop || ev?.status === 'RISKY' || (ev?.trueProbability != null && ev.trueProbability < 0.54))
+      if (!isRisky) {
+        safeSelections.push(leg.rawSelection)
+      } else if (ev?.closestSwap?.marketId && ev?.closestSwap?.outcomeId) {
+        upgradedCount++
+        safeSelections.push({
+          eventId: leg.eventId,
+          marketId: ev.closestSwap.marketId,
+          outcomeId: ev.closestSwap.outcomeId,
+          specifier: ev.closestSwap.specifier || '',
+        })
+      }
+    }
+
+    if (safeSelections.length === 0) {
+      await sendTelegramMessage(chatId, `All legs in <code>${escapeHtml(code)}</code> were flagged too risky to re-book.`)
+      return
+    }
+
+    const booked = await bookSelectionsList(safeSelections)
+    if (booked?.shareCode) {
+      await sendTelegramMessage(
+        chatId,
+        `<b>🛡️ Safe Audited Version Ready</b>\nKept/upgraded <b>${safeSelections.length}/${legs.length}</b> legs (${upgradedCount} swapped).\n\n🎟️ <b>New SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
+        booked.shareURL
+          ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
+          : {}
+      )
+    } else {
+      await sendTelegramMessage(chatId, `Could not re-book audited slip: ${escapeHtml(booked?.error || 'SportyBet rejected selections')}`)
+    }
+    return
+  }
+
+  const combinedOdds = Number(legs.reduce((a, l) => a * l.odds, 1).toFixed(2))
+  let riskyCount = 0
+  let swappableCount = 0
+  const lines = [
+    `<b>🔍 OFI Audit: <code>${escapeHtml(code)}</code></b> (${legs.length} games · @${combinedOdds.toFixed(2)}x)`,
+    '',
+  ]
+
+  legs.slice(0, 14).forEach((leg, idx) => {
+    const ev = evalById.get(leg.id)
+    const probPct = ev?.trueProbability != null ? Math.round(ev.trueProbability * 100) : null
+    const isRisky = Boolean(ev?.shouldDrop || ev?.status === 'RISKY')
+    if (isRisky) riskyCount++
+    const icon = ev?.status === 'NO_DATA' ? '⚪' : isRisky ? '⚠️' : '✅'
+    lines.push(
+      `${icon} <b>${idx + 1}. ${escapeHtml(leg.matchLabel)}</b>`,
+      `   ${escapeHtml(leg.market)} @${leg.odds.toFixed(2)}${probPct != null ? ` · <b>${probPct}%</b>` : ''}`
+    )
+    if (isRisky && ev?.closestSwap) {
+      swappableCount++
+      lines.push(
+        `   ↳ Swap: <b>${escapeHtml(ev.closestSwap.market)}</b> (~${Math.round(ev.closestSwap.probability * 100)}% @${Number(ev.closestSwap.odds).toFixed(2)})`
+      )
+    }
+  })
+
+  if (legs.length > 14) {
+    lines.push('', `<i>+ ${legs.length - 14} more legs audited. Open the web Audit tab for the full slip.</i>`)
+  }
+  lines.push(
+    '',
+    riskyCount > 0
+      ? `Summary: <b>${riskyCount} risky leg(s)</b> flagged${swappableCount > 0 ? ` (${swappableCount} swap options ready)` : ''}.`
+      : 'Summary: <b>Every audited leg looks solid!</b>'
+  )
+
+  const keyboard = []
+  if (riskyCount > 0 && legs.length - riskyCount + swappableCount > 0) {
+    keyboard.push([{ text: '🛡️ Book Audited Safe Version', callback_data: `auditbook:${code}` }])
+  }
+  await sendTelegramMessage(chatId, lines.join('\n'), keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
+}
+
+async function handleChatPrompt(chatId, promptText) {
+  const clean = String(promptText || '').trim()
+  if (!clean) {
+    await sendTelegramMessage(chatId, 'Send a question or matches, e.g. <code>/ask Build a safe 5 odds ticket today</code>.')
+    return
+  }
+
+  await sendTelegramTyping(chatId)
+  const chatRes = await invokeLocalHandler(chatHandler, {
+    method: 'POST',
+    body: { message: clean },
+  })
+  const data = chatRes.data || {}
+  if (!data.success) {
+    await sendTelegramMessage(chatId, `Analyst hit an error: ${escapeHtml(data.error || 'Please try again.')}`)
+    return
+  }
+
+  const lines = [escapeHtml(data.reply || 'Done.')]
+  const slipPicks = Array.isArray(data.slip?.picks) ? data.slip.picks : []
+
+  if (slipPicks.length > 0) {
+    lines.push('', `<b>${escapeHtml(data.slip.title || 'Generated Slip')}</b>`)
+    slipPicks.slice(0, 12).forEach((p, idx) => {
+      const pct = Math.round((p.probability || 0.65) * 100)
+      lines.push(
+        `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b> — ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${pct}%)`
+      )
+    })
+  }
+
+  const bookable = slipPicks.map(toBookSelection).filter((s) => s.eventId && s.marketId && s.outcomeId)
+  const markup =
+    bookable.length > 0
+      ? {
+          reply_markup: {
+            inline_keyboard: [[{ text: `🎟️ Book ${bookable.length} Picks on SportyBet`, callback_data: `bcache:${cacheSelectionsForBooking(bookable)}` }]],
+          },
+        }
+      : {}
+
+  await sendTelegramMessage(chatId, lines.join('\n'), markup)
+}
+
+async function handleBookingFromCache(chatId, cacheId) {
+  await sendTelegramTyping(chatId)
+  const cached = getCachedSelections(cacheId)
+  if (!cached || cached.length === 0) {
+    await sendTelegramMessage(chatId, 'That slip button expired — run /picks or /rollover again for a fresh code.')
+    return
+  }
+  const booked = await bookSelectionsList(cached)
+  if (booked?.shareCode) {
+    await sendTelegramMessage(
+      chatId,
+      `🎟️ <b>SportyBet Code Ready:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
+      booked.shareURL
+        ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
+        : {}
+    )
+  } else {
+    await sendTelegramMessage(chatId, `Could not book selections: ${escapeHtml(booked?.error || 'SportyBet rejected one or more legs.')}`)
+  }
+}
+
+export default async function handler(req, res) {
+  if (req.method === 'GET') {
+    return res.status(200).json({
+      ok: true,
+      service: 'Odds Factory Telegram Bot Webhook',
+      botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+      secretProtected: Boolean(process.env.TELEGRAM_WEBHOOK_SECRET),
+    })
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method Not Allowed' })
+  }
+
+  const expectedSecret = String(process.env.TELEGRAM_WEBHOOK_SECRET || '').trim()
+  if (expectedSecret) {
+    const incomingSecret = String(req.headers?.['x-telegram-bot-api-secret-token'] || '').trim()
+    if (incomingSecret !== expectedSecret) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized webhook secret' })
+    }
+  }
+
+  if (!process.env.TELEGRAM_BOT_TOKEN) {
+    return res.status(200).json({ ok: false, warning: 'TELEGRAM_BOT_TOKEN is missing.' })
+  }
+
+  let update = req.body || {}
+  if (typeof update === 'string') {
+    try { update = JSON.parse(update) } catch { update = {} }
+  }
+
+  try {
+    if (update.callback_query) {
+      const cq = update.callback_query
+      const chatId = cq.message?.chat?.id
+      const data = String(cq.data || '')
+      await answerTelegramCallback(cq.id)
+
+      if (chatId) {
+        if (data.startsWith('cmd:picks:')) {
+          await handlePicks(chatId, data.slice('cmd:picks:'.length))
+        } else if (data.startsWith('cmd:rollover:')) {
+          await handleBuildAndBook(chatId, parseFloat(data.slice('cmd:rollover:'.length)) || 2.0, {
+            modeLabel: 'Rollover',
+            minProb: 0.68,
+          })
+        } else if (data.startsWith('cmd:book:')) {
+          await handleBuildAndBook(chatId, parseFloat(data.slice('cmd:book:'.length)) || 3.0, {
+            modeLabel: 'Accumulator',
+            minProb: 0.62,
+          })
+        } else if (data.startsWith('auditbook:')) {
+          await auditAndReportCode(chatId, data.slice('auditbook:'.length), { autoBookSafe: true })
+        } else if (data.startsWith('bcache:')) {
+          await handleBookingFromCache(chatId, data.slice('bcache:'.length))
+        }
+      }
+      return res.status(200).json({ ok: true })
+    }
+
+    const msg = update.message
+    const chatId = msg?.chat?.id
+    const text = String(msg?.text || '').trim()
+    if (!chatId || !text) {
+      return res.status(200).json({ ok: true })
+    }
+
+    const parts = text.split(/\s+/)
+    const rawCmd = parts[0].split('@')[0].toLowerCase()
+    const argText = text.slice(parts[0].length).trim()
+
+    if (rawCmd === '/start' || rawCmd === '/help') {
+      await handleHelp(chatId)
+    } else if (rawCmd === '/picks') {
+      await handlePicks(chatId, argText.toLowerCase() || 'today')
+    } else if (rawCmd === '/rollover') {
+      const target = parseFloat(argText) || 2.0
+      await handleBuildAndBook(chatId, target, { modeLabel: 'Rollover', minProb: 0.68 })
+    } else if (rawCmd === '/book') {
+      const target = parseFloat(argText) || 3.0
+      await handleBuildAndBook(chatId, target, { modeLabel: 'Accumulator', minProb: 0.60 })
+    } else if (rawCmd === '/audit') {
+      await auditAndReportCode(chatId, argText)
+    } else if (rawCmd === '/ask') {
+      await handleChatPrompt(chatId, argText)
+    } else {
+      // Check if user pasted a SportyBet share URL or raw 5-8 char booking code directly
+      const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
+      const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) ? text : null
+      if (urlCode || bareCode) {
+        await auditAndReportCode(chatId, urlCode || bareCode)
+      } else if (!text.startsWith('/')) {
+        await handleChatPrompt(chatId, text)
+      } else {
+        await handleHelp(chatId)
+      }
+    }
+  } catch (err) {
+    console.error('[Telegram Webhook] Handler error:', err)
+  }
+
+  return res.status(200).json({ ok: true })
+}
