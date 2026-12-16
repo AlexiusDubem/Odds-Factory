@@ -198,73 +198,124 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
 
 function parseTargetOddsFromText(text = '') {
   const lower = String(text || '').toLowerCase().replace(/,/g, '')
-  const kMatch = lower.match(/(\d+(?:\.\d+)?)\s*k\b(?:\s*(?:odds|x|multiplier|acca|ticket))?/)
+  const kMatch = lower.match(/(\d+(?:\.\d+)?)\s*k\b(?:\s*(?:odds?|x|multiplier|acca|ticket))?/)
   if (kMatch) return Math.round(parseFloat(kMatch[1]) * 1000)
-  const stdMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:odds|x|multiplier|odd\b)/)
+  const stdMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:odds?|x|multiplier)\b/)
   if (stdMatch) return parseFloat(stdMatch[1])
+  const actionNumMatch = lower.match(/\b(?:book|build|give(?:\s+me)?|make|drop|generate|create)\s+(\d+(?:\.\d+)?)\b/)
+  if (actionNumMatch) return parseFloat(actionNumMatch[1])
   if (/\b(?:two|2)\s*thousand\b/.test(lower)) return 2000
   if (/\b(?:one|1)\s*thousand\b/.test(lower)) return 1000
   if (/\bfive\s*hundred\b/.test(lower)) return 500
   return null
 }
 
+function extractRequestedMarkets(text = '') {
+  const normalized = String(text || '')
+    .toLowerCase()
+    .replace(/1\s*[*×x]\s*2/g, '1x2')
+    .replace(/\bover\s+goals\b/g, 'goals over')
+
+  const markets = []
+  const addMarket = (m) => {
+    if (!markets.includes(m)) markets.push(m)
+  }
+  let exactMarketPhrase = ''
+  const strictMarketIds = []
+
+  if (normalized.includes('over 1.5') || /\bo1\.?5\b/.test(normalized)) {
+    addMarket('goals')
+    exactMarketPhrase = 'Over 1.5'
+  } else if (normalized.includes('over 2.5') || /\bo2\.?5\b/.test(normalized)) {
+    addMarket('goals')
+    exactMarketPhrase = 'Over 2.5'
+  } else if (normalized.includes('over 0.5') || /\bo0\.?5\b/.test(normalized)) {
+    addMarket('goals')
+    exactMarketPhrase = 'Over 0.5'
+  } else if (/\b(over\s*goals|goals?\s*over|match\s*goals|total\s*goals|asian\s*over|multigoals|goals)\b/.test(normalized)) {
+    addMarket('goals')
+  }
+
+  if (normalized.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away)\b/.test(normalized)) {
+    addMarket('double_chance')
+    strictMarketIds.push('10')
+  }
+  if (normalized.includes('1x2') || /\b(straight win|home win|away win|match result|full time result|win only|direct win)\b/.test(normalized)) {
+    addMarket('match_result')
+    strictMarketIds.push('1')
+  }
+  if (normalized.includes('1up') || normalized.includes('2up') || normalized.includes('early payout') || normalized.includes('never down')) {
+    addMarket('early_payout')
+  }
+  if (normalized.includes('btts') || /\b(gg|both teams to score|both score)\b/.test(normalized)) {
+    addMarket('btts')
+    strictMarketIds.push('29')
+  }
+  if (normalized.includes('team goal') || normalized.includes('home over') || normalized.includes('away over')) {
+    addMarket('team_goals')
+  }
+  if (normalized.includes('corner')) {
+    addMarket('corners')
+  }
+  if (normalized.includes('card') || normalized.includes('booking')) {
+    addMarket('cards')
+  }
+  if (normalized.includes('handicap') || normalized.includes('dnb') || normalized.includes('draw no bet')) {
+    addMarket('handicap')
+  }
+  if (/\b(1st half|first half|2nd half|second half|halves|1h|2h)\b/.test(normalized)) {
+    addMarket('halves')
+  }
+
+  const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine|combo)\b/.test(normalized)
+  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b|\bnothing else\b/.test(normalized)
+
+  // If user asks for a single strict market (e.g. "1x2 only") without "etc/options", enforce strictly.
+  // If user asks for multiple markets OR mentions "etc/options/mixed", prefer those markets without locking out high-odds builds!
+  const strictMarketsOnly =
+    explicitStrict ||
+    (markets.length === 1 && !openEndedMixed)
+
+  return {
+    markets: markets.length > 0 ? markets : ['ALL'],
+    exactMarketPhrase: markets.length === 1 ? exactMarketPhrase : '',
+    strictMarketIds: strictMarketsOnly && markets.length === 1 ? strictMarketIds : [],
+    strictMarketsOnly,
+  }
+}
+
 function heuristicParseIntent(message = '') {
   const lower = message.toLowerCase()
   const hasMultipleMatches =
     (message.match(/\bvs\b/gi) || []).length >= 1 ||
-    (message.includes(',') && /\b(over|1x|x2|win|gg|btts|dnb|corner|1up|2up)\b/i.test(message)) ||
+    (message.includes(',') && /\b(over|1x|x2|win|gg|btts|dnb|corner|1up|2up)\b/i.test(message) && !/(book|build|give me|generate|odds|markets?\s*options)/i.test(lower)) ||
     message.split('\n').filter((l) => l.trim().length > 4).length >= 2
 
-  if (hasMultipleMatches && !/(give me|build|generate|suggest|find)\s+.*?(odds|games|acca|picks|slip)/i.test(lower)) {
+  if (hasMultipleMatches && !/(give me|build|generate|suggest|find|book)\s+.*?(odds|games|acca|picks|slip)/i.test(lower)) {
     return { mode: 'parse_slip' }
   }
 
   const parsedTargetOdds = parseTargetOddsFromText(lower)
   const isAskForSlip =
-    /\b(give me|build|generate|create|find|drop|boom|booming|acca|ticket|slip|odds|picks|sure|make it)\b/i.test(lower) &&
+    /\b(give me|build|generate|create|find|drop|book|boom|booming|acca|ticket|slip|odds|picks|sure|make it|rollover)\b/i.test(lower) &&
     !/^(why|what|how|explain|is |can |should )/i.test(lower.trim())
 
-  if (!isAskForSlip) return { mode: 'qa' }
+  if (!isAskForSlip && !parsedTargetOdds) return { mode: 'qa' }
 
   const gamesMatch = lower.match(/(\d+)\s*(?:games|legs|matches|picks)/)
-  let markets = ['ALL']
-  let exactMarketPhrase = ''
-  let strictMarketIds = []
-  const normalizedMarketTxt = lower.replace(/1\s*[*×x]\s*2/g, '1x2')
+  const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly } = extractRequestedMarkets(lower)
 
-  if (normalizedMarketTxt.includes('over 1.5')) {
-    markets = ['goals']
-    exactMarketPhrase = 'Over 1.5'
-  } else if (normalizedMarketTxt.includes('over 2.5')) {
-    markets = ['goals']
-    exactMarketPhrase = 'Over 2.5'
-  } else if (normalizedMarketTxt.includes('over 0.5')) {
-    markets = ['goals']
-    exactMarketPhrase = 'Over 0.5'
-  } else if (normalizedMarketTxt.includes('corner')) {
-    markets = ['corners']
-  } else if (normalizedMarketTxt.includes('card') || normalizedMarketTxt.includes('booking')) {
-    markets = ['cards']
-  } else if (normalizedMarketTxt.includes('double chance') || /\b1x\b|\bx2\b|\b12\b/.test(normalizedMarketTxt)) {
-    markets = ['double_chance']
-    strictMarketIds = ['10']
-  } else if (normalizedMarketTxt.includes('1up') || normalizedMarketTxt.includes('2up')) {
-    markets = ['early_payout']
-  } else if (normalizedMarketTxt.includes('btts') || /\bgg\b/.test(normalizedMarketTxt)) {
-    markets = ['btts']
-    strictMarketIds = ['29']
-  } else if (normalizedMarketTxt.includes('1x2') || normalizedMarketTxt.includes('straight win') || normalizedMarketTxt.includes('home win') || normalizedMarketTxt.includes('away win')) {
-    markets = ['match_result']
-    strictMarketIds = ['1']
-  } else if (normalizedMarketTxt.includes('handicap')) {
-    markets = ['handicap']
-  }
-
-  const strictMarketsOnly =
-    markets[0] !== 'ALL' ||
-    /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b/i.test(normalizedMarketTxt)
-
-  const duration = lower.includes('weekend') ? 'weekend' : lower.includes('tomorrow') ? 'today_tomorrow' : lower.includes('week') ? '1week' : 'today_tomorrow'
+  const duration = lower.includes('weekend')
+    ? 'weekend'
+    : lower.includes('today only') || /\btoday\b/.test(lower)
+      ? 'today'
+      : lower.includes('tomorrow')
+        ? 'today_tomorrow'
+        : lower.includes('3 days') || lower.includes('72h')
+          ? '3days'
+          : lower.includes('week')
+            ? '1week'
+            : 'today_tomorrow'
 
   return {
     mode: 'build_ticket',
@@ -277,7 +328,11 @@ function heuristicParseIntent(message = '') {
     strictMarketsOnly,
     exactMarketPhrase,
     top10Only: /top\s*10|major\s*leagues?/i.test(lower),
-    riskProfile: lower.includes('safe') || lower.includes('banker') ? 'safe' : lower.includes('boom') || (parsedTargetOdds && parsedTargetOdds >= 30) ? 'booming' : 'balanced',
+    riskProfile: lower.includes('safe') || lower.includes('banker') || lower.includes('rollover')
+      ? 'safe'
+      : lower.includes('boom') || (parsedTargetOdds && parsedTargetOdds >= 30)
+        ? 'booming'
+        : 'balanced',
   }
 }
 
@@ -311,7 +366,7 @@ async function runBuildTicket(intent, userMessage) {
 
   const wantedMarkets = Array.isArray(intent.markets) && intent.markets.length > 0 ? intent.markets : ['ALL']
   const strictIds = Array.isArray(intent.strictMarketIds) ? intent.strictMarketIds.map(String) : []
-  const strictOnly = Boolean(intent.strictMarketsOnly) || strictIds.length > 0 || !wantedMarkets.includes('ALL')
+  const strictOnly = Boolean(intent.strictMarketsOnly) || strictIds.length > 0
   const exactPhrase = String(intent.exactMarketPhrase || '').toLowerCase().trim()
   const rawTargetOdds = intent.targetOdds || parseTargetOddsFromText(userMessage)
   const targetOdds = rawTargetOdds ? Math.max(1.5, Math.min(10000, Number(rawTargetOdds))) : null
@@ -320,6 +375,12 @@ async function runBuildTicket(intent, userMessage) {
   const wantsMicroOdds =
     exactPhrase.includes('0.5') ||
     /\b(1\.10|1\.12|over\s*0\.5|ultra\s*safe|tiny\s*odds)\b/i.test(userMessage)
+  const minQualityProb =
+    intent.riskProfile === 'safe'
+      ? 0.68
+      : targetOdds && targetOdds >= 50
+      ? 0.54
+      : 0.58
   const minLegOdds = wantsMicroOdds
     ? 1.12
     : targetOdds && targetOdds >= 80
@@ -329,10 +390,10 @@ async function runBuildTicket(intent, userMessage) {
     : 1.21
   const maxLegOdds =
     intent.riskProfile === 'safe'
-      ? 1.85
+      ? 1.75
       : targetOdds && targetOdds >= 200
-      ? 3.2
-      : 2.75
+      ? 2.85
+      : 2.35
 
   const maxLegs =
     targetLegs ||
@@ -352,24 +413,31 @@ async function runBuildTicket(intent, userMessage) {
     : intent.riskProfile === 'safe'
     ? 1.28
     : intent.riskProfile === 'booming'
-    ? 1.58
+    ? 1.54
     : 1.38
 
   const scoreCandidate = (p) => {
     const prob = p.probability || 0.65
-    const edge = Math.max(-0.04, Math.min(0.16, p.edge || 0))
+    const edge = Math.max(-0.02, Math.min(0.16, p.edge || 0))
     const oddsRatio = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealPerLeg)))
     const oddsFit = Math.max(0, 1 - oddsRatio / 0.72)
-    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.06 : 0
-    const leagueBonus = p.isTop10League || isTopCompetitionName(p.league) ? 0.08 : 0
-    const probWeight = targetOdds && targetOdds >= 100 ? 0.48 : 0.56
-    const fitWeight = targetOdds && targetOdds >= 100 ? 0.42 : 0.30
+    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.08 : 0
+    const ofiBonus = p.ofiVersion ? 0.05 : 0
+    const leagueBonus = p.isTop10League || isTopCompetitionName(p.league) ? 0.10 : 0
+    const fam = String(p.marketFamily || '').toLowerCase()
+    const prefBonus = !wantedMarkets.includes('ALL') && wantedMarkets.some((w) => w.toLowerCase() === fam) ? 0.14 : 0
+    const volatilePenalty =
+      !wantedMarkets.some((w) => w === 'cards' || w === 'combos') && (fam === 'cards' || fam === 'combos')
+        ? -0.15
+        : 0
+    const probWeight = targetOdds && targetOdds >= 100 ? 0.50 : 0.58
+    const fitWeight = targetOdds && targetOdds >= 100 ? 0.38 : 0.28
     const isOver05Market = String(p.market || '').toLowerCase().includes('over 0.5')
     const microPenalty = isOver05Market && !wantsMicroOdds ? -0.35 : 0
-    return prob * probWeight + oddsFit * fitWeight + edge * 1.1 + formBonus + leagueBonus + microPenalty
+    return prob * probWeight + oddsFit * fitWeight + edge * 1.15 + formBonus + ofiBonus + leagueBonus + prefBonus + volatilePenalty + microPenalty
   }
 
-  const groupEligibleByEvent = (sourcePicks, floorOdds) => {
+  const groupEligibleByEvent = (sourcePicks, floorOdds, enforceStrict = strictOnly) => {
     const matches = sourcePicks.filter((p) => {
       if (intent.top10Only && !p.isTop10League && !isTopCompetitionName(p.league)) return false
       const mText = String(p.market || '').toLowerCase()
@@ -377,13 +445,15 @@ async function runBuildTicket(intent, userMessage) {
         return false
       }
       if (exactPhrase && !mText.includes(exactPhrase)) return false
-      if (strictIds.length > 0 && !strictIds.includes(String(p.marketId || ''))) return false
-      if (!wantedMarkets.includes('ALL')) {
+      if (enforceStrict && strictIds.length > 0 && !strictIds.includes(String(p.marketId || ''))) return false
+      if (enforceStrict && !wantedMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
         if (!wantedMarkets.some((w) => w.toLowerCase() === fam)) return false
       }
-      if (p.optaStats?.trapWarning && (p.probability || 0) < 0.56) return false
-      if (intent.riskProfile === 'safe' && (p.odds > 1.80 || (p.probability || 0) < 0.62)) return false
+      if (p.optaStats?.trapWarning) return false
+      if (typeof p.edge === 'number' && p.edge < -0.015) return false
+      if ((p.probability || 0) < minQualityProb) return false
+      if (intent.riskProfile === 'safe' && p.odds > 1.75) return false
       return p.odds >= floorOdds && p.odds <= maxLegOdds
     })
 
@@ -496,7 +566,7 @@ async function runBuildTicket(intent, userMessage) {
       const cur = selected[i]
       const alts = byEvent.get(cur.eventId) || []
       const stronger = alts
-        .filter((a) => a.odds > cur.odds * 1.08 && (a.probability || 0) >= 0.48 && !a.optaStats?.trapWarning)
+        .filter((a) => a.odds > cur.odds * 1.08 && (a.probability || 0) >= 0.54 && (a.edge ?? 0) >= -0.015 && !a.optaStats?.trapWarning)
         .sort((a, b) => (b.probability || 0) * 0.65 + (b.edge || 0) - ((a.probability || 0) * 0.65 + (a.edge || 0)))[0]
       if (stronger) {
         upgradeCandidates.push({ index: i, cur, stronger, gain: stronger.odds / cur.odds })
@@ -788,22 +858,28 @@ export default async function handler(req, res) {
       .map((h) => `${h.role}: ${String(h.text || '').slice(0, 220)}`)
       .join('\n')
 
-    // Use Gemini strictly as natural-language intent parser + OFI translator
+    // Use Gemini as natural-language intent parser + OFI translator
     const aiIntent = await callGemini({
-      prompt: `You are the strict natural-language intent parser for Odds Factory (pure Football intelligence).
+      prompt: `You are the smart natural-language intent parser for Odds Factory (pure Football intelligence).
+Understand casual human phrasing, slang, typos, and multi-market requests — never take phrasing overly literally.
+Examples:
+- "book 100 odds with markets options, over goals, 1 X2, double chance and etc" -> mode:"build_ticket", targetOdds:100, markets:["goals","match_result","double_chance"], strictMarketsOnly:false
+- "only 1*2" or "1x2 only" -> mode:"build_ticket", markets:["match_result"], strictMarketIds:["1"], strictMarketsOnly:true
+- "safe 5 odds" -> mode:"build_ticket", targetOdds:5, riskProfile:"safe", markets:["ALL"], strictMarketsOnly:false
+
 Classify the user's latest message into ONE of 3 modes:
 1. "parse_slip": The user pasted specific matches/teams and markets (to audit or book). Extract "legs": [{ "homeTeam": "...", "awayTeam": "...", "wantedMarket": "..." }].
-2. "build_ticket": The user wants Odds Factory to build/adjust picks (e.g. "2k odds", "only 1*2", "1x2 only", "sure 10 odds", "booming weekend ticket").
-   CRITICAL: If the user says "only 1*2", "only 1x2", "1*2 only", "no handicap", "don't add...", you MUST set strictMarketsOnly=true and list exact allowed markets ONLY!
+2. "build_ticket": The user wants Odds Factory to build/book/adjust picks.
+   CRITICAL: Only set strictMarketsOnly=true when the user clearly says "only", "just", "strictly", or names ONE single exact market without "etc/options/mixed". If they list multiple markets or say "etc/options/mixed", include ALL named markets and set strictMarketsOnly=false!
    Extract:
-   - targetOdds (number|null — expand shorthand: "2k" = 2000, "1.5k" = 1500, "500 odds" = 500, "10x" = 10)
+   - targetOdds (number|null — expand shorthand: "2k" = 2000, "1.5k" = 1500, "500 odds" = 500, "10x" = 10, "book 100" = 100)
    - numGames (number|null)
    - duration ("today"|"today_tomorrow"|"weekend"|"3days"|"1week")
    - markets (array from ["ALL","early_payout","match_result","double_chance","goals","btts","halves","team_goals","corners","cards","handicap","combos","specials","shots"])
-   - strictMarketIds (array: ["1"] if user strictly wants 1X2/1*2 straight win only; ["10"] if strictly Double Chance; ["29"] if strictly BTTS; else [])
+   - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2/1*2 straight win only; ["10"] ONLY if strictly Double Chance only; ["29"] ONLY if strictly BTTS only; else [])
    - strictMarketsOnly (boolean)
    - top10Only (boolean — true if user specifically requests Top 10 / major leagues)
-   - exactMarketPhrase (e.g. "Over 1.5" if explicitly requested, else "")
+   - exactMarketPhrase (e.g. "Over 1.5" ONLY if user asked for an exact line like "over 1.5", else "" for generic "over goals")
    - riskProfile ("safe"|"balanced"|"booming")
 3. "qa": User asks a question or explanation.
 
@@ -823,13 +899,23 @@ Return ONLY valid JSON matching the selected mode fields.`,
     const intent = aiIntent && aiIntent.mode ? { ...aiIntent, sport: 'football' } : heurIntent
     if (intent.mode === 'build_ticket') {
       if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
+      if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
+      // Merge deterministically detected multi-market preferences so casual phrasing like "over goals, 1 X2, double chance and etc" never drops markets
+      if (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') {
+        const aiMarkets = Array.isArray(intent.markets) && intent.markets[0] !== 'ALL' ? intent.markets : []
+        intent.markets = [...new Set([...heurIntent.markets, ...aiMarkets])]
+      }
+      if (heurIntent.markets?.length > 1 || /\b(etc|options|mixed|variety)\b/i.test(userText)) {
+        intent.strictMarketsOnly = false
+        intent.strictMarketIds = []
+      }
       // Never lose strict single-market constraints detected deterministically (e.g. "only 1*2")
-      if (heurIntent.strictMarketIds?.length && (!intent.strictMarketIds || intent.strictMarketIds.length === 0)) {
+      if (heurIntent.strictMarketIds?.length && (!intent.strictMarketIds || intent.strictMarketIds.length === 0) && heurIntent.strictMarketsOnly) {
         intent.strictMarketIds = heurIntent.strictMarketIds
         intent.markets = heurIntent.markets
         intent.strictMarketsOnly = true
       }
-      if (heurIntent.exactMarketPhrase && !intent.exactMarketPhrase) {
+      if (heurIntent.exactMarketPhrase && !intent.exactMarketPhrase && heurIntent.markets?.length === 1) {
         intent.exactMarketPhrase = heurIntent.exactMarketPhrase
       }
       if (heurIntent.strictMarketsOnly) intent.strictMarketsOnly = true

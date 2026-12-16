@@ -99,11 +99,11 @@ const RISK_PROFILES: Record<
 > = {
   conservative: {
     label: 'Conservative (Highest Probability)',
-    minProb: 0.72,
-    minOdds: 1.12,
-    maxOdds: 1.55,
-    maxLegs: 6,
-    desc: 'Targets the lowest-variance lines (~72%+ est. probability: 1X/X2 favorites, 1UP, Over 1.5, Team Over 0.5).',
+    minProb: 0.74,
+    minOdds: 1.15,
+    maxOdds: 1.52,
+    maxLegs: 5,
+    desc: 'Targets the lowest-variance verified lines (~74%+ est. probability: 1X/X2 favorites, 1UP, Over 1.5, Team Over 0.5).',
   },
   balanced: {
     label: 'Balanced Copy-Trade',
@@ -195,7 +195,8 @@ function getRolloverStabilityBonus(p: DailySurePick, preferredMarkets: string[])
 
 function buildRolloverDailySlip(
   allPicks: DailySurePick[],
-  config: RolloverConfig
+  config: RolloverConfig,
+  excludeEventIds: Set<string> = new Set()
 ): DailySurePick[] {
   const rp = RISK_PROFILES[config.riskLevel] || RISK_PROFILES.conservative
   const target = Math.max(1.2, config.dailyTargetOdds)
@@ -228,10 +229,12 @@ function buildRolloverDailySlip(
     return String(p.marketFamily || 'other').toLowerCase()
   }
 
-  const tryAssembleWithFloor = (probFloor: number): DailySurePick[] => {
+  const tryAssembleWithFloor = (probFloor: number, ignoreExcluded = false): DailySurePick[] => {
     const eligible = allPicks.filter((p) => {
       if ((p.sport || 'football').toLowerCase() !== 'football') return false
+      if (!ignoreExcluded && excludeEventIds.has(String(p.eventId))) return false
       const mLower = String(p.market || '').toLowerCase()
+      const famLower = String(p.marketFamily || '').toLowerCase()
       const isFtOver05 = mLower === 'over 0.5 goals' || (mLower.includes('over 0.5') && String(p.marketId || '') === '18')
       if (isFtOver05 && p.odds < 1.18) return false
 
@@ -241,10 +244,14 @@ function buildRolloverDailySlip(
           config.preferredMarkets.some((m) => m.toLowerCase() === fam) ||
           isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets)
         if (!allowed) return false
+      } else {
+        // In mixed Rollover, never include high-variance cards/combos or longshot straight wins
+        if (famLower === 'cards' || famLower === 'combos') return false
+        if (famLower === 'match_result' && config.riskLevel === 'conservative' && (p.odds || 0) > 1.50) return false
       }
       // Strict OFI protection: never allow flagged traps, unbacked coin-flips, or negative-EV junk into Rollover
       if (p.optaStats?.trapWarning) return false
-      if (typeof p.edge === 'number' && p.edge < -0.015) return false
+      if (typeof p.edge === 'number' && p.edge < -0.008) return false
       if ((p.probability || 0) < probFloor) return false
       return p.odds >= Math.max(rp.minOdds, 1.16) && p.odds <= dynamicMaxOdds
     })
@@ -259,13 +266,14 @@ function buildRolloverDailySlip(
 
     const scoreLeg = (p: DailySurePick) => {
       const prob = p.probability || 0.65
-      const edge = Math.max(-0.015, Math.min(0.14, p.edge || 0))
-      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.08 : 0
-      const leagueBonus = isTopLeague(p) ? 0.14 : 0
+      const edge = Math.max(-0.008, Math.min(0.14, p.edge || 0))
+      const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.11 : 0
+      const ofiBonus = p.ofiVersion ? 0.05 : 0
+      const leagueBonus = isTopLeague(p) ? 0.16 : 0
       const stability = getRolloverStabilityBonus(p, config.preferredMarkets)
       const dist = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.16, idealLegOdds)))
       const fitBonus = Math.max(0, 1 - dist / 0.68) * (target >= 4 ? 0.22 : 0.14)
-      return prob * 0.72 + edge * 1.05 + formBonus + leagueBonus + stability + fitBonus
+      return prob * 0.72 + edge * 1.1 + formBonus + ofiBonus + leagueBonus + stability + fitBonus
     }
 
     const rankedEvents = [...byEvent.values()]
@@ -369,19 +377,28 @@ function buildRolloverDailySlip(
     return picked
   }
 
-  // Strict OFI Safety Guard: NEVER dip into coin-flip (45%) junk just to force high odds
-  let bestSlip = tryAssembleWithFloor(rp.minProb)
+  // Strict OFI Safety Guard: NEVER dip into coin-flip junk just to force high odds
+  let bestSlip = tryAssembleWithFloor(rp.minProb, false)
   let bestProd = bestSlip.reduce((a, p) => a * p.odds, 1)
 
   if (bestProd < target * 0.88) {
-    const hardSafeFloor = config.riskLevel === 'conservative' ? 0.68 : config.riskLevel === 'balanced' ? 0.61 : 0.56
+    const hardSafeFloor = config.riskLevel === 'conservative' ? 0.69 : config.riskLevel === 'balanced' ? 0.62 : 0.56
     if (hardSafeFloor < rp.minProb) {
-      const candidate = tryAssembleWithFloor(hardSafeFloor)
+      const candidate = tryAssembleWithFloor(hardSafeFloor, false)
       const prod = candidate.reduce((a, p) => a * p.odds, 1)
       if (prod > bestProd) {
         bestSlip = candidate
         bestProd = prod
       }
+    }
+  }
+
+  // If fresh non-excluded matches were insufficient, fall back to full slate cleanly
+  if ((bestSlip.length === 0 || bestProd < target * 0.80) && excludeEventIds.size > 0) {
+    const fullCandidate = tryAssembleWithFloor(rp.minProb, true)
+    const fullProd = fullCandidate.reduce((a, p) => a * p.odds, 1)
+    if (fullCandidate.length > 0 && fullProd > bestProd) {
+      bestSlip = fullCandidate
     }
   }
 
@@ -407,6 +424,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
   // Live Daily Feed States
   const [dailyPicks, setDailyPicks] = useState<DailySurePick[]>([])
+  const [rotatedEventIds, setRotatedEventIds] = useState<string[]>([])
   const [isLoadingPicks, setIsLoadingPicks] = useState(false)
   const [feedMessage, setFeedMessage] = useState<string | null>(null)
 
@@ -679,12 +697,16 @@ export function RolloverPanel({ onSendToAudit }: Props) {
   )
 
   const fetchTodayRolloverPicks = useCallback(
-    async (cfg: RolloverConfig, stateToUpdate?: ActiveRolloverState) => {
+    async (cfg: RolloverConfig, stateToUpdate?: ActiveRolloverState, rotateFresh = false) => {
       setIsLoadingPicks(true)
       setFeedMessage(null)
       setBookingCode(null)
       setBookingError(null)
       setVerificationReport(null)
+
+      const excludeSet = rotateFresh
+        ? new Set<string>([...rotatedEventIds, ...dailyPicks.map((p) => String(p.eventId))])
+        : new Set<string>()
 
       const fetchDuration = async (dur: string) => {
         const eps = import.meta.env.PROD
@@ -706,19 +728,23 @@ export function RolloverPanel({ onSendToAudit }: Props) {
         return []
       }
 
-      let built = buildRolloverDailySlip(await fetchDuration('today'), cfg)
+      let built = buildRolloverDailySlip(await fetchDuration('today'), cfg, excludeSet)
       let combined = built.reduce((a, p) => a * p.odds, 1)
 
       // Expand to today_tomorrow, then 3days if today's slate alone cannot hit the configured daily odds (e.g. 5x or 10x)
       for (const fallbackDur of ['today_tomorrow', '3days']) {
         if (built.length > 0 && combined >= cfg.dailyTargetOdds * 0.90) break
         const widerRaw = await fetchDuration(fallbackDur)
-        const widerBuilt = buildRolloverDailySlip(widerRaw, cfg)
+        const widerBuilt = buildRolloverDailySlip(widerRaw, cfg, excludeSet)
         const widerCombined = widerBuilt.reduce((a, p) => a * p.odds, 1)
         if (widerBuilt.length > 0 && (built.length === 0 || widerCombined > combined)) {
           built = widerBuilt
           combined = widerCombined
         }
+      }
+
+      if (rotateFresh && built.length > 0) {
+        setRotatedEventIds((prev) => [...new Set([...prev, ...dailyPicks.map((p) => String(p.eventId))])].slice(-18))
       }
 
       setDailyPicks(built)
@@ -743,7 +769,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       }
       setIsLoadingPicks(false)
     },
-    [rolloverState, persistState]
+    [rolloverState, persistState, rotatedEventIds, dailyPicks]
   )
 
   // Restore saved activeDaySlip for Day X and automatically verify match results,
@@ -1259,7 +1285,15 @@ export function RolloverPanel({ onSendToAudit }: Props) {
           <MetricTile tone="dark" label="Start Stake" value={`₦${cfg.initialStake.toLocaleString()}`} />
           <MetricTile tone="dark" label="Current Stake" value={<span className="text-[#dfff46]">₦{rolloverState.currentStake.toLocaleString()}</span>} />
           <MetricTile tone="dark" label="Daily Goal" value={`@${cfg.dailyTargetOdds.toFixed(2)}x`} />
-          <MetricTile tone="dark" label={`Day ${cfg.totalDays} Target`} value={`₦${targetDayProjection.toLocaleString()}`} />
+          <MetricTile
+            tone="dark"
+            label={`Day ${cfg.totalDays} Target`}
+            value={
+              targetDayProjection >= 1_000_000
+                ? `₦${(targetDayProjection / 1_000_000).toFixed(2)}M`
+                : `₦${targetDayProjection.toLocaleString()}`
+            }
+          />
         </div>
 
         {/* Stepper Bar */}
@@ -1400,7 +1434,16 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               <button
                 type="button"
                 disabled={isLoadingPicks}
-                onClick={() => fetchTodayRolloverPicks(cfg, rolloverState)}
+                onClick={() => fetchTodayRolloverPicks(cfg, rolloverState, true)}
+                className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-[#eef5f0] border border-[#dce4de] text-[#183b2d] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                title="Draw a fresh combination from different matches today"
+              >
+                Different Picks
+              </button>
+              <button
+                type="button"
+                disabled={isLoadingPicks}
+                onClick={() => fetchTodayRolloverPicks(cfg, rolloverState, false)}
                 className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-[#f4f8f5] border border-[#dce4de] text-[#33463c] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Sync Slate

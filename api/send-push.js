@@ -1,4 +1,7 @@
 import { loadAdminApp } from './_lib/firebase-admin-app.js'
+import { escapeHtml, sendTelegramMessage } from './_lib/telegram-client.js'
+
+const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.netlify.app').replace(/\/$/, '')
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -96,6 +99,7 @@ export default async function handler(req, res) {
     let failureCount = 0
     const staleTokens = []
     const deviceTokens = [...tokenSet]
+    const fullUrl = url.startsWith('http') ? url : `${SITE_ORIGIN}${url.startsWith('/') ? '' : '/'}${url}`
     const messaging = getMessaging(app)
 
     for (let index = 0; index < deviceTokens.length; index += 500) {
@@ -112,7 +116,7 @@ export default async function handler(req, res) {
             title,
             body: message,
             icon: '/logo.png',
-            clickAction: url,
+            clickAction: fullUrl,
           },
         },
         apns: {
@@ -141,12 +145,12 @@ export default async function handler(req, res) {
             tag: broadcastId,
             renotify: true,
           },
-          fcmOptions: { link: url },
+          fcmOptions: { link: fullUrl },
         },
         data: {
           title,
           message,
-          url,
+          url: fullUrl,
           broadcastId,
         },
       })
@@ -172,16 +176,43 @@ export default async function handler(req, res) {
       )
     }
 
+    // Also mirror push broadcast to Telegram channel & opted-in /alerts subscribers
+    let telegramSentCount = 0
+    if (process.env.TELEGRAM_BOT_TOKEN) {
+      const tgChatTargets = new Set()
+      if (process.env.TELEGRAM_CHANNEL_ID) tgChatTargets.add(String(process.env.TELEGRAM_CHANNEL_ID).trim())
+      const tgSnap = await db.collection('telegram_subscribers').where('active', '==', true).limit(100).get().catch(() => null)
+      if (tgSnap) {
+        tgSnap.forEach((d) => {
+          const cid = d.data()?.chatId || d.id
+          if (cid) tgChatTargets.add(String(cid))
+        })
+      }
+      if (tgChatTargets.size > 0) {
+        const tgHtml = `<b>📣 ${escapeHtml(title)}</b>\n\n${escapeHtml(message)}`
+        const tgMarkup = {
+          reply_markup: {
+            inline_keyboard: [[{ text: '🌐 Open Odds Factory', url: fullUrl }]],
+          },
+        }
+        const results = await Promise.all(
+          [...tgChatTargets].map((cid) => sendTelegramMessage(cid, tgHtml, tgMarkup).catch(() => ({ ok: false })))
+        )
+        telegramSentCount = results.filter((r) => r?.ok).length
+      }
+    }
+
     return res.status(200).json({
       success: true,
       broadcastedCount: successCount,
       failedCount: failureCount,
       prunedTokens: staleTokens.length,
+      telegramSentCount,
       inAppRecipientCount: filteredUsers.length,
       registeredDeviceCount: deviceTokens.length,
       title,
       message,
-      url,
+      url: fullUrl,
       sentAt: new Date().toISOString(),
     })
   } catch (err) {

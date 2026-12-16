@@ -5,7 +5,30 @@
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org'
 const BOOK_CACHE_TTL_MS = 15 * 60 * 1000
+const CHAT_HISTORY_TTL_MS = 6 * 60 * 60 * 1000
 const bookCache = new Map()
+const recentChatEvents = new Map()
+
+export function rememberChatEvents(chatId, eventIds = []) {
+  const key = String(chatId || '')
+  if (!key || !Array.isArray(eventIds) || eventIds.length === 0) return
+  const now = Date.now()
+  const prev = recentChatEvents.get(key)
+  const existing = prev && now - prev.ts < CHAT_HISTORY_TTL_MS ? prev.ids : []
+  const merged = [...existing, ...eventIds.map(String)].slice(-24)
+  recentChatEvents.set(key, { ts: now, ids: merged })
+}
+
+export function getRecentChatEvents(chatId) {
+  const key = String(chatId || '')
+  const entry = recentChatEvents.get(key)
+  if (!entry) return new Set()
+  if (Date.now() - entry.ts > CHAT_HISTORY_TTL_MS) {
+    recentChatEvents.delete(key)
+    return new Set()
+  }
+  return new Set(entry.ids)
+}
 
 export function escapeHtml(value = '') {
   return String(value ?? '')
@@ -137,61 +160,105 @@ export async function answerTelegramCallback(callbackQueryId, text = '', token =
   )
 }
 
+function scorePickForAssembly(p, { rolloverSafe = false } = {}) {
+  const prob = p.probability || 0.62
+  const edge = Math.max(-0.015, Math.min(0.16, p.edge || 0))
+  const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.11 : 0
+  const ofiBonus = p.ofiVersion ? 0.06 : 0
+  const leagueBonus = p.isTop10League ? 0.14 : 0
+  const fam = String(p.marketFamily || '').toLowerCase()
+  const mLow = String(p.market || '').toLowerCase()
+
+  let stability = 0
+  if (rolloverSafe) {
+    if (fam === 'double_chance' && (mLow.includes('1x') || mLow.includes('x2') || mLow.includes('home or draw') || mLow.includes('draw or away'))) stability += 0.14
+    else if (fam === 'early_payout' && mLow.includes('1up')) stability += 0.13
+    else if (mLow.includes('over 1.5 goals') || mLow.includes('asian over 2.0')) stability += 0.12
+    else if (fam === 'team_goals' && !mLow.includes('2.5')) stability += 0.10
+    else if (fam === 'handicap' && (mLow.includes('+1.5') || mLow.includes('dnb'))) stability += 0.10
+    else if (fam === 'cards' || fam === 'combos' || mLow.includes('over 2.5')) stability -= 0.16
+  }
+
+  return prob * 0.72 + edge * 1.1 + formBonus + ofiBonus + leagueBonus + stability
+}
+
 /**
- * Picks top distinct-fixture OFI selections targeting `targetOdds` with market diversity.
+ * Picks top distinct-fixture OFI selections targeting `targetOdds` with market diversity
+ * and optional rotation (`excludeEventIds`) so users can draw fresh matches from the day's slate.
  */
-export function assembleSlipNearTarget(picks = [], targetOdds = 2.0, { minProb = 0.62, maxLegs = 12 } = {}) {
+export function assembleSlipNearTarget(
+  picks = [],
+  targetOdds = 2.0,
+  { minProb = 0.64, maxLegs = 12, excludeEventIds = new Set(), rolloverSafe = false } = {}
+) {
   const safeTarget = Math.max(1.2, Math.min(2500, Number(targetOdds) || 2.0))
-  const candidates = (picks || []).filter(
-    (p) =>
-      p &&
-      p.eventId &&
-      p.marketId &&
-      p.outcomeId &&
-      !p.optaStats?.trapWarning &&
-      (p.probability || 0) >= minProb &&
-      (p.odds || 0) >= 1.16 &&
-      (p.odds || 0) <= (safeTarget >= 8 ? 2.55 : 2.1)
-  )
+  const maxSingleOdds = rolloverSafe ? (safeTarget >= 8 ? 2.15 : 1.72) : safeTarget >= 8 ? 2.55 : 2.1
 
-  const byEvent = new Map()
-  for (const p of candidates) {
-    if (!byEvent.has(p.eventId)) byEvent.set(p.eventId, [])
-    byEvent.get(p.eventId).push(p)
+  const filterPool = (ignoreExcluded) =>
+    (picks || []).filter((p) => {
+      if (!p || !p.eventId || !p.marketId || !p.outcomeId) return false
+      if (!ignoreExcluded && excludeEventIds.has(String(p.eventId))) return false
+      if (p.optaStats?.trapWarning) return false
+      const mLow = String(p.market || '').toLowerCase()
+      const fam = String(p.marketFamily || '').toLowerCase()
+      if (mLow === 'over 0.5 goals' || (mLow.includes('over 0.5') && !mLow.includes('1h') && !mLow.includes('2h') && String(p.marketId || '') === '18')) {
+        return false
+      }
+      if (typeof p.edge === 'number' && p.edge < (rolloverSafe ? -0.008 : -0.015)) return false
+      if ((p.probability || 0) < minProb) return false
+      if (rolloverSafe && (fam === 'cards' || fam === 'combos')) return false
+      if (rolloverSafe && fam === 'match_result' && (p.odds || 0) > 1.52) return false
+      return (p.odds || 0) >= 1.16 && (p.odds || 0) <= maxSingleOdds
+    })
+
+  const buildFrom = (candidates) => {
+    const byEvent = new Map()
+    for (const p of candidates) {
+      if (!byEvent.has(p.eventId)) byEvent.set(p.eventId, [])
+      byEvent.get(p.eventId).push(p)
+    }
+
+    const rankedGroups = [...byEvent.values()]
+      .map((group) => [...group].sort((a, b) => scorePickForAssembly(b, { rolloverSafe }) - scorePickForAssembly(a, { rolloverSafe })))
+      .sort((a, b) => scorePickForAssembly(b[0], { rolloverSafe }) - scorePickForAssembly(a[0], { rolloverSafe }))
+
+    const selected = []
+    const usedMarkets = new Map()
+    let combined = 1.0
+
+    for (const group of rankedGroups) {
+      if (selected.length >= maxLegs) break
+      if (combined >= safeTarget * 0.94 && selected.length >= (safeTarget <= 1.65 ? 1 : 2)) break
+
+      const chosen =
+        group.find((opt) => (usedMarkets.get(opt.marketFamily || 'other') || 0) < 1) ||
+        group.find((opt) => (usedMarkets.get(opt.marketFamily || 'other') || 0) < 2) ||
+        group[0]
+      selected.push(chosen)
+      const fam = chosen.marketFamily || 'other'
+      usedMarkets.set(fam, (usedMarkets.get(fam) || 0) + 1)
+      combined *= Number(chosen.odds || 1)
+    }
+
+    return {
+      legs: selected,
+      combinedOdds: Number(combined.toFixed(2)),
+      survivalPct: Number((selected.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)),
+    }
   }
 
-  const rankedGroups = [...byEvent.values()]
-    .map((group) =>
-      [...group].sort((a, b) => {
-        const sA = (a.probability || 0.6) * 0.72 + Math.max(0, a.edge || 0) + (a.isTop10League ? 0.1 : 0)
-        const sB = (b.probability || 0.6) * 0.72 + Math.max(0, b.edge || 0) + (b.isTop10League ? 0.1 : 0)
-        return sB - sA
-      })
-    )
-    .sort((a, b) => (b[0].probability || 0) - (a[0].probability || 0))
+  const freshCandidates = filterPool(false)
+  let result = buildFrom(freshCandidates)
 
-  const selected = []
-  const usedMarkets = new Map()
-  let combined = 1.0
-
-  for (const group of rankedGroups) {
-    if (selected.length >= maxLegs) break
-    if (combined >= safeTarget * 0.94 && selected.length >= (safeTarget <= 1.65 ? 1 : 2)) break
-
-    // Prefer a different market family if the top one appeared twice already
-    const chosen =
-      group.find((opt) => (usedMarkets.get(opt.marketFamily || 'other') || 0) < 2) || group[0]
-    selected.push(chosen)
-    const fam = chosen.marketFamily || 'other'
-    usedMarkets.set(fam, (usedMarkets.get(fam) || 0) + 1)
-    combined *= Number(chosen.odds || 1)
+  // If fresh unused matches weren't enough to hit target safely, blend with remaining pool
+  if ((result.legs.length === 0 || (safeTarget > 1.7 && result.combinedOdds < safeTarget * 0.82)) && excludeEventIds.size > 0) {
+    const fallbackResult = buildFrom(filterPool(true))
+    if (fallbackResult.legs.length > 0 && fallbackResult.combinedOdds > result.combinedOdds) {
+      result = fallbackResult
+    }
   }
 
-  return {
-    legs: selected,
-    combinedOdds: Number(combined.toFixed(2)),
-    survivalPct: Number((selected.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)),
-  }
+  return result
 }
 
 export function toBookSelection(pick = {}) {

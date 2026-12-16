@@ -2,6 +2,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { loadAdminApp } from '../_lib/firebase-admin-app.js'
 import { verifyRolloverLegsResults } from '../_lib/rollover-settlement.js'
+import { escapeHtml, sendTelegramMessage } from '../_lib/telegram-client.js'
+
+const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.netlify.app').replace(/\/$/, '')
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET
@@ -80,7 +83,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await db.collection('users').doc(userId).collection('notifications').add({
           title: 'Ticket Cashed!',
           message: `"${slip.name || 'Your Slip'}" cleared cleanly at @${Number(settlement.effectiveOdds || slip.combinedOdds || 1).toFixed(2)}x.`,
-          url: '/saved',
+          url: '/history',
           read: false,
           createdAt: FieldValue.serverTimestamp(),
         }).catch(() => {})
@@ -95,6 +98,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 title: 'Ticket Cashed!',
                 body: `"${slip.name || 'Saved Slip'}" won cleanly at @${Number(settlement.effectiveOdds || slip.combinedOdds || 1).toFixed(2)}x.`,
               },
+              webpush: {
+                fcmOptions: { link: `${SITE_ORIGIN}/history` },
+              },
               token: fcmToken,
             })
             notificationsSent++
@@ -108,7 +114,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           status: 'lost',
           settledAt: new Date().toISOString(),
         })
+
+        const lostLeg = (settlement.results || []).find((r: any) => r.status === 'lost')
+        const cutReason = lostLeg ? `${lostLeg.matchLabel} (${lostLeg.scoreText})` : 'One or more legs cut.'
+        await db.collection('users').doc(userId).collection('notifications').add({
+          title: 'Slip Settled — Cut',
+          message: `"${slip.name || 'Your Slip'}" did not clear (${cutReason}). Open Audit to review safer markets.`,
+          url: '/history',
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        }).catch(() => {})
       }
+    }
+
+    if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHANNEL_ID && (wonCount > 0 || lostCount > 0)) {
+      await sendTelegramMessage(
+        process.env.TELEGRAM_CHANNEL_ID,
+        `<b>📊 Daily Settlement Summary</b>\nChecked: <b>${processedCount}</b> slips\n✅ Won: <b>${wonCount}</b> · ❌ Cut: <b>${lostCount}</b>\n\n<a href="${escapeHtml(SITE_ORIGIN)}/history">View Full History</a>`
+      ).catch(() => {})
     }
 
     return res.status(200).json({

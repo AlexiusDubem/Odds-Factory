@@ -6,12 +6,15 @@
 import { callTelegramApi } from '../_lib/telegram-client.js'
 
 const BOT_COMMANDS = [
-  { command: 'picks', description: 'Top OFI-verified football picks for today' },
-  { command: 'rollover', description: 'Build & book a Rollover slip (e.g. /rollover 2)' },
-  { command: 'audit', description: 'Audit a SportyBet code (e.g. /audit XGJSW3)' },
-  { command: 'book', description: 'Build & book an acca near target odds (e.g. /book 5)' },
-  { command: 'ask', description: 'Ask the AI Analyst or paste matches to audit' },
-  { command: 'help', description: 'Show all Odds Factory bot commands' },
+  { command: 'start', description: 'Launch Odds Factory Bets AI menu' },
+  { command: 'picks', description: 'Top OFI picks across today or weekend slates' },
+  { command: 'safe', description: 'Ultra-safe banker slip (~1.8x, elite picks only)' },
+  { command: 'rollover', description: 'Build & rotate daily Rollover slip + SportyBet code' },
+  { command: 'book', description: 'Book by natural language (e.g. /book 100 odds goals, 1x2, dc)' },
+  { command: 'audit', description: 'Audit a SportyBet code & get a safer version' },
+  { command: 'ask', description: 'Ask AI Analyst or paste matches to audit/book' },
+  { command: 'alerts', description: 'Toggle automatic Telegram daily pick & push alerts' },
+  { command: 'help', description: 'Show all commands and smart prompt examples' },
 ]
 
 export default async function handler(req, res) {
