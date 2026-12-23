@@ -110,8 +110,7 @@ export const DashboardPanel = ({ }: Props) => {
             <span>{feedLabel}</span>
           </>
         }
-        title="Focused edge. Zero noise."
-        subtitle="OFI engine + live web news & stats across only 6 disciplined markets: 1X2, Over/Unders, Corners, 1X2 1UP/2UP, Double Chance, and 1H 1X2."
+        title="Today's Board"
         actions={
           <Link
             to="/builder"

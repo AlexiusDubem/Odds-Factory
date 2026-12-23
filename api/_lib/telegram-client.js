@@ -4,6 +4,7 @@
  */
 
 import { loadAdminApp } from './firebase-admin-app.js'
+import { isAllowedSportyMarketId } from './allowed-markets.js'
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org'
 const BOOK_CACHE_TTL_MS = 15 * 60 * 1000
@@ -264,10 +265,8 @@ function scorePickForAssembly(p, { rolloverSafe = false } = {}) {
   if (rolloverSafe) {
     if (fam === 'double_chance' && (mLow.includes('1x') || mLow.includes('x2') || mLow.includes('home or draw') || mLow.includes('draw or away'))) stability += 0.14
     else if (fam === 'early_payout' && mLow.includes('1up')) stability += 0.13
-    else if (mLow.includes('over 1.5 goals') || mLow.includes('asian over 2.0')) stability += 0.12
-    else if (fam === 'team_goals' && !mLow.includes('2.5')) stability += 0.10
-    else if (fam === 'handicap' && (mLow.includes('+1.5') || mLow.includes('dnb'))) stability += 0.10
-    else if (fam === 'cards' || fam === 'combos' || mLow.includes('over 2.5')) stability -= 0.16
+    else if (mLow.includes('over 1.5')) stability += 0.12
+    else if (mLow.includes('over 2.5')) stability -= 0.12
   }
 
   return prob * 0.72 + edge * 1.1 + formBonus + ofiBonus + leagueBonus + stability
@@ -288,6 +287,7 @@ export function assembleSlipNearTarget(
   const filterPool = (ignoreExcluded) =>
     (picks || []).filter((p) => {
       if (!p || !p.eventId || !p.marketId || !p.outcomeId) return false
+      if (!isAllowedSportyMarketId(p.marketId)) return false
       if (!ignoreExcluded && excludeEventIds.has(String(p.eventId))) return false
       if (p.optaStats?.trapWarning) return false
       const mLow = String(p.market || '').toLowerCase()
@@ -295,10 +295,9 @@ export function assembleSlipNearTarget(
       if (mLow === 'over 0.5 goals' || (mLow.includes('over 0.5') && !mLow.includes('1h') && !mLow.includes('2h') && String(p.marketId || '') === '18')) {
         return false
       }
-      if (typeof p.edge === 'number' && p.edge < (rolloverSafe ? -0.008 : -0.015)) return false
+      if (typeof p.edge === 'number' && p.edge < (rolloverSafe ? -0.015 : -0.035)) return false
       if ((p.probability || 0) < minProb) return false
-      if (rolloverSafe && (fam === 'cards' || fam === 'combos')) return false
-      if (rolloverSafe && fam === 'match_result' && (p.odds || 0) > 1.52) return false
+      if (rolloverSafe && fam === 'match_result' && (p.odds || 0) > 1.55) return false
       return (p.odds || 0) >= 1.16 && (p.odds || 0) <= maxSingleOdds
     })
 

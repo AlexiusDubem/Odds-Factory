@@ -233,39 +233,37 @@ function extractRequestedMarkets(text = '') {
   } else if (normalized.includes('over 0.5') || /\bo0\.?5\b/.test(normalized)) {
     addMarket('goals')
     exactMarketPhrase = 'Over 0.5'
-  } else if (/\b(over\s*goals|goals?\s*over|match\s*goals|total\s*goals|asian\s*over|multigoals|goals)\b/.test(normalized)) {
+  } else if (normalized.includes('under 2.5') || /\bu2\.?5\b/.test(normalized)) {
+    addMarket('goals')
+    exactMarketPhrase = 'Under 2.5'
+  } else if (normalized.includes('under 3.5') || /\bu3\.?5\b/.test(normalized)) {
+    addMarket('goals')
+    exactMarketPhrase = 'Under 3.5'
+  } else if (/\b(over|under|o\/u|goals?)\b/.test(normalized) && !normalized.includes('corner')) {
     addMarket('goals')
   }
 
-  if (normalized.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away)\b/.test(normalized)) {
+  if (normalized.includes('1h 1x2') || /\b(1st half|first half|half time|halftime|1h)\b/.test(normalized)) {
+    addMarket('halves')
+    strictMarketIds.push('60')
+  }
+  if (normalized.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away|away or draw)\b/.test(normalized)) {
     addMarket('double_chance')
     strictMarketIds.push('10')
   }
-  if (normalized.includes('1x2') || /\b(straight win|home win|away win|match result|full time result|win only|direct win)\b/.test(normalized)) {
+  if (
+    (normalized.includes('1x2') && !normalized.includes('1h 1x2')) ||
+    /\b(straight win|home win|away win|match result|full time result|win only|direct win)\b/.test(normalized)
+  ) {
     addMarket('match_result')
     strictMarketIds.push('1')
   }
-  if (normalized.includes('1up') || normalized.includes('2up') || normalized.includes('early payout') || normalized.includes('never down')) {
+  if (normalized.includes('1up') || normalized.includes('2up') || normalized.includes('1-up') || normalized.includes('2-up') || normalized.includes('early payout')) {
     addMarket('early_payout')
-  }
-  if (normalized.includes('btts') || /\b(gg|both teams to score|both score)\b/.test(normalized)) {
-    addMarket('btts')
-    strictMarketIds.push('29')
-  }
-  if (normalized.includes('team goal') || normalized.includes('home over') || normalized.includes('away over')) {
-    addMarket('team_goals')
   }
   if (normalized.includes('corner')) {
     addMarket('corners')
-  }
-  if (normalized.includes('card') || normalized.includes('booking')) {
-    addMarket('cards')
-  }
-  if (normalized.includes('handicap') || normalized.includes('dnb') || normalized.includes('draw no bet')) {
-    addMarket('handicap')
-  }
-  if (/\b(1st half|first half|2nd half|second half|halves|1h|2h)\b/.test(normalized)) {
-    addMarket('halves')
+    strictMarketIds.push('166')
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine|combo)\b/.test(normalized)
@@ -329,9 +327,9 @@ function heuristicParseIntent(message = '') {
     strictMarketsOnly,
     exactMarketPhrase,
     top10Only: /top\s*10|major\s*leagues?/i.test(lower),
-    riskProfile: lower.includes('safe') || lower.includes('banker') || lower.includes('rollover')
+    riskProfile: lower.includes('safe') || lower.includes('banker') || lower.includes('rollover') || lower.includes('low risk')
       ? 'safe'
-      : lower.includes('boom') || (parsedTargetOdds && parsedTargetOdds >= 30)
+      : lower.includes('risky') || lower.includes('boom') || lower.includes('high risk') || (parsedTargetOdds && parsedTargetOdds >= 30)
         ? 'booming'
         : 'balanced',
   }
@@ -878,8 +876,8 @@ Classify the user's latest message into ONE of 3 modes:
    - targetOdds (number|null — expand shorthand: "2k" = 2000, "1.5k" = 1500, "500 odds" = 500, "10x" = 10, "book 100" = 100)
    - numGames (number|null)
    - duration ("today"|"today_tomorrow"|"weekend"|"3days"|"1week")
-   - markets (array from ["ALL","early_payout","match_result","double_chance","goals","btts","halves","team_goals","corners","cards","handicap","combos","specials","shots"])
-   - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2/1*2 straight win only; ["10"] ONLY if strictly Double Chance only; ["29"] ONLY if strictly BTTS only; else [])
+   - markets (array from ["ALL","match_result","early_payout","double_chance","goals","corners","halves"] — ONLY these 6 markets are allowed in Odds Factory: 1X2, 1X2 1UP/2UP, Double Chance, Over/Unders, Corners, and 1H 1X2)
+   - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2 straight win only; ["10"] ONLY if strictly Double Chance only; ["60"] ONLY if strictly 1H 1X2 only; ["166"] ONLY if strictly Corners only; else [])
    - strictMarketsOnly (boolean)
    - top10Only (boolean — true if user specifically requests Top 10 / major leagues)
    - exactMarketPhrase (e.g. "Over 1.5" ONLY if user asked for an exact line like "over 1.5", else "" for generic "over goals")

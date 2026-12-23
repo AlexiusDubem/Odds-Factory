@@ -141,7 +141,7 @@ const WELCOME_MSG: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   text:
-    'Ask for any custom target (e.g. "Build a 2k weekend acca") or paste your matches and markets for live stats, risk flags, and a SportyBet code.',
+    'Ask for any slip (e.g. "5 odds safe today", "10 odds corners & 1X2") or paste matches / a booking code to audit.',
 }
 
 export function ChatAssistantPanel({ onSendToAudit }: Props) {
@@ -425,15 +425,15 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
             <span>AI Analyst</span>
           </>
         }
-        title="Custom Slips & Code Audit"
+        title="Analyst Workspace"
         actions={
           messages.length > 1 ? (
             <button
               type="button"
               onClick={() => setMessages([WELCOME_MSG])}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
+              className="h-9 px-3 rounded-[10px] bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
             >
-              New Chat
+              Reset
             </button>
           ) : null
         }
@@ -447,36 +447,38 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
             type="button"
             disabled={isSending}
             onClick={() => callChatApi(sp.text)}
-            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#eef5f0] border border-[#dce4de] text-[#183b2d] text-[11px] font-bold transition-colors cursor-pointer shadow-2xs disabled:opacity-50 shrink-0 inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-[10px] bg-white hover:bg-[#edf2ed] border border-[#dce2dc] text-[#123326] text-[11px] font-bold transition-colors cursor-pointer shadow-2xs disabled:opacity-50 shrink-0 inline-flex items-center gap-1.5"
           >
-            <UiIcon name={sp.icon} size={13} className="text-[#183b2d]" />
+            <UiIcon name={sp.icon} size={13} className="text-[#123326]" />
             <span>{sp.label}</span>
           </button>
         ))}
       </div>
 
-      {/* Chat Thread + Docked Composer */}
-      <div className="bg-white border border-[#dce4de] rounded-2xl shadow-xs flex flex-col overflow-hidden">
-        <div className="p-3.5 sm:p-4 space-y-4 min-h-[290px] max-h-[54vh] overflow-y-auto bg-[#fafcfa]">
+      {/* Analyst Feed + Sleek Docked Composer */}
+      <div className="bg-white border border-[#dce2dc] rounded-2xl shadow-[0_2px_10px_rgba(15,25,20,0.04)] flex flex-col overflow-hidden">
+        <div className="p-3.5 sm:p-5 space-y-3.5 min-h-[300px] max-h-[56vh] overflow-y-auto bg-[#f7f9f6]">
           {messages.map((msg) => {
             const riskyCount = msg.slip?.picks?.filter((p) => p.isRisky).length || 0
             return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} space-y-2`}
-              >
-                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
-                  {msg.role === 'user' ? 'You' : 'Odds Factory AI'}
-                </div>
-                <div
-                  className={`max-w-[94%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-[13px] leading-relaxed shadow-2xs ${
-                    msg.role === 'user'
-                      ? 'bg-[#183b2d] text-white font-medium rounded-tr-xs'
-                      : 'bg-white border border-[#dce7df] text-[#16201c] rounded-tl-xs'
-                  }`}
-                >
-                  <FormattedChatText text={msg.text} isUser={msg.role === 'user'} />
-                </div>
+              <div key={msg.id} className="space-y-2.5">
+                {msg.role === 'user' ? (
+                  <div className="flex justify-end">
+                    <div className="bg-[#123326] text-[#f5f8f5] rounded-xl px-3.5 py-2.5 text-xs sm:text-[13px] font-semibold max-w-[90%] sm:max-w-[78%] shadow-2xs">
+                      <FormattedChatText text={msg.text} isUser />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bg-white border border-[#dce2dc] rounded-xl p-3.5 sm:p-4 text-xs sm:text-[13px] text-[#0f1914] leading-relaxed shadow-2xs">
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#0e8a5c]" />
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#5d6e66]">
+                        OFI Analyst
+                      </span>
+                    </div>
+                    <FormattedChatText text={msg.text} isUser={false} />
+                  </div>
+                )}
 
                 {msg.slip && msg.slip.picks.length > 0 && (
                   <div className="w-full rounded-2xl border border-[#cde0d4] bg-white p-4 space-y-3 shadow-xs">
@@ -672,41 +674,40 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
           <div ref={endRef} />
         </div>
 
-        {/* Docked Input Composer */}
+        {/* Redesigned Input Composer (Icon-Only Send) */}
         <form
           onSubmit={(e) => {
             e.preventDefault()
             callChatApi(input)
           }}
-          className="border-t border-[#e3e9e5] bg-white p-2.5 flex items-end gap-2"
+          className="border-t border-[#dce2dc] bg-white p-3"
         >
-          <textarea
-            rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault()
-                callChatApi(input)
-              }
-            }}
-            placeholder='Ask e.g. "Build 10x only 1*2" or paste matches (Enter = new line, Ctrl+Enter = send)'
-            className="flex-1 bg-[#f7faf8] border border-[#e3e9e5] focus:border-[#183b2d] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#16201c] placeholder:text-zinc-400 focus:outline-none resize-none transition-colors"
-          />
-          <button
-            type="submit"
-            disabled={isSending || !input.trim()}
-            className="px-4 py-2.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5 shadow-2xs"
-          >
-            <UiIcon name="send" size={14} />
-            <span>Send</span>
-          </button>
+          <div className="flex items-end gap-2 bg-[#f5f7f4] border border-[#dce2dc] focus-within:border-[#123326] focus-within:bg-white rounded-2xl px-3.5 py-2 transition-colors">
+            <textarea
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  callChatApi(input)
+                }
+              }}
+              placeholder="Ask for picks, odds, or paste matches to audit…"
+              className="flex-1 bg-transparent py-1.5 text-xs sm:text-sm text-[#0f1914] placeholder:text-[#7c8b83] focus:outline-none resize-none max-h-28 leading-snug"
+            />
+            <button
+              type="submit"
+              aria-label="Send"
+              title="Send"
+              disabled={isSending || !input.trim()}
+              className="w-9 h-9 rounded-xl bg-[#123326] hover:bg-[#1a4735] text-[#dfff46] cursor-pointer disabled:opacity-40 shrink-0 flex items-center justify-center shadow-2xs transition-all active:scale-95"
+            >
+              <UiIcon name="send" size={15} />
+            </button>
+          </div>
         </form>
       </div>
-
-      <p className="text-[10px] text-[#71807a] text-center m-0 px-2">
-        Copy-trade probability analytics only — no outcome guaranteed.
-      </p>
 
       {inspectingTarget && (
         <MatchIntelligenceModal

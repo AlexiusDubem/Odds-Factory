@@ -39,15 +39,15 @@ const START_KEYBOARD = {
   inline_keyboard: [
     [
       { text: "🎯 Today's Picks", callback_data: 'cmd:picks:today' },
-      { text: '🛡️ Safe Bankers (1.8x)', callback_data: 'cmd:safe:1.8' },
+      { text: '🛡️ Safe (2 Odds)', callback_data: 'cmd:safe:2' },
     ],
     [
-      { text: '📈 2.0x Rollover', callback_data: 'cmd:rollover:2' },
-      { text: '⚡ Quick 5x Acca', callback_data: 'cmd:book:5' },
+      { text: '📈 Rollover (2 Odds)', callback_data: 'cmd:rollover:2' },
+      { text: '⚡ Medium (5 Odds)', callback_data: 'cmd:book:5' },
     ],
     [
-      { text: '🔔 Toggle Alerts', callback_data: 'cmd:alerts:toggle' },
-      { text: '🌐 Open Web App', url: SITE_URL },
+      { text: '🔔 Alerts', callback_data: 'cmd:alerts:toggle' },
+      { text: '🌐 Open App', url: SITE_URL },
     ],
   ],
 }
@@ -146,18 +146,19 @@ async function bookSelectionsList(selections = []) {
 
 async function handleHelp(chatId, fromUser = null, command = '/start') {
   const msg = [
-    '<b>Odds Factory Bets AI</b> — Live Football Intelligence',
+    '<b>ODDS FACTORY</b> · <i>6 Core Markets</i>',
+    '<code>1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2</code>',
+    '━━━━━━━━━━━━━━━━━━━━',
+    '<b>Commands</b>',
+    '• <code>/picks</code> — Top verified picks today',
+    '• <code>/safe 2</code> — Safe 2 odds ticket',
+    '• <code>/rollover 2</code> — Daily Rollover + booking code',
+    '• <code>/book 10 odds corners &amp; 1X2</code> — Custom request',
+    '• <code>/audit CODE</code> — Audit any SportyBet code',
+    '• <code>/ask ...</code> — Ask AI Analyst anything',
+    '• <code>/alerts</code> — Toggle daily Telegram alerts',
     '',
-    '<b>Commands:</b>',
-    '• /picks <i>[today|3days|weekend]</i> — Top verified picks today',
-    '• /safe <i>[odds]</i> — Ultra-safe bankers (~1.8x, elite picks only)',
-    '• /rollover <i>[odds]</i> — Build &amp; rotate Rollover slip + live code',
-    '• /book <i>&lt;request or odds&gt;</i> — Smart booking (e.g. <code>/book 100 odds over goals, 1x2, double chance</code>)',
-    '• /audit <i>&lt;CODE&gt;</i> — Audit any SportyBet code (or paste code directly)',
-    '• /ask <i>&lt;prompt&gt;</i> — Chat with AI Analyst or paste custom matches',
-    '• /alerts — Subscribe or unsubscribe from live Telegram push alerts',
-    '',
-    `Web App: <a href="${escapeHtml(SITE_URL)}">oddsfactorybetsai.netlify.app</a>`,
+    `🌐 <a href="${escapeHtml(SITE_URL)}">Open Odds Factory Web</a>`,
   ].join('\n')
   await sendTelegramMessage(chatId, msg, { reply_markup: START_KEYBOARD })
   await recordBotTelemetry({ chatId, fromUser, command })
@@ -190,15 +191,15 @@ async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
   }
 
   const lines = [
-    `<b>🎯 Top Live OFI Picks</b> (${escapeHtml(res.data.duration || duration)} · ${picks.length} scanned)`,
-    '',
+    `<b>🎯 TODAY'S TOP PICKS</b> (${picks.length} lines)`,
+    '━━━━━━━━━━━━━━━━━━━━',
   ]
   top.forEach((p, idx) => {
     const probPct = Math.round((p.probability || 0.65) * 100)
     lines.push(
       `<b>${idx + 1}. ${escapeHtml(p.matchLabel)}</b>`,
-      `   Pick: <b>${escapeHtml(p.market)}</b> @<b>${Number(p.odds).toFixed(2)}</b> (${probPct}% win chance)`,
-      `   <i>${escapeHtml(p.league)} · ${escapeHtml(p.kickoff || 'Upcoming')}</i>`
+      `   ▸ <b>${escapeHtml(p.market)}</b> @<b>${Number(p.odds).toFixed(2)}</b> · ${probPct}%`,
+      `   <i>${escapeHtml(p.league)} · ${escapeHtml(p.kickoff || 'Today')}</i>`
     )
   })
 
@@ -271,19 +272,16 @@ async function handleBuildAndBook(
 
   const booked = await bookSelectionsList(assembled.legs.map(toBookSelection))
   const lines = [
-    `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Safe Banker' ? '🛡️' : '⚡'} Odds Factory ${escapeHtml(modeLabel)} Slip</b>`,
-    `Combined Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit Chance: <b>${assembled.survivalPct}%</b>`,
-    ...(rolloverSafe && target >= 5
-      ? ['<i>Tip: 1.5x–2.5x daily goals carry much higher Rollover survival than 5x+ parlays.</i>']
-      : []),
-    '',
+    `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Safe Banker' ? '🛡️' : '⚡'} ${escapeHtml(modeLabel.toUpperCase())} SLIP</b>`,
+    `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit: <b>${assembled.survivalPct}%</b>`,
+    '━━━━━━━━━━━━━━━━━━━━',
   ]
 
   assembled.legs.forEach((p, idx) => {
     const pct = Math.round((p.probability || 0.65) * 100)
     lines.push(
-      `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b>`,
-      `   ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${pct}%)${p.league ? ` · <i>${escapeHtml(p.league)}</i>` : ''}`
+      `<b>${idx + 1}. ${escapeHtml(p.matchLabel)}</b>`,
+      `   ▸ ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${pct}%)${p.league ? ` · <i>${escapeHtml(p.league)}</i>` : ''}`
     )
   })
 
@@ -294,8 +292,9 @@ async function handleBuildAndBook(
   }
 
   const buttons = []
-  if (booked?.shareURL) {
-    buttons.push([{ text: `Open Code ${booked.shareCode} on SportyBet`, url: booked.shareURL }])
+  if (booked?.shareCode) {
+    const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+    buttons.push([{ text: `Open ${booked.shareCode} on SportyBet ↗`, url: openUrl }])
   }
   const nextCb = modeLabel === 'Safe Banker' ? `safenext:${target}` : `rollnext:${target}`
   buttons.push([{ text: '🔄 Fresh Different Matches', callback_data: nextCb }])

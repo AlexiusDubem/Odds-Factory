@@ -10,7 +10,7 @@ import {
   fetchEventMarketsWithOpta,
   type LiveMatchIntelligence,
 } from '../engine/geminiService'
-import { StatusPill, UiIcon } from './ui/PremiumPrimitives'
+import { UiIcon } from './ui/PremiumPrimitives'
 import { isAllowedMarket } from '../engine/allowedMarkets'
 
 interface Props {
@@ -163,43 +163,36 @@ export function MatchIntelligenceModal({
         className="bg-white border border-[#e3e9e5] rounded-2xl max-w-3xl w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 font-sans"
       >
         {/* ── Modal Header ────────────────────────────────────────────── */}
-        <div className="p-4 sm:p-5 border-b border-[#e3e9e5] flex items-start justify-between gap-3 bg-[#f8faf8] shrink-0">
-          <div className="space-y-1.5 min-w-0">
+        <div className="px-5 py-4 bg-[#123326] text-white flex items-start justify-between gap-3 shrink-0">
+          <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white border border-[#e3e9e5] text-[#33463c]">
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-white/10 border border-white/15 text-[#dfff46]">
                 {matchPick.league}
               </span>
-              <span className="text-[11px] font-mono text-[#71807a]">
+              <span className="text-[11px] font-mono text-[#bfd1c5]">
                 {matchPick.kickoff}
               </span>
               {isLoadingIntel || isLoadingMarkets ? (
-                <StatusPill variant="pending" icon="refresh">Syncing Stats…</StatusPill>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-amber-400/20 text-amber-200">Syncing…</span>
               ) : hasOptaData ? (
-                <StatusPill variant="verified" icon="check_circle">Data Verified</StatusPill>
-              ) : (
-                <StatusPill variant="risk" icon="warning">Limited Data</StatusPill>
-              )}
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-400/20 text-emerald-200">Verified</span>
+              ) : null}
             </div>
 
-            <h2 className="text-lg sm:text-xl font-extrabold text-[#16201c] tracking-tight truncate m-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight truncate m-0">
               {away ? (
                 <>
-                  {home} <span className="font-normal text-sm text-[#71807a]">vs</span> {away}
+                  {home} <span className="font-normal text-sm text-[#b4d4bd]">vs</span> {away}
                 </>
               ) : (
                 matchPick.matchLabel
               )}
             </h2>
-            {hasOptaData && (
-              <p className="text-[11px] text-[#53625b] font-medium m-0">
-                {physics.primaryGameDynamic}
-              </p>
-            )}
           </div>
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white hover:bg-zinc-100 border border-[#e3e9e5] text-[#71807a] hover:text-[#16201c] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
             aria-label="Close"
           >
             <UiIcon name="close" size={14} />
@@ -207,14 +200,14 @@ export function MatchIntelligenceModal({
         </div>
 
         {/* ── Tab Bar ─────────────────────────────────────────────────── */}
-        <div className="px-4 sm:px-5 py-2.5 border-b border-[#e3e9e5] bg-white flex items-center justify-between gap-2 flex-wrap">
+        <div className="px-4 sm:px-5 py-2.5 border-b border-[#eaeeea] bg-[#f8faf8] flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('intelligence')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+              className={`px-3 py-1.5 rounded-[10px] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                 activeTab === 'intelligence'
-                  ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
-                  : 'bg-[#f8faf8] text-[#33463c] border-[#e3e9e5] hover:bg-[#eef3f0]'
+                  ? 'bg-[#123326] text-[#dfff46] border-[#123326] shadow-xs'
+                  : 'bg-white text-[#33463c] border-[#dce2dc] hover:bg-[#edf2ed]'
               }`}
             >
               <UiIcon name="chart" size={13} />
@@ -222,14 +215,14 @@ export function MatchIntelligenceModal({
             </button>
             <button
               onClick={() => setActiveTab('booming')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+              className={`px-3 py-1.5 rounded-[10px] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
                 activeTab === 'booming'
-                  ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
-                  : 'bg-[#f8faf8] text-[#33463c] border-[#e3e9e5] hover:bg-[#eef3f0]'
+                  ? 'bg-[#123326] text-[#dfff46] border-[#123326] shadow-xs'
+                  : 'bg-white text-[#33463c] border-[#dce2dc] hover:bg-[#edf2ed]'
               }`}
             >
               <UiIcon name="swap" size={13} />
-              <span>Other Markets ({totalBoomingCount})</span>
+              <span>Swap Market ({totalBoomingCount})</span>
             </button>
           </div>
         </div>
@@ -564,13 +557,10 @@ export function MatchIntelligenceModal({
         </div>
 
         {/* ── Modal Footer ────────────────────────────────────────────── */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-[#e3e9e5] flex items-center justify-between bg-[#f8faf8]">
-          <span className="text-[11px] font-mono text-[#71807a]">
-            Odds Factory Match Engine · Match #{matchPick.eventId}
-          </span>
+        <div className="px-5 py-3 border-t border-[#eaeeea] flex items-center justify-end bg-[#f8faf8]">
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-[#183b2d] text-white text-xs font-bold cursor-pointer hover:bg-[#204a39]"
+            className="h-9 px-5 rounded-[10px] bg-[#123326] text-[#dfff46] text-xs font-extrabold cursor-pointer hover:bg-[#1a4735]"
           >
             Close
           </button>

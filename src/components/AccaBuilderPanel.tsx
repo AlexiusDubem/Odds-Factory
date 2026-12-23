@@ -122,6 +122,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   // ── User Selection Criteria ───────────────────────────────────────────────
   const [duration, setDuration] = useState<MatchDuration>('today')
+  const [recentPickKeys, setRecentPickKeys] = useState<Set<string>>(() => new Set())
   const [leagueScopeMode, setLeagueScopeMode] = useState<'top10' | 'all'>('top10')
   const [selectedCompetitions, setSelectedCompetitions] = useState<string[]>(['ALL'])
   const [selectedMarketFamilies, setSelectedMarketFamilies] = useState<string[]>(['ALL'])
@@ -665,6 +666,36 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           finalPicks = diverse
         }
       }
+
+      // Rotate away from recently shown pick+market pairs when an equally sure alternative exists
+      if (recentPickKeys.size > 0 && finalPicks.length > 0) {
+        finalPicks = finalPicks.map((p) => {
+          const key = `${p.eventId}:${p.marketId}:${p.outcomeId}:${p.specifier || ''}`
+          if (!recentPickKeys.has(key)) return p
+          const analysis = evaluatedFixtures.find((a) => a.fixtureId === p.eventId)
+          const freshAlt = (analysis?.qualifiedAlternatives || []).find((alt) => {
+            const altKey = `${p.eventId}:${alt.rawPick.marketId}:${alt.rawPick.outcomeId}:${alt.rawPick.specifier || ''}`
+            return !recentPickKeys.has(altKey) && alt.modelProbability >= risk.minProb * 0.96
+          })
+          if (!freshAlt) return p
+          return {
+            ...freshAlt.rawPick,
+            probability: freshAlt.modelProbability,
+            confidenceScore: Math.round(freshAlt.modelProbability * 100),
+            ev: freshAlt.ev,
+            edge: freshAlt.edge,
+            modelRationale: analysis?.reason || freshAlt.rawPick.modelRationale,
+          }
+        })
+      }
+
+      setRecentPickKeys((prev) => {
+        const next = new Set(prev)
+        for (const p of finalPicks) {
+          next.add(`${p.eventId}:${p.marketId}:${p.outcomeId}:${p.specifier || ''}`)
+        }
+        return next.size > 150 ? new Set(Array.from(next).slice(-90)) : next
+      })
 
       // Pre-compute AI evidence rationales before showing ticket
       if (finalPicks.length > 0) {

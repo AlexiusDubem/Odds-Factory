@@ -310,9 +310,9 @@ function OddsFactoryWorkspace() {
   const hour = now.getHours()
   const greetingTime = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
   const todayFormatted = now.toLocaleDateString('en-GB', {
-    weekday: 'long',
+    weekday: 'short',
     day: 'numeric',
-    month: 'long',
+    month: 'short',
   })
   const firstName = user.displayName?.split(' ')[0] || (user.email ? user.email.split('@')[0] : 'Punter')
   const initials = (user.displayName || user.email || 'OF')
@@ -480,23 +480,38 @@ function OddsFactoryWorkspace() {
         {/* Main Workspace Area */}
         <main className="main-content">
           <header className="top">
-            <div className="greeting">
-              <div className="eyebrow">{todayFormatted}</div>
-              <h1>Good {greetingTime}, {firstName}.</h1>
-            </div>
-            <div className="actions">
-              <NotificationCenter />
+            <div className="flex items-center gap-2.5 min-w-0">
+              {/* Unique Geometric Side-Nav Trigger (Mobile/Tablet) */}
               <button
-                onClick={() => navigate('/chat')}
-                className="h-9 px-3 rounded-[10px] border border-[#dce2dc] bg-white hover:bg-[#edf2ed] text-[#123326] font-bold text-xs cursor-pointer flex items-center gap-1.5 shadow-[0_1px_2px_rgba(15,25,20,0.04)] transition-colors"
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open navigation"
+                className="min-[861px]:hidden w-9 h-9 rounded-[10px] bg-[#123326] text-[#dfff46] flex items-center justify-center shrink-0 cursor-pointer shadow-xs active:scale-95 transition-transform"
               >
-                <UiIcon name="chat" size={15} className="text-[#0e8a5c]" />
-                <span className="hidden sm:inline">AI Analyst</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="8" height="8" rx="2.5" fill="currentColor" />
+                  <rect x="13" y="3" width="8" height="5" rx="2" fill="currentColor" fillOpacity="0.45" />
+                  <rect x="3" y="13" width="5" height="8" rx="2" fill="currentColor" fillOpacity="0.45" />
+                  <rect x="10" y="10" width="11" height="11" rx="3" stroke="currentColor" strokeWidth="2.2" />
+                </svg>
               </button>
-              <button onClick={() => navigate('/builder')} className="primary-btn">
-                <UiIcon name="sparkle" size={14} className="text-[#dfff46]" />
-                <span>Build Slip</span>
-              </button>
+
+              <div className="greeting min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="truncate">Good {greetingTime}, {firstName}</h1>
+                  <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-[#e8f5ec] border border-[#cbe3d2] font-mono text-[10px] font-bold text-[#123326]">
+                    {todayFormatted}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="actions shrink-0">
+              <div className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-white border border-[#dce2dc] text-[10px] font-mono font-bold text-[#123326]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#0e8a5c] animate-pulse" />
+                <span>OFI LIVE</span>
+              </div>
+              <NotificationCenter />
             </div>
           </header>
 
@@ -537,132 +552,112 @@ function OddsFactoryWorkspace() {
         </main>
       </div>
 
-      {/* ── Mobile Tab Navigation Bar (5 clean slots + More drawer) ──────── */}
-      <nav className="bottom-nav">
-        <NavLink
-          to="/dashboard"
-          onClick={() => setMobileMenuOpen(false)}
-          className={({ isActive }) => (isActive ? 'active' : '')}
-        >
-          <UiIcon name="overview" size={18} />
-          <span>Overview</span>
-        </NavLink>
-        <NavLink
-          to="/builder"
-          onClick={() => setMobileMenuOpen(false)}
-          className={({ isActive }) => (isActive ? 'active' : '')}
-        >
-          <UiIcon name="picks" size={18} />
-          <span>Picks</span>
-        </NavLink>
-        <NavLink
-          to="/rollover"
-          onClick={() => setMobileMenuOpen(false)}
-          className={({ isActive }) => (isActive ? 'active' : '')}
-        >
-          <UiIcon name="rollover" size={18} />
-          <span>Rollover</span>
-        </NavLink>
-        <NavLink
-          to="/chat"
-          onClick={() => setMobileMenuOpen(false)}
-          className={({ isActive }) => (isActive ? 'active' : '')}
-        >
-          <UiIcon name="chat" size={18} />
-          <span>Analyst</span>
-        </NavLink>
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen((v) => !v)}
-          className={
-            mobileMenuOpen || ['/audit', '/history', '/profile', '/control'].includes(location.pathname)
-              ? 'active'
-              : ''
-          }
-        >
-          <UiIcon name={mobileMenuOpen ? 'close' : 'menu'} size={18} />
-          <span>More</span>
-        </button>
-      </nav>
-
-      {/* Mobile "More" Quick Drawer */}
+      {/* ── Mobile Slide-Over Side Navigation Drawer ──────────────────────── */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px] sm:hidden"
+          className="fixed inset-0 z-50 bg-[#0f1914]/50 backdrop-blur-[2px] min-[861px]:hidden animate-in fade-in duration-150"
           onClick={() => setMobileMenuOpen(false)}
         >
-          <div
+          <aside
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-[74px] left-3 right-3 rounded-2xl bg-white border border-[#dce2dc] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+            className="w-[268px] max-w-[82vw] h-full bg-white border-r border-[#dce2dc] shadow-2xl flex flex-col p-4 animate-in slide-in-from-left duration-200"
           >
-            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
-              Workspace &amp; Account
+            <div className="flex items-center justify-between pb-4 border-b border-[#eaeeea]">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/logo.png"
+                  alt="Odds Factory"
+                  className="w-8 h-8 object-contain rounded-xl shadow-xs ring-1 ring-black/5"
+                />
+                <div className="leading-tight">
+                  <div className="text-sm font-extrabold text-[#0f1914]">Odds Factory</div>
+                  <div className="text-[9px] font-mono font-bold uppercase tracking-wider text-[#0e8a5c]">
+                    {todayFormatted}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation"
+                className="w-8 h-8 rounded-lg bg-[#f3f5f1] text-[#5d6e66] flex items-center justify-center cursor-pointer"
+              >
+                <UiIcon name="close" size={14} />
+              </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false)
-                  navigate('/audit')
-                }}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
-                  location.pathname === '/audit'
-                    ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
-                    : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
-                }`}
-              >
-                <UiIcon name="audit" size={16} />
-                <span>Audit Slip</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false)
-                  navigate('/history')
-                }}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
-                  location.pathname === '/history'
-                    ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
-                    : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
-                }`}
-              >
-                <UiIcon name="history" size={16} />
-                <span>History</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false)
-                  navigate('/profile')
-                }}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
-                  location.pathname === '/profile'
-                    ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
-                    : 'bg-[#f7faf8] text-[#16201c] border-[#dce4de]'
-                }`}
-              >
-                <UiIcon name="profile" size={16} />
-                <span>Profile</span>
-              </button>
+
+            <div className="nav mt-3 flex-1 overflow-y-auto">
+              <div className="nav-label">Workspace</div>
+              <NavLink to="/dashboard" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="overview" size={16} /></span>
+                Overview
+              </NavLink>
+              <NavLink to="/builder" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="picks" size={16} /></span>
+                Model Picks
+              </NavLink>
+              <NavLink to="/rollover" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="rollover" size={16} /></span>
+                Rollover
+              </NavLink>
+              <NavLink to="/audit" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="audit" size={16} /></span>
+                Audit Slip
+              </NavLink>
+              <NavLink to="/chat" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="chat" size={16} /></span>
+                AI Analyst
+              </NavLink>
+
+              <div className="nav-label">Library</div>
+              <NavLink to="/history" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="history" size={16} /></span>
+                History
+              </NavLink>
+              <NavLink to="/profile" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span className="icon-slot"><UiIcon name="profile" size={16} /></span>
+                Profile
+              </NavLink>
+
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false)
-                    navigate('/control')
-                  }}
-                  className={`p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-bold cursor-pointer ${
-                    location.pathname === '/control'
-                      ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d]'
-                      : 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                  }`}
-                >
-                  <UiIcon name="admin" size={16} />
-                  <span>Superadmin</span>
-                </button>
+                <>
+                  <div className="nav-label">System</div>
+                  <NavLink to="/control" onClick={() => setMobileMenuOpen(false)} className={({ isActive }) => (isActive ? 'active' : '')}>
+                    <span className="icon-slot"><UiIcon name="admin" size={16} className="text-emerald-600" /></span>
+                    Superadmin
+                  </NavLink>
+                </>
               )}
             </div>
-          </div>
+
+            <div className="side-footer">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="avatar shrink-0">{initials}</div>
+                <div className="min-w-0 truncate">
+                  <div className="truncate text-xs font-bold text-[#16201c] leading-tight">
+                    {user.displayName || user.email?.split('@')[0]}
+                  </div>
+                  <div className="text-[10px] text-[#8a9690] font-mono leading-tight">
+                    {isAdmin ? 'Superadmin' : 'Pro Member'}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  if (isFirebaseConfigured) {
+                    signOut(auth)
+                  } else {
+                    setUser(null)
+                  }
+                }}
+                title="Log out"
+                className="text-[#8a9690] hover:text-rose-600 transition-colors p-1.5 rounded-lg hover:bg-[#edf1eb] cursor-pointer shrink-0"
+              >
+                <UiIcon name="logout" size={15} />
+              </button>
+            </div>
+          </aside>
         </div>
       )}
 
