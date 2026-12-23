@@ -33,7 +33,7 @@ import {
   toBookSelection,
 } from '../_lib/telegram-client.js'
 
-const SITE_URL = process.env.URL || 'https://oddsfactorybetsai.netlify.app'
+const SITE_URL = process.env.URL || 'https://oddsfactorybetsai.vercel.app'
 
 const START_KEYBOARD = {
   inline_keyboard: [

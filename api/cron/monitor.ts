@@ -4,7 +4,7 @@ import { loadAdminApp } from '../_lib/firebase-admin-app.js'
 import { verifyRolloverLegsResults } from '../_lib/rollover-settlement.js'
 import { escapeHtml, sendTelegramMessage } from '../_lib/telegram-client.js'
 
-const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.netlify.app').replace(/\/$/, '')
+const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.vercel.app').replace(/\/$/, '')
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const cronSecret = process.env.CRON_SECRET

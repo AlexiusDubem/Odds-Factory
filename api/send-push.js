@@ -1,7 +1,7 @@
 import { loadAdminApp, verifyFirebaseIdToken } from './_lib/firebase-admin-app.js'
 import { escapeHtml, sendTelegramMessage } from './_lib/telegram-client.js'
 
-const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.netlify.app').replace(/\/$/, '')
+const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.vercel.app').replace(/\/$/, '')
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {

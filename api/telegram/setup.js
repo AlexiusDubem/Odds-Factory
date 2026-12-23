@@ -27,7 +27,7 @@ export default async function handler(req, res) {
     return res.status(400).json({
       ok: false,
       error: 'TELEGRAM_BOT_TOKEN is not set in environment variables yet.',
-      nextStep: 'Create a bot with @BotFather on Telegram, add TELEGRAM_BOT_TOKEN in Netlify Site configuration -> Environment variables, redeploy, then hit this endpoint again.',
+      nextStep: 'Create a bot with @BotFather on Telegram, add TELEGRAM_BOT_TOKEN in Vercel Project Settings -> Environment Variables, redeploy, then hit this endpoint again.',
     })
   }
 
@@ -51,7 +51,7 @@ export default async function handler(req, res) {
       ? String(req.query.baseUrl).replace(/\/+$/, '')
       : host && !host.includes('localhost')
         ? `${proto}://${host}`
-        : String(process.env.URL || 'https://oddsfactorybetsai.netlify.app').replace(/\/+$/, '')
+        : String(process.env.URL || 'https://oddsfactorybetsai.vercel.app').replace(/\/+$/, '')
 
   const webhookUrl = `${baseUrl}/api/telegram/webhook`
   const setWebhookPayload = {
