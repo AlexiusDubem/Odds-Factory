@@ -1,4 +1,15 @@
 {
+  "headers": [
+    {
+      "source": "/(index\\.html|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/sportybet/:match*",
