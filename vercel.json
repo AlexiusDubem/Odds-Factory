@@ -15,6 +15,14 @@
   ],
   "rewrites": [
     {
+      "source": "/api/telegram/setup",
+      "destination": "/api/telegram/webhook?__action=setup"
+    },
+    {
+      "source": "/api/telegram/stats",
+      "destination": "/api/telegram/webhook?__action=stats"
+    },
+    {
       "source": "/api/sportybet/:match*",
       "destination": "https://www.sportybet.com/api/ng/:match*"
     },

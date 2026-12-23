@@ -17,6 +17,7 @@ import evalLegsHandler from '../eval-legs.js'
 import bookHandler from '../book.js'
 import chatHandler from '../chat.js'
 import { loadAdminApp } from '../_lib/firebase-admin-app.js'
+import { handleTelegramSetup, handleTelegramStats } from '../_lib/telegram-admin.js'
 import {
   answerTelegramCallback,
   assembleSlipNearTarget,
@@ -570,6 +571,10 @@ async function handleBookingFromCache(chatId, cacheId, fromUser = null) {
 }
 
 export default async function handler(req, res) {
+  const action = String(req.query?.__action || '').toLowerCase()
+  if (action === 'setup') return handleTelegramSetup(req, res)
+  if (action === 'stats') return handleTelegramStats(req, res)
+
   if (req.method === 'GET') {
     return res.status(200).json({
       ok: true,
