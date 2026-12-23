@@ -20,17 +20,17 @@ export function TicketPreviewModal({ slip, onClose }: Props) {
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] border border-[#e4e9e3] font-sans"
       >
-        <div className="p-4 border-b border-[#e4e9e3] bg-[#fbfcf9] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="Odds Factory" className="w-7 h-7 object-contain rounded-lg shadow-2xs" />
-            <div>
-              <div className="eyebrow">Ticket Preview</div>
-              <h2 className="text-sm font-extrabold text-[#16201c] tracking-tight m-0">{slip.name}</h2>
+        <div className="p-4 bg-[#123326] text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img src="/logo.png" alt="Odds Factory" className="w-7 h-7 object-contain rounded-lg" />
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#dfff46]">Slip Preview</div>
+              <h2 className="text-sm font-extrabold text-white tracking-tight m-0 truncate">{slip.name}</h2>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white hover:bg-[#f4f6f2] border border-[#e4e9e3] text-[#71807a] hover:text-[#16201c] flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
           >
             <UiIcon name="close" size={14} />
           </button>

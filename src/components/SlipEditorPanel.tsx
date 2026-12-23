@@ -700,9 +700,9 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         <ToastContainer toasts={toasts} onDismiss={dismiss} />
         <div className="max-w-lg mx-auto my-6 text-center px-4 animate-in fade-in duration-200 space-y-5">
           <CompactBanner
-            eyebrow="Multi-Sport Slip Audit"
+            eyebrow="Slip Audit"
             title="Audit a SportyBet Code"
-            subtitle="Paste any booking code across all sports to inspect odds risk and swap weak legs."
+            subtitle="Paste a booking code to check risk and swap weak legs."
           />
 
           <form onSubmit={handleLoadBookingCode} className="bg-white border border-[#e3e9e5] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">

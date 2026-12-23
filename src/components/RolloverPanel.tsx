@@ -98,28 +98,28 @@ const RISK_PROFILES: Record<
   { label: string; minProb: number; minOdds: number; maxOdds: number; maxLegs: number; desc: string }
 > = {
   conservative: {
-    label: 'Conservative (Highest Probability)',
+    label: 'Safe',
     minProb: 0.74,
     minOdds: 1.15,
     maxOdds: 1.52,
     maxLegs: 5,
-    desc: 'Targets the lowest-variance verified lines (~74%+ est. probability: 1X/X2 favorites, 1UP, Over 1.5, Team Over 0.5).',
+    desc: '',
   },
   balanced: {
-    label: 'Balanced Copy-Trade',
+    label: 'Medium',
     minProb: 0.62,
     minOdds: 1.18,
     maxOdds: 1.95,
     maxLegs: 8,
-    desc: 'Balances strong probability (~62%+) and steady odds across multiple fixtures to hit your daily odds goal cleanly.',
+    desc: '',
   },
   aggressive: {
-    label: 'Higher-Yield Daily Target',
+    label: 'Risky',
     minProb: 0.52,
     minOdds: 1.28,
     maxOdds: 2.55,
     maxLegs: 10,
-    desc: 'Allows higher individual leg odds (~52%+ est. prob) for faster 3x–15x daily compounding.',
+    desc: '',
   },
 }
 
@@ -1121,25 +1121,20 @@ export function RolloverPanel({ onSendToAudit }: Props) {
             </div>
           </div>
 
-          {/* Compounding Math Preview */}
-          <div className="p-4 rounded-2xl bg-[#f3f8f4] border border-[#d2e2d7] flex items-center justify-between flex-wrap gap-3">
-            <div>
-              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#4f6458]">
-                Compounding Trajectory Preview
-              </div>
-              <div className="text-sm font-extrabold text-[#16201c]">
-                Day 1: ₦{Number(initialStake || 0).toLocaleString()} → Day {totalDays}:{' '}
-                <span className="text-[#183b2d]">₦{formProjectedFinal.toLocaleString()}</span>
-              </div>
+          {/* Projected Total */}
+          <div className="p-3.5 rounded-xl bg-[#f3f8f4] border border-[#d2e2d7] flex items-center justify-between flex-wrap gap-2">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#4f6458]">
+              Projected Total
             </div>
-            <div className="text-[11px] text-[#4f6458] max-w-sm leading-snug">
-              Projection assumes every day settles as a win. A single losing day forfeits that run&apos;s rollover stake.
+            <div className="text-sm font-extrabold text-[#0f1914] tabular-nums">
+              Day 1: ₦{Number(initialStake || 0).toLocaleString()} → Day {totalDays}:{' '}
+              <span className="text-[#123326]">₦{formProjectedFinal.toLocaleString()}</span>
             </div>
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-bold text-[#16201c] block">5. Risk Profile</label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label className="text-xs font-bold text-[#16201c] block">5. Risk</label>
+            <div className="grid grid-cols-3 gap-2">
               {(['conservative', 'balanced', 'aggressive'] as RolloverRisk[]).map((rk) => {
                 const info = RISK_PROFILES[rk]
                 const active = riskLevel === rk
@@ -1148,14 +1143,13 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     key={rk}
                     type="button"
                     onClick={() => setRiskLevel(rk)}
-                    className={`p-3 rounded-xl border text-left space-y-0.5 cursor-pointer transition-all ${
+                    className={`py-2.5 px-3 rounded-[10px] border text-center cursor-pointer transition-all font-extrabold text-xs sm:text-sm ${
                       active
-                        ? 'bg-[#eef6f0] border-[#183b2d] ring-1 ring-[#183b2d]'
-                        : 'bg-[#fafcfa] border-[#dce4de] hover:border-[#b7cbbd]'
+                        ? 'bg-[#123326] text-[#dfff46] border-[#123326] shadow-xs'
+                        : 'bg-[#f5f7f4] text-[#22332a] border-[#dce2dc] hover:bg-[#ebf0ea]'
                     }`}
                   >
-                    <div className="font-extrabold text-xs text-[#16201c]">{info.label}</div>
-                    <p className="text-[11px] text-[#52615b] leading-snug m-0">{info.desc}</p>
+                    {info.label}
                   </button>
                 )
               })}
@@ -1720,7 +1714,21 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       {/* Past Rollover History */}
       {rolloverState.pastRuns.length > 0 && (
         <section className="bg-white border border-[#dce4de] rounded-[20px] p-5 space-y-3 shadow-xs">
-          <h3 className="text-sm font-extrabold text-[#16201c] m-0">Previous Rollover Runs</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-[#16201c] m-0">Previous Rollover Runs</h3>
+            <button
+              type="button"
+              onClick={() => {
+                const updated = { ...rolloverState, pastRuns: [] }
+                setRolloverState(updated)
+                persistState(updated)
+              }}
+              className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+            >
+              <UiIcon name="trash" size={12} />
+              <span>Clear All</span>
+            </button>
+          </div>
           <div className="divide-y divide-[#eef2ee]">
             {rolloverState.pastRuns.map((run) => (
               <div key={run.id} className="py-2.5 flex items-center justify-between flex-wrap gap-2 text-xs">
@@ -1731,7 +1739,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     {run.daysCompleted}/{run.totalDays} days
                   </span>
                 </div>
-                <div className="flex items-center gap-3 font-mono">
+                <div className="flex items-center gap-2.5 font-mono">
                   <span className="text-zinc-600">
                     ₦{run.initialStake.toLocaleString()} → <strong>₦{run.finalBankroll.toLocaleString()}</strong>
                   </span>
@@ -1742,6 +1750,21 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                   >
                     {run.outcome}
                   </span>
+                  <button
+                    type="button"
+                    title="Delete this past run"
+                    onClick={() => {
+                      const updated = {
+                        ...rolloverState,
+                        pastRuns: rolloverState.pastRuns.filter((r) => r.id !== run.id),
+                      }
+                      setRolloverState(updated)
+                      persistState(updated)
+                    }}
+                    className="p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
+                  >
+                    <UiIcon name="trash" size={13} />
+                  </button>
                 </div>
               </div>
             ))}

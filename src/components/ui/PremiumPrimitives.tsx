@@ -300,27 +300,27 @@ export function CompactBanner({
   meta?: React.ReactNode
 }) {
   return (
-    <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#163629] via-[#183b2d] to-[#11291f] text-white p-4 sm:p-5 border border-[#2a5442] shadow-xs">
+    <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#123326] via-[#173f30] to-[#0d261c] text-white p-5 sm:p-6 border border-[#22503e] shadow-[0_6px_24px_rgba(15,25,20,0.12)]">
       <div
-        className="absolute -right-24 -top-24 w-64 h-64 rounded-full border-[44px] border-[#dfff46]/10 pointer-events-none"
+        className="absolute -right-16 -top-16 w-72 h-72 rounded-full bg-[radial-gradient(circle,rgba(223,255,70,0.14)_0%,rgba(223,255,70,0)_70%)] pointer-events-none"
         aria-hidden="true"
       />
-      <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-1 min-w-0">
+      <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
           {eyebrow && (
-            <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dfff46] flex items-center gap-1.5 flex-wrap">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/8 border border-white/12 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dfff46] flex-wrap">
               {eyebrow}
             </div>
           )}
-          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white m-0 leading-snug">
+          <h2 className="text-xl sm:text-2xl font-extrabold tracking-[-0.03em] text-white m-0 leading-tight">
             {title}
           </h2>
           {subtitle && (
-            <p className="text-[11px] sm:text-xs text-[#c7d8cc] m-0 leading-snug max-w-xl">
+            <p className="text-xs sm:text-[13px] text-[#bfd1c5] m-0 leading-relaxed max-w-xl">
               {subtitle}
             </p>
           )}
-          {meta && <div className="pt-0.5">{meta}</div>}
+          {meta && <div className="pt-1">{meta}</div>}
         </div>
         {actions && (
           <div className="flex items-center gap-2 flex-wrap shrink-0">{actions}</div>
@@ -344,34 +344,34 @@ export function MetricTile({
   const isDark = tone === 'dark'
   return (
     <div
-      className={`rounded-xl p-3 border ${
+      className={`rounded-2xl p-3.5 sm:p-4 border transition-shadow duration-150 ${
         isDark
           ? 'bg-white/10 border-white/15 text-white'
-          : 'bg-white border-[#e3e9e5] text-[#16201c] shadow-2xs'
+          : 'bg-white border-[#dce2dc] text-[#0f1914] shadow-[0_1px_3px_rgba(15,25,20,0.04)] hover:shadow-[0_4px_12px_rgba(15,25,20,0.06)]'
       }`}
     >
       <div
-        className={`text-[10px] font-mono font-bold uppercase tracking-wider truncate ${
-          isDark ? 'text-[#b4d4bd]' : 'text-[#7f8e86]'
+        className={`text-[10px] font-mono font-semibold uppercase tracking-[0.08em] truncate ${
+          isDark ? 'text-[#b4d4bd]' : 'text-[#6a7a72]'
         }`}
       >
         {label}
       </div>
       <div
-        className={`text-base sm:text-lg font-extrabold font-mono leading-tight mt-0.5 truncate ${
+        className={`text-lg sm:text-2xl font-extrabold font-mono tabular-nums tracking-tight leading-tight mt-1 truncate ${
           tone === 'accent'
             ? 'text-[#dfff46]'
             : tone === 'emerald'
-            ? 'text-[#15966a]'
+            ? 'text-[#0e8a5c]'
             : isDark
             ? 'text-white'
-            : 'text-[#16201c]'
+            : 'text-[#0f1914]'
         }`}
       >
         {value}
       </div>
       {hint && (
-        <div className={`text-[10px] mt-0.5 truncate ${isDark ? 'text-[#b4d4bd]' : 'text-[#71807a]'}`}>
+        <div className={`text-[10px] mt-1 truncate ${isDark ? 'text-[#b4d4bd]' : 'text-[#6a7a72]'}`}>
           {hint}
         </div>
       )}

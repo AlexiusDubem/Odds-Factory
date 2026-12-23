@@ -323,7 +323,7 @@ function OddsFactoryWorkspace() {
     .toUpperCase()
 
   return (
-    <div className="min-h-screen bg-[#f7f8f4] text-[#16201c]">
+    <div className="min-h-screen bg-[#f3f5f1] text-[#0f1914]">
       {/* ── Active Broadcast Announcement Banner ──────────────────────────── */}
       {activeBroadcast && (
         <div className="bg-[#183b2d] text-white px-4 py-2.5 text-xs font-semibold border-b border-[#2d5543] shadow-sm animate-in fade-in duration-200">
@@ -394,9 +394,14 @@ function OddsFactoryWorkspace() {
             <img
               src="/logo.png"
               alt="Odds Factory"
-              className="w-7 h-7 object-contain rounded-lg shadow-2xs"
+              className="w-8 h-8 object-contain rounded-xl shadow-xs ring-1 ring-black/5"
             />
-            <span>Odds Factory</span>
+            <div className="min-w-0 leading-tight">
+              <div className="text-[15px] font-extrabold text-[#0f1914]">Odds Factory</div>
+              <div className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] text-[#0e8a5c]">
+                6 Core Markets
+              </div>
+            </div>
           </div>
 
           <div className="nav">
@@ -483,10 +488,10 @@ function OddsFactoryWorkspace() {
               <NotificationCenter />
               <button
                 onClick={() => navigate('/chat')}
-                className="px-2.5 py-2 rounded-lg border border-[#d6e0d9] bg-white hover:bg-[#eef5f0] text-[#183b2d] font-bold text-xs cursor-pointer flex items-center gap-1.5"
+                className="h-9 px-3 rounded-[10px] border border-[#dce2dc] bg-white hover:bg-[#edf2ed] text-[#123326] font-bold text-xs cursor-pointer flex items-center gap-1.5 shadow-[0_1px_2px_rgba(15,25,20,0.04)] transition-colors"
               >
-                <UiIcon name="chat" size={15} className="text-emerald-700" />
-                <span className="hidden sm:inline">AI Chat</span>
+                <UiIcon name="chat" size={15} className="text-[#0e8a5c]" />
+                <span className="hidden sm:inline">AI Analyst</span>
               </button>
               <button onClick={() => navigate('/builder')} className="primary-btn">
                 <UiIcon name="sparkle" size={14} className="text-[#dfff46]" />
@@ -588,7 +593,7 @@ function OddsFactoryWorkspace() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-[120px] left-3 right-3 rounded-2xl bg-white border border-[#dce4de] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+            className="absolute bottom-[74px] left-3 right-3 rounded-2xl bg-white border border-[#dce2dc] shadow-xl p-3 space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
           >
             <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#64786c] px-1">
               Workspace &amp; Account

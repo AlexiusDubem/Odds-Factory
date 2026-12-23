@@ -18,6 +18,7 @@ import {
   type FixtureAnalysisResult,
   type TargetOddsAssemblyResult
 } from '../engine/fixtureAnalyzer'
+import { explainMarketInPlainEnglish } from '../engine/allowedMarkets'
 import { batchGenerateEvidenceRationales } from '../engine/geminiService'
 import { PunterKycModal, DEFAULT_PUNTER_DNA, type PunterDna } from './PunterKycModal'
 import { CompactBanner, StatusPill, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
@@ -46,8 +47,8 @@ export interface RiskConfig {
 
 export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
   1: {
-    label: 'Conservative',
-    tag: 'CORE MODEL',
+    label: 'Safe',
+    tag: 'SAFE',
     icon: 'shield_check',
     color: 'text-emerald-700',
     badgeBg: 'bg-emerald-50',
@@ -57,11 +58,11 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.18,
     maxOdds: 1.58,
     minProb: 0.63,
-    desc: 'High Conviction: Double Chance 1X/X2, Over 1.5 Goals, 1UP/2UP, Team Goals & Corners.',
+    desc: '',
   },
   2: {
-    label: 'Balanced Play',
-    tag: 'STEADY ACCA',
+    label: 'Medium',
+    tag: 'MEDIUM',
     icon: 'scale',
     color: 'text-blue-700',
     badgeBg: 'bg-blue-50',
@@ -71,11 +72,11 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.28,
     maxOdds: 1.95,
     minProb: 0.52,
-    desc: '1X2 Wins, Over 2.5 Goals, BTTS (GG), Corners, Cards & Team Goals.',
+    desc: '',
   },
   3: {
-    label: 'High Reward',
-    tag: 'MAX MULTIPLIER',
+    label: 'Risky',
+    tag: 'RISKY',
     icon: 'flame',
     color: 'text-amber-700',
     badgeBg: 'bg-amber-50',
@@ -85,7 +86,7 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minOdds: 1.65,
     maxOdds: 2.95,
     minProb: 0.42,
-    desc: 'High-multiplier plays: Straight Win + Over 2.5, Corners Over 9.5, Combos & Big-Odds Specials.',
+    desc: '',
   },
 }
 
@@ -120,7 +121,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }, [])
 
   // ── User Selection Criteria ───────────────────────────────────────────────
-  const [duration, setDuration] = useState<MatchDuration>('today_tomorrow')
+  const [duration, setDuration] = useState<MatchDuration>('today')
   const [leagueScopeMode, setLeagueScopeMode] = useState<'top10' | 'all'>('top10')
   const [selectedCompetitions, setSelectedCompetitions] = useState<string[]>(['ALL'])
   const [selectedMarketFamilies, setSelectedMarketFamilies] = useState<string[]>(['ALL'])
@@ -934,30 +935,28 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         }
         title={
           <>
-            Odds Factory <span className="text-[#dfff46]">Punter Engine</span>
+            Model <span className="text-[#dfff46]">Picks</span>
           </>
         }
-        subtitle="OFI-trained Football picks backed by Club Elo, live xG, Firecrawl news & SportyBet booking."
         actions={
           <>
             <button
               type="button"
               onClick={() => setShowPunterKycModal(true)}
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="Configure your betting style DNA"
+              className="h-9 px-3 rounded-[10px] bg-white/10 hover:bg-white/15 text-white border border-white/20 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="Set your preferences"
             >
               <UiIcon name="dna" size={14} className="text-[#dfff46]" />
-              <span>DNA: {punterDna.targetProfile.toUpperCase()}</span>
+              <span>DNA</span>
             </button>
             <button
               type="button"
               onClick={handleSurpriseMe}
               disabled={isAnalyzing}
-              className="px-3.5 py-2 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center gap-1.5"
-              title="1-Click Balanced Copy-Trade Slip"
+              className="h-9 px-3.5 rounded-[10px] bg-[#dfff46] hover:bg-[#d2f23a] text-[#0f1914] font-black text-xs transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center gap-1.5"
             >
               <UiIcon name="dice" size={14} />
-              <span>Surprise Me</span>
+              <span>Quick Pick</span>
             </button>
           </>
         }
@@ -970,32 +969,31 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             <span className="w-6 h-6 rounded-lg bg-[#183b2d] text-[#dfff46] flex items-center justify-center">
               <UiIcon name="sliders" size={13} />
             </span>
-            <h3 className="text-sm font-extrabold text-[#16201c] tracking-tight m-0">
-              Ticket Parameters
+            <h3 className="text-sm font-extrabold text-[#0f1914] tracking-tight m-0">
+              Setup
             </h3>
           </div>
           <span className="text-[11px] font-mono text-zinc-500">
             {isLoadingLive
-              ? 'Scanning live lines…'
+              ? 'Loading…'
               : optaStatsMeta.verified > 0
-              ? `${optaStatsMeta.verified} verified games`
-              : 'Live feed ready'}
+              ? `${optaStatsMeta.verified} games`
+              : 'Ready'}
           </span>
         </div>
 
-        {/* 0. League Focus Selector (Top 10 Leagues First vs Global Discovery) */}
+        {/* 0. Leagues */}
         <div className="space-y-1.5">
           <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
-              <UiIcon name="trophy" size={14} className="text-[#183b2d]" />
-              <span>League Priority</span>
+              <UiIcon name="trophy" size={14} className="text-[#123326]" />
+              <span>Leagues</span>
             </span>
-            <span className="font-mono text-[10px] text-zinc-400 font-normal">Football only · Disambiguated by country</span>
           </label>
           <div className="flex items-center gap-1.5 flex-wrap">
             {([
-              { id: 'top10', label: 'Top 10 Leagues First', icon: 'crown' as SemanticIconName },
-              { id: 'all', label: 'All Leagues Worldwide', icon: 'globe' as SemanticIconName },
+              { id: 'top10', label: 'Top 10', icon: 'crown' as SemanticIconName },
+              { id: 'all', label: 'All Leagues', icon: 'globe' as SemanticIconName },
             ] as const).map((mode) => {
               const count = mode.id === 'top10'
                 ? new Set(allLivePicks.filter(p => p.isTop10League).map(p => p.eventId)).size
@@ -1248,81 +1246,70 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           )
         })()}
 
-        {/* 4. Ticket Strategy Mode */}
-        <div className="pt-2 border-t border-[#e3e9e5] space-y-2.5">
+        {/* 4. Target Odds / Games */}
+        <div className="pt-2.5 border-t border-[#e3e9e5] space-y-2.5">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="text-xs font-bold text-[#35483f] flex items-center gap-1.5">
-              <UiIcon name="crosshair" size={14} className="text-blue-600" />
-              <span>Target &amp; Strategy</span>
+              <UiIcon name="crosshair" size={14} className="text-[#123326]" />
+              <span>Target</span>
             </div>
-            <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-xl border border-zinc-200">
+            <div className="flex items-center gap-1 p-0.5 bg-[#f2f5f2] rounded-xl border border-[#dce2dc]">
               <button
                 type="button"
                 onClick={() => setUseTargetOdds(true)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
+                  useTargetOdds ? 'bg-white text-[#0f1914] shadow-2xs' : 'text-[#5d6e66] hover:text-[#0f1914]'
                 }`}
               >
-                Target Multiplier (~{targetOdds}x)
+                Odds
               </button>
               <button
                 type="button"
                 onClick={() => setUseTargetOdds(false)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  !useTargetOdds ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
+                  !useTargetOdds ? 'bg-white text-[#0f1914] shadow-2xs' : 'text-[#5d6e66] hover:text-[#0f1914]'
                 }`}
               >
-                Number of Games ({numGames} Legs)
+                Games
               </button>
             </div>
           </div>
 
           {useTargetOdds ? (
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {[
-                  { val: 2, label: '2x Double' },
-                  { val: 3, label: '3x Core' },
-                  { val: 5, label: '5x Solid' },
-                  { val: 10, label: '10x Standard' },
-                  { val: 20, label: '20x Boom' },
-                  { val: 50, label: '50x Mega' },
-                  { val: 100, label: '100x Longshot' },
-                ].map((m) => (
-                  <button
-                    key={m.val}
-                    type="button"
-                    onClick={() => {
-                      setTargetOdds(m.val)
-                      setCustomOddsInput(String(m.val))
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      targetOdds === m.val
-                        ? 'bg-[#183b2d] text-[#dfff46] border-[#183b2d] shadow-xs'
-                        : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#33463c] border-[#e3e9e5]'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-                <div className="flex items-center gap-1 bg-[#f8faf8] border border-[#e3e9e5] rounded-xl px-2.5 py-1">
-                  <span className="text-xs text-zinc-500 font-mono">Custom:</span>
-                  <input
-                    type="number"
-                    min="1.5"
-                    max="500"
-                    step="0.5"
-                    value={customOddsInput}
-                    onChange={(e) => {
-                      setCustomOddsInput(e.target.value)
-                      const parsed = parseFloat(e.target.value)
-                      if (!isNaN(parsed) && parsed >= 1.2) setTargetOdds(parsed)
-                    }}
-                    className="w-16 bg-transparent text-xs font-mono font-bold text-zinc-950 focus:outline-none"
-                    placeholder="e.g. 25"
-                  />
-                  <span className="text-xs font-mono font-bold text-zinc-400">x</span>
-                </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[2, 3, 4, 5, 10, 20, 50, 100].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => {
+                    setTargetOdds(val)
+                    setCustomOddsInput(String(val))
+                  }}
+                  className={`px-3 py-1.5 rounded-[10px] text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                    targetOdds === val
+                      ? 'bg-[#123326] text-[#dfff46] border-[#123326] shadow-xs'
+                      : 'bg-[#f5f7f4] hover:bg-[#ebf0ea] text-[#33463c] border-[#dce2dc]'
+                  }`}
+                >
+                  {val} odds
+                </button>
+              ))}
+              <div className="flex items-center gap-1.5 bg-white border border-[#dce2dc] focus-within:border-[#123326] rounded-[10px] px-2.5 py-1.5 transition-colors">
+                <input
+                  type="number"
+                  min="1.5"
+                  max="500"
+                  step="0.5"
+                  value={customOddsInput}
+                  onChange={(e) => {
+                    setCustomOddsInput(e.target.value)
+                    const parsed = parseFloat(e.target.value)
+                    if (!isNaN(parsed) && parsed >= 1.2) setTargetOdds(parsed)
+                  }}
+                  className="w-16 bg-transparent text-xs font-mono font-bold text-[#0f1914] focus:outline-none tabular-nums"
+                  placeholder="Custom"
+                />
+                <span className="text-[11px] font-mono font-semibold text-[#5d6e66]">odds</span>
               </div>
             </div>
           ) : (
@@ -1347,18 +1334,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           )}
         </div>
 
-        {/* 5. Risk Strategy Profiles */}
-        <div className="pt-2 border-t border-[#e3e9e5] space-y-2">
+        {/* 5. Risk Level */}
+        <div className="pt-2.5 border-t border-[#e3e9e5] space-y-2">
           <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
             <span className="flex items-center gap-1.5">
-              <UiIcon name="shield_check" size={14} className="text-[#183b2d]" />
-              <span>Risk Profile</span>
-            </span>
-            <span className="font-mono text-[10px] text-zinc-400 font-normal">
-              ~{currentRisk.minOdds.toFixed(2)}–{currentRisk.maxOdds.toFixed(2)}x / leg
+              <UiIcon name="shield_check" size={14} className="text-[#123326]" />
+              <span>Risk</span>
             </span>
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
             {([1, 2, 3] as RiskLevel[]).map((lvl) => {
               const r = RISK_CONFIG[lvl]
               const isSelected = riskLevel === lvl
@@ -1367,29 +1351,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   key={lvl}
                   type="button"
                   onClick={() => setRiskLevel(lvl)}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
+                  className={`py-2.5 px-3 rounded-[10px] border text-center transition-all cursor-pointer flex items-center justify-center gap-1.5 font-extrabold text-xs sm:text-sm ${
                     isSelected
-                      ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
-                      : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#22332a] border-[#e3e9e5]'
+                      ? 'bg-[#123326] text-[#dfff46] border-[#123326] shadow-xs'
+                      : 'bg-[#f5f7f4] hover:bg-[#ebf0ea] text-[#22332a] border-[#dce2dc]'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className={`text-[10px] font-mono font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                      isSelected ? 'bg-white/15 text-[#dfff46]' : 'bg-zinc-200 text-zinc-700'
-                    }`}>
-                      {r.tag}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      {isSelected && (
-                        <UiIcon name="check" size={12} className="text-[#dfff46]" />
-                      )}
-                      <UiIcon name={r.icon} size={15} className={isSelected ? 'text-[#dfff46]' : r.color} />
-                    </span>
-                  </div>
-                  <div className="font-extrabold text-sm">{r.label}</div>
-                  <p className={`text-[11px] leading-snug m-0 ${isSelected ? 'text-[#c7d8cc]' : 'text-zinc-500'}`}>
-                    {r.desc}
-                  </p>
+                  <UiIcon name={r.icon} size={15} className={isSelected ? 'text-[#dfff46]' : r.color} />
+                  <span>{r.label}</span>
                 </button>
               )
             })}
@@ -1483,18 +1452,17 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               type="button"
               onClick={handleSurpriseMe}
               disabled={isAnalyzing}
-              className="px-3.5 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-black text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-              title="1-Click Balanced Copy-Trade Slip"
+              className="px-3.5 py-2.5 rounded-[10px] bg-[#f2f5f2] hover:bg-[#e5ebe5] text-[#0f1914] font-extrabold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 shrink-0 border border-[#dce2dc]"
             >
               <UiIcon name="dice" size={15} />
-              <span>Surprise Me</span>
+              <span>Quick Pick</span>
             </button>
 
             <button
               type="button"
               onClick={handleRunAnalysisAndGenerate}
               disabled={isAnalyzing}
-              className="flex-1 sm:flex-initial px-6 py-2.5 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-extrabold text-xs sm:text-sm transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center justify-center gap-2"
+              className="flex-1 sm:flex-initial px-6 py-2.5 rounded-[10px] bg-[#123326] hover:bg-[#1a4735] text-[#dfff46] font-extrabold text-xs sm:text-sm transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center justify-center gap-2"
             >
               {isAnalyzing ? (
                 <>
@@ -1504,7 +1472,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               ) : (
                 <>
                   <UiIcon name="lightning" size={15} className="text-[#dfff46]" />
-                  <span>Generate Accumulator</span>
+                  <span>Build Slip</span>
                 </>
               )}
             </button>
@@ -1698,14 +1666,22 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     </div>
                   </div>
 
-                  {/* Concise Statistical Breakdown */}
-                  <div className="p-2.5 sm:p-3 rounded-xl bg-[#f8faf8] border border-[#e3e9e5] text-xs text-[#2b3a32] leading-snug space-y-1">
-                    <div>
-                      <span className="font-bold text-[#16201c] mr-1">Rationale:</span>
-                      {pick.modelRationale || 'Match profile and pricing support this pick.'}
+                  {/* Plain-English Market Explanation + Why It Was Picked */}
+                  <div className="p-3 rounded-xl bg-[#f5f8f5] border border-[#dce4de] text-xs text-[#22332a] leading-relaxed space-y-1.5">
+                    <div className="flex items-start gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-[#123326] text-[#dfff46] font-mono text-[9px] font-bold uppercase tracking-wider shrink-0 mt-0.5">
+                        How it wins
+                      </span>
+                      <span className="font-semibold text-[#0f1914]">
+                        {explainMarketInPlainEnglish(pick.market, pick.homeTeam, pick.awayTeam, pick.marketId, pick.marketName)}
+                      </span>
+                    </div>
+                    <div className="text-[#3d4f45] pt-1 border-t border-[#e3e9e5]">
+                      <span className="font-bold text-[#0f1914] mr-1">Why:</span>
+                      {pick.modelRationale || 'Backed by current form, stats, and odds.'}
                     </div>
                     {opta && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c] tabular-nums">
                         {opta.projectedTotalXg != null && (
                           <span>xG: <strong>{opta.projectedTotalXg}</strong></span>
                         )}

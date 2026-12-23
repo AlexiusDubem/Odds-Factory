@@ -121,14 +121,14 @@ const STARTER_PROMPTS: Array<{ label: string; icon: SemanticIconName; text: stri
     text: 'Build a 2k odds accumulator for the weekend',
   },
   {
-    label: '10x Conservative',
+    label: '10 odds Safe',
     icon: 'shield_check',
-    text: 'Give me 10 odds conservative Double Chance and 1UP football games today',
+    text: 'Give me 10 odds safe Double Chance and 1UP football games today',
   },
   {
-    label: '5x Strict 1X2',
+    label: '5 odds 1X2',
     icon: 'target',
-    text: 'Give me 5 odds only 1*2 straight wins across top leagues today',
+    text: 'Give me 5 odds only 1X2 straight wins across top leagues today',
   },
   {
     label: 'Audit & Book Code',

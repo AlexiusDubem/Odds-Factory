@@ -110,9 +110,41 @@ export const DashboardPanel = ({ }: Props) => {
             <span>{feedLabel}</span>
           </>
         }
-        title="Smart analytics. Cleaner slips."
-        subtitle="Calibrated OFI Football predictions, live web stats & news checks, and instant ticket auditing."
+        title="Focused edge. Zero noise."
+        subtitle="OFI engine + live web news & stats across only 6 disciplined markets: 1X2, Over/Unders, Corners, 1X2 1UP/2UP, Double Chance, and 1H 1X2."
+        actions={
+          <Link
+            to="/builder"
+            className="h-9 px-4 rounded-[10px] bg-[#dfff46] hover:bg-[#d2f23a] text-[#0f1914] font-extrabold text-xs inline-flex items-center gap-1.5 no-underline transition-colors shadow-xs"
+          >
+            <UiIcon name="sparkle" size={14} />
+            <span>Build Ticket</span>
+          </Link>
+        }
       />
+
+      {/* ── Quick Action Workspace Strip ─────────────────────────────────── */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+        {[
+          { to: '/builder', icon: 'picks' as const, title: 'Model Picks', desc: 'Build slips from 6 allowed markets' },
+          { to: '/rollover', icon: 'rollover' as const, title: 'Daily Rollover', desc: 'Compounding picks with direct SportyBet open' },
+          { to: '/audit', icon: 'audit' as const, title: 'Audit Slip', desc: 'Check any code with OFI + live news scraper' },
+        ].map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
+            className="group bg-white border border-[#dce2dc] hover:border-[#123326]/40 rounded-2xl p-3.5 flex items-center gap-3 no-underline transition-all shadow-[0_1px_2px_rgba(15,25,20,0.04)] hover:shadow-[0_4px_12px_rgba(15,25,20,0.07)]"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#e8f5ec] text-[#123326] group-hover:bg-[#123326] group-hover:text-[#dfff46] flex items-center justify-center shrink-0 transition-colors">
+              <UiIcon name={item.icon} size={17} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-extrabold text-[#0f1914] leading-tight truncate">{item.title}</div>
+              <div className="text-[11px] text-[#5d6e66] leading-snug truncate">{item.desc}</div>
+            </div>
+          </Link>
+        ))}
+      </section>
 
       {/* ── 3 Compact KPI Tiles ───────────────────────────────────────────── */}
       <section className="grid grid-cols-3 gap-2.5 sm:gap-3.5">

@@ -229,3 +229,98 @@ export function isAllowedMarket(
 
   return false
 }
+
+/**
+ * Plain-English layman explanation of what an allowed market means in simple terms.
+ * Shown ONLY when a pick is generated so every user immediately understands how it wins.
+ */
+export function explainMarketInPlainEnglish(
+  market: string = '',
+  homeTeam: string = 'Home',
+  awayTeam: string = 'Away',
+  marketId?: string | number | null,
+  marketName: string = ''
+): string {
+  const m = `${market}`.toLowerCase()
+  const name = `${marketName}`.toLowerCase()
+  const id = marketId !== undefined && marketId !== null ? String(marketId).trim() : ''
+  const h = homeTeam || 'Home'
+  const a = awayTeam || 'Away'
+
+  const picksAway = () =>
+    m.includes(a.toLowerCase()) || /\baway\b|\(2\)|^2$/.test(m)
+  const picksDraw = () =>
+    /\bdraw\b|\(x\)|^x$/.test(m)
+
+  // 1X2 1UP Early Payout
+  if (id === '60200' || m.includes('1up') || name.includes('1up')) {
+    const team = picksAway() ? a : h
+    return `Wins instantly if ${team} scores first and goes 1 goal ahead — even if they draw or lose later.`
+  }
+
+  // 1X2 2UP Early Payout
+  if (id === '60100' || m.includes('2up') || name.includes('2up')) {
+    const team = picksAway() ? a : h
+    return `Wins instantly if ${team} goes 2 goals ahead at any point — even if the game ends in a draw or loss.`
+  }
+
+  // 1H 1X2 (First Half Result)
+  if (id === '60' || name.includes('1st half') || name.includes('1h 1x2') || m.includes('1st half') || m.includes('1h ')) {
+    if (picksDraw()) return `First half only (0–45 mins): ${h} and ${a} must be tied at halftime.`
+    const team = picksAway() ? a : h
+    return `First half only (0–45 mins): ${team} must be leading at halftime.`
+  }
+
+  // Double Chance
+  if (id === '10' || name.includes('double chance') || m.includes('double chance')) {
+    if (m.includes('1x') || m.includes('home or draw') || m.includes('draw or home')) {
+      return `Wins if ${h} wins OR the match ends in a draw. Only loses if ${a} wins.`
+    }
+    if (m.includes('x2') || m.includes('away or draw') || m.includes('draw or away')) {
+      return `Wins if ${a} wins OR the match ends in a draw. Only loses if ${h} wins.`
+    }
+    if (m.includes('12') || m.includes('home or away')) {
+      return `Wins if either ${h} or ${a} wins. Only loses if the match ends in a draw.`
+    }
+    return `Covers two out of three match results so you have a safety cushion.`
+  }
+
+  // Corners Over/Under
+  if (id === '166' || name.includes('corner') || m.includes('corner')) {
+    const lineMatch = m.match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 8.5
+    const isUnder = m.includes('under')
+    if (isUnder) {
+      const maxNeeded = Math.floor(line)
+      return `Total corners from both teams must be ${maxNeeded} or fewer.`
+    }
+    const minNeeded = Math.floor(line) + 1
+    return `Needs ${minNeeded} or more total corners combined from both teams.`
+  }
+
+  // Full-Match Goals Over/Under
+  if (id === '18' || name.includes('over/under') || /\b(over|under)\s+\d/.test(m)) {
+    const lineMatch = m.match(/(\d+(?:\.\d+)?)/)
+    const line = lineMatch ? parseFloat(lineMatch[1]) : 1.5
+    const isUnder = m.includes('under')
+    if (Number.isInteger(line)) {
+      return isUnder
+        ? `Wins with fewer than ${line} goals. Full refund if there are exactly ${line} goals.`
+        : `Wins with ${line + 1}+ goals. Full refund if there are exactly ${line} goals.`
+    }
+    if (isUnder) {
+      return `Both teams combined must score ${Math.floor(line)} goals or fewer in 90 minutes.`
+    }
+    return `Needs ${Math.floor(line) + 1} or more total goals combined in 90 minutes.`
+  }
+
+  // 1X2 Full-Time
+  if (id === '1' || name.includes('1x2') || m.includes('straight win') || picksDraw()) {
+    if (picksDraw()) return `The match must end level (draw) after 90 minutes + stoppage time.`
+    const team = picksAway() ? a : h
+    return `${team} must win the match after 90 minutes + stoppage time.`
+  }
+
+  return `Pick wins if ${market} hits during the match.`
+}
+

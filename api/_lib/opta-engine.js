@@ -2155,24 +2155,24 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
     matchedPairs.push({ ev, fmMatch })
   }
 
-  // Pre-warm FotMob + ESPN standings tables concurrently with bounded 3s timeout
+  // Pre-warm FotMob + ESPN standings tables concurrently with bounded 3.5s timeout
   await Promise.race([
     Promise.all([
-      ...[...uniqueLeagueIds].slice(0, 40).map((lid) => getOptaLeagueData(lid).catch(() => null)),
-      ...[...uniqueEspnLeagueNames].slice(0, 18).map((ln) => getEspnStandings(ln).catch(() => [])),
+      ...[...uniqueLeagueIds].slice(0, 60).map((lid) => getOptaLeagueData(lid).catch(() => null)),
+      ...[...uniqueEspnLeagueNames].slice(0, 24).map((ln) => getEspnStandings(ln).catch(() => [])),
     ]),
-    new Promise((resolve) => setTimeout(resolve, 3000)),
+    new Promise((resolve) => setTimeout(resolve, 3500)),
   ])
 
-  // Pull detailed match insights/injuries/H2H + ESPN Last-5 form for top matched fixtures (hard 2.6s budget)
-  const batchSize = 10
+  // Pull detailed match insights/injuries/H2H + ESPN Last-5 form for top matched fixtures
+  const batchSize = 12
   const detailedTargets = matchedPairs
     .filter((p) => {
       if (p.fmMatch) return true
       const ln = (p.ev.leagueName || '').toLowerCase()
       return ESPN_LEAGUE_MAPPINGS.some((m) => m.keywords.some((k) => ln.includes(k)))
     })
-    .slice(0, Math.min(16, maxDetailedFixtures))
+    .slice(0, Math.min(48, maxDetailedFixtures))
 
   for (let i = 0; i < detailedTargets.length; i += batchSize) {
     if (Date.now() - startMs > 4800) break
@@ -2303,7 +2303,7 @@ export function scoreSportyOutcomeWithOpta(
   if (opta.flags?.lowScoringGrind && ((mIdStr === '18' && (specifier === 'total=2.5' || specifier === 'total=3')) || mIdStr === '29')) {
     return null
   }
-  const minEdgeAllowed = opta.isMarketConsensus ? -0.015 : -0.025
+  const minEdgeAllowed = opta.isMarketConsensus ? -0.045 : -0.03
   if (requirePositiveOpta && optaEval.edge < minEdgeAllowed) return null
   if (requirePositiveOpta && optaEval.blendedProb < 0.48) return null
 

@@ -405,10 +405,10 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
-      // Single ultra-fast market request per page (only 7 allowed market IDs)
+      // Single ultra-fast market request per page (only 7 allowed market IDs), up to 12 pages to gather all daily matches
       const p1CoreRes = await fetchChunk(CHUNK_CORE, queryTimeline, 1)
       const totalNum = Number(p1CoreRes?.totalNum || 0)
-      const totalPages = totalNum > 0 ? Math.min(6, Math.max(1, Math.ceil(totalNum / 60))) : 3
+      const totalPages = totalNum > 0 ? Math.min(12, Math.max(1, Math.ceil(totalNum / 60))) : 5
       const extraPages = []
       for (let pg = 2; pg <= totalPages; pg++) {
         extraPages.push(fetchChunk(CHUNK_CORE, queryTimeline, pg))
@@ -467,7 +467,7 @@ export default async function handler(req, res) {
         return { extractedPicks: [], verifiedCompCounts: new Map(), dynamicMarketMap: new Map(), verifiedCount: 0, skippedNoDataFixtures: 0 }
       }
       const daysAhead = Math.min(5, Math.max(2, Math.ceil(effectiveMaxHours / 24)))
-      const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 36)
+      const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 48)
 
       const extractedPicks = []
       const verifiedCompCounts = new Map()
@@ -475,14 +475,14 @@ export default async function handler(req, res) {
       let verifiedCount = 0
       let skippedNoDataFixtures = 0
 
-      // Batch pre-scrape only up to 6 unmatched non-OFI fixtures concurrently (2.4s cap) to prevent serial timeouts
+      // Batch pre-scrape up to 14 unmatched non-OFI fixtures concurrently (3.0s cap)
       const unmatchedForWeb = []
       const ofiFallbackMap = new Map()
       for (const job of jobs) {
         if (optaMap.has(job.eventId)) continue
         const ofiOnly = predictFixtureWithOFI(job.homeTeam, job.awayTeam, job.tournamentName)
         ofiFallbackMap.set(job.eventId, ofiOnly)
-        if (!ofiOnly?.knownClubsMatched && unmatchedForWeb.length < 6) {
+        if (!ofiOnly?.knownClubsMatched && unmatchedForWeb.length < 14) {
           unmatchedForWeb.push(job)
         }
       }
@@ -492,14 +492,14 @@ export default async function handler(req, res) {
           Promise.all(
             unmatchedForWeb.map(async (job) => {
               const ctx = await scrapePreMatchStatsFromWeb(job.homeTeam, job.awayTeam, job.tournamentName, {
-                timeoutMs: 2200,
+                timeoutMs: 2600,
                 includeNews: false,
                 allowFirecrawl: false,
               }).catch(() => null)
               if (ctx) webScrapeMap.set(job.eventId, ctx)
             })
           ),
-          new Promise((resolve) => setTimeout(resolve, 2500)),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
         ])
       }
 
@@ -775,7 +775,7 @@ function selectFeedPicks(picks = []) {
       if (chosen.length >= 12) break
     }
     for (const pick of group) {
-      if (chosen.length >= 12) break
+      if (chosen.length >= 10) break
       if (!chosenIds.has(pick.id)) {
         chosen.push(slimPick(pick))
         chosenIds.add(pick.id)
@@ -784,7 +784,7 @@ function selectFeedPicks(picks = []) {
     bestPerFixture.push(...chosen)
   }
   bestPerFixture.sort((a, b) => existingPickRank(b) - existingPickRank(a))
-  return bestPerFixture.slice(0, 720)
+  return bestPerFixture.slice(0, 1800)
 }
 
 function rebuildDiscoveredMarkets(picks = []) {

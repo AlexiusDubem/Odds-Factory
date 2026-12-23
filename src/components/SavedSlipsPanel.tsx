@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { collection, query, orderBy, onSnapshot, doc, deleteDoc } from 'firebase/firestore'
+import { useEffect, useRef, useState } from 'react'
+import { collection, query, orderBy, onSnapshot, doc, deleteDoc, writeBatch } from 'firebase/firestore'
 import { db, auth } from '../config/firebase'
 import type { Slip } from '../types'
 import { UiIcon } from './ui/PremiumPrimitives'
@@ -11,6 +11,11 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [bulkMode, setBulkMode] = useState(false)
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
+  const longPressTimerRef = useRef<number | null>(null)
+  const longPressTriggeredRef = useRef(false)
 
   useEffect(() => {
     if (!auth.currentUser) {
@@ -60,6 +65,63 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
       setConfirmDeleteId(null)
     } catch (err) {
       console.error(err)
+    } finally {
+      setIsDeleting(false)
+    }
+  }
+
+  const toggleSelectSlip = (slipId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(slipId)) next.delete(slipId)
+      else next.add(slipId)
+      if (next.size === 0) {
+        setBulkMode(false)
+        setConfirmBulkDelete(false)
+      }
+      return next
+    })
+  }
+
+  const startLongPress = (slipId: string) => {
+    longPressTriggeredRef.current = false
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current)
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true
+      setBulkMode(true)
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        next.add(slipId)
+        return next
+      })
+    }, 480)
+  }
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (!auth.currentUser || selectedIds.size === 0) return
+    setIsDeleting(true)
+    try {
+      const uid = auth.currentUser.uid
+      const ids = Array.from(selectedIds)
+      for (let i = 0; i < ids.length; i += 400) {
+        const batch = writeBatch(db)
+        for (const id of ids.slice(i, i + 400)) {
+          batch.delete(doc(db, 'users', uid, 'slips', id))
+        }
+        await batch.commit()
+      }
+      setSelectedIds(new Set())
+      setBulkMode(false)
+      setConfirmBulkDelete(false)
+    } catch (err) {
+      console.error('Bulk delete failed:', err)
     } finally {
       setIsDeleting(false)
     }
@@ -155,15 +217,96 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
         </p>
       </section>
 
-      {/* ── Section Title ───────────────────────────────────────────────── */}
-      <div className="flex items-baseline justify-between pt-2">
-        <h3 className="text-base font-extrabold tracking-[-0.5px] text-[#16201c]">
-          Recent tickets
-        </h3>
-        <span className="font-mono text-[10px] font-medium text-[#688177]">
-          {savedSlips.length} {savedSlips.length === 1 ? 'TICKET RECORDED' : 'TICKETS RECORDED'}
-        </span>
+      {/* ── Section Title & Bulk Controls ────────────────────────────────── */}
+      <div className="flex items-center justify-between flex-wrap gap-2 pt-2">
+        <div className="flex items-baseline gap-2.5">
+          <h3 className="text-base font-extrabold tracking-[-0.5px] text-[#16201c] m-0">
+            Recent tickets
+          </h3>
+          <span className="font-mono text-[10px] font-medium text-[#688177]">
+            {savedSlips.length} {savedSlips.length === 1 ? 'TICKET' : 'TICKETS'}
+          </span>
+        </div>
+
+        {savedSlips.length > 0 && (
+          <div className="flex items-center gap-2">
+            {!bulkMode ? (
+              <button
+                type="button"
+                onClick={() => setBulkMode(true)}
+                className="px-2.5 py-1 rounded-lg border border-[#dce2dc] bg-white hover:bg-[#f2f5f2] text-[#33463c] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                title="Or long-press any slip to select multiple"
+              >
+                <UiIcon name="check_square" size={13} />
+                <span>Select</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedIds.size === savedSlips.length) {
+                      setSelectedIds(new Set())
+                    } else {
+                      setSelectedIds(new Set(savedSlips.map((s) => s.id)))
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-[#dce2dc] bg-white hover:bg-[#f2f5f2] text-[#123326] text-[11px] font-bold cursor-pointer"
+                >
+                  {selectedIds.size === savedSlips.length ? 'Deselect All' : 'Select All'}
+                </button>
+                {selectedIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <UiIcon name="trash" size={12} />
+                    <span>Delete ({selectedIds.size})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkMode(false)
+                    setSelectedIds(new Set())
+                    setConfirmBulkDelete(false)
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-[#dce2dc] bg-white text-[#5d6e66] text-[11px] font-bold cursor-pointer"
+                >
+                  Done
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
+
+      {confirmBulkDelete && selectedIds.size > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 flex items-center justify-between flex-wrap gap-2 text-xs text-rose-900">
+          <span className="font-bold flex items-center gap-1.5">
+            <UiIcon name="warning" size={14} className="text-rose-600" />
+            Delete {selectedIds.size} selected {selectedIds.size === 1 ? 'slip' : 'slips'}?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleBulkDelete}
+              disabled={isDeleting}
+              className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg cursor-pointer"
+            >
+              {isDeleting ? 'Deleting…' : 'Yes, Delete'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmBulkDelete(false)}
+              className="px-2.5 py-1 bg-white border border-rose-300 text-zinc-700 font-semibold rounded-lg cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {savedSlips.length === 0 ? (
         <div className="card p-8 text-center space-y-2.5">
@@ -190,14 +333,38 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                 : 'bg-rose-50 text-rose-800 border-rose-200'
 
+            const isSelected = selectedIds.has(slip.id)
             return (
               <div
                 key={slip.id}
-                className="card overflow-hidden border border-[#e5e9e5] shadow-xs hover:border-[#ced7ce] transition-all bg-white"
+                onMouseDown={() => startLongPress(slip.id)}
+                onMouseUp={cancelLongPress}
+                onMouseLeave={cancelLongPress}
+                onTouchStart={() => startLongPress(slip.id)}
+                onTouchEnd={cancelLongPress}
+                onTouchCancel={cancelLongPress}
+                onClick={() => {
+                  if (longPressTriggeredRef.current) {
+                    longPressTriggeredRef.current = false
+                    return
+                  }
+                  if (bulkMode) toggleSelectSlip(slip.id)
+                }}
+                className={`card overflow-hidden border shadow-xs transition-all select-none ${
+                  isSelected
+                    ? 'border-[#123326] ring-2 ring-[#123326]/20 bg-[#f4f9f5]'
+                    : 'border-[#e5e9e5] hover:border-[#ced7ce] bg-white'
+                } ${bulkMode ? 'cursor-pointer' : ''}`}
               >
                 {/* ── Main Ticket Header Row ──────────────────────────────────── */}
                 <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="min-w-0 space-y-1.5">
+                  <div className="min-w-0 space-y-1.5 flex items-start gap-3">
+                    {bulkMode && (
+                      <span className={`mt-0.5 shrink-0 ${isSelected ? 'text-[#123326]' : 'text-[#8a9690]'}`}>
+                        <UiIcon name={isSelected ? 'check_square' : 'square'} size={18} />
+                      </span>
+                    )}
+                    <div className="min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-black text-sm sm:text-base text-[#16201c]">
                         {slip.name || 'Accumulator Ticket'}
@@ -220,6 +387,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                       <span className="font-mono text-[11px] text-[#84918a]">
                         {formatDate(slip.createdAt)}
                       </span>
+                    </div>
                     </div>
                   </div>
 
