@@ -7,23 +7,27 @@
  */
 
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
-import { researchFixtureContext } from './_lib/firecrawl-researcher.js'
+import { analyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { callGemini } from './_lib/gemini-client.js'
+import { isAllowedSportyMarketId } from './_lib/allowed-markets.js'
 
-function marketFamilyMatch(marketName = '', selection = '', allowed = ['ALL']) {
-  if (!Array.isArray(allowed) || allowed.length === 0 || allowed.includes('ALL')) return true
+function marketFamilyMatch(marketName = '', selection = '', allowed = ['ALL'], marketId = null) {
+  if (marketId !== null && marketId !== undefined && !isAllowedSportyMarketId(marketId)) return false
   const text = `${marketName} ${selection}`.toLowerCase()
+  // Hard reject disallowed market types even when no marketId is supplied
+  if (/(btts|both teams|\bgg\b|\bng\b|draw no bet|\bdnb\b|handicap|multigoal|clean sheet|card|booking|shot|ht\/ft|win either half|win to nil|odd\/even|2nd half|\b2h\b|dc 1up|1h double chance|1h over|1h under|1h corner|team corner|team over|team under)/.test(text)) {
+    return false
+  }
+  if (!Array.isArray(allowed) || allowed.length === 0 || allowed.includes('ALL')) return true
   return allowed.some((f) => {
     const k = String(f || '').toLowerCase()
-    if (k === 'match_result') return /1x2|draw no bet|dnb|ht\/ft/.test(text)
+    if (k === 'match_result') return /1x2/.test(text) && !/1h|1st half|first half|1up|2up/.test(text)
     if (k === 'double_chance') return /double chance|1x|x2|12/.test(text)
-    if (k === 'goals') return /over|under|multigoals|exact/.test(text) && !/corner|card|shot/.test(text)
-    if (k === 'btts') return /btts|both teams|gg/.test(text)
+    if (k === 'goals') return /over|under/.test(text) && !/corner|1h|1st half/.test(text)
     if (k === 'corners') return /corner/.test(text)
-    if (k === 'cards') return /card|booking/.test(text)
-    if (k === 'handicap') return /handicap/.test(text)
+    if (k === 'halves') return /1h 1x2|1st half.*1x2|first half.*1x2|half-time 1x2/.test(text)
     if (k === 'early_payout') return /1up|2up/.test(text)
-    return text.includes(k.replace(/_/g, ' '))
+    return false
   })
 }
 
@@ -38,10 +42,9 @@ export default async function handler(req, res) {
     const awayTeam = fixture.awayTeam || fixture.away || ''
     const league = fixture.league || fixture.leagueName || 'Football'
 
-    const [ofi, newsCtx] = await Promise.all([
-      Promise.resolve(predictFixtureWithOFI(homeTeam, awayTeam, league, stats)),
-      researchFixtureContext(homeTeam, awayTeam, league, { timeoutMs: 3200 }),
-    ])
+    const unifiedIntel = await analyzeWithOFIAndScraper(homeTeam, awayTeam, league, { timeoutMs: 3000, stats })
+    const ofi = unifiedIntel.ofi
+    const newsCtx = unifiedIntel
 
     const candidates = []
     for (const m of availableMarkets) {
@@ -49,7 +52,7 @@ export default async function handler(req, res) {
       if (odds <= 1.05 || odds > 3.5) continue
       const mName = m.marketName || m.market || ''
       const sel = m.selection || m.outcome || ''
-      if (!marketFamilyMatch(mName, sel, allowedMarketFamilies)) continue
+      if (!marketFamilyMatch(mName, sel, allowedMarketFamilies, m.marketId)) continue
 
       const text = `${mName} ${sel}`.toLowerCase()
       const implied = 1 / odds

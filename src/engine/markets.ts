@@ -11,6 +11,7 @@ import {
   getConfidenceTier,
   meetsMinimumProbability,
 } from './probability'
+import { isAllowedMarket } from './allowedMarkets'
 
 interface MarketConfig {
   primary: string[]
@@ -18,78 +19,71 @@ interface MarketConfig {
   avoid: string[]
 }
 
+/**
+ * STRICT MARKET POLICY:
+ * Only allowed across the entire Odds Factory:
+ *   1X2, Over/Unders, Corners, 1X2 1UP & 2UP, Double Chance, 1H 1X2
+ */
 const FOOTBALL_MARKETS: Record<string, MarketConfig> = {
   high_goal: {
     primary: ['Over 1.5', 'Over 2.5', 'Home or Draw', 'Away or Draw'],
-    secondary: ['BTTS Yes', 'Draw No Bet', 'Over 0.5'],
-    avoid: ['Pure Away', 'Under 1.5'],
+    secondary: ['1X2', '1X2 1UP', '1X2 2UP', 'Corners Over 8.5', 'Over 0.5', '1H 1X2'],
+    avoid: ['Under 1.5'],
   },
   low_goal: {
-    primary: ['Under 2.5', 'Under 3.5', 'Both Halves Under 1.5 Yes', 'Home or Draw'],
-    secondary: ['Under 4.5', 'Draw No Bet', 'Away or Draw'],
+    primary: ['Under 2.5', 'Under 3.5', 'Home or Draw', 'Away or Draw'],
+    secondary: ['Under 4.5', '1X2', '1X2 1UP', 'Corners Under 9.5', '1H 1X2'],
     avoid: ['Over 2.5', 'Over 3.5'],
   },
   controlled: {
-    primary: ['Home or Draw', 'Away or Draw', 'Draw No Bet'],
-    secondary: ['Asian Handicap -0.5', 'Over 1.5', 'Under 3.5'],
-    avoid: ['Pure Home', 'Pure Away'],
+    primary: ['Home or Draw', 'Away or Draw', '1X2 1UP', '1X2 2UP'],
+    secondary: ['1X2', 'Over 1.5', 'Under 3.5', 'Corners Over 8.5', '1H 1X2'],
+    avoid: [],
   },
   chaos: {
-    primary: ['Over 1.5', 'Home or Draw', 'Away or Draw', 'BTTS Yes'],
-    secondary: ['Both Halves Under 1.5 Yes', 'Over 0.5', 'Draw No Bet'],
-    avoid: ['Pure Away', 'Under 1.5'],
+    primary: ['Over 1.5', 'Home or Draw', 'Away or Draw', 'Corners Over 8.5'],
+    secondary: ['Over 2.5', '1X2 1UP', '1X2 2UP', 'Over 0.5', '1H 1X2'],
+    avoid: ['Under 1.5'],
   },
   balanced: {
-    primary: ['Over 1.5', 'Home or Draw', 'Away or Draw'],
-    secondary: ['Asian Handicap +0.5', 'Draw No Bet', 'Over 0.5', 'Under 3.5'],
-    avoid: ['Over 3.5', 'Pure Away'],
+    primary: ['Over 1.5', 'Home or Draw', 'Away or Draw', '1X2 1UP'],
+    secondary: ['1X2', '1X2 2UP', 'Under 3.5', 'Corners Over 8.5', 'Over 0.5', '1H 1X2'],
+    avoid: ['Over 3.5'],
   },
 }
 
 const GENERIC_MARKETS: Record<string, MarketConfig> = {
-  generic_favorite: {
-    primary: ['Moneyline (Favorite)', 'Match Winner', 'Moneyline'],
-    secondary: ['Spread on Favorite', 'Handicap'],
-    avoid: ['Moneyline (Underdog)'],
-  },
-  generic_underdog: {
-    primary: ['Spread on Underdog', 'Handicap (+)', 'Over Total Points'],
-    secondary: ['Moneyline (Underdog)', 'Moneyline'],
-    avoid: ['Moneyline (Favorite)'],
-  },
-  generic_balanced: {
-    primary: ['Over Total Points', 'Over Total Games', 'Over 1.5', 'Moneyline'],
-    secondary: ['Match Winner'],
-    avoid: ['Under Total Points'],
-  },
-  generic_volatile: {
-    primary: ['Over Total', 'BTTS Yes', 'Any Team to Win', 'Moneyline'],
-    secondary: ['Spread on Underdog'],
-    avoid: ['Under Total', 'Exact Score'],
-  },
+  generic_favorite: { primary: [], secondary: [], avoid: [] },
+  generic_underdog: { primary: [], secondary: [], avoid: [] },
+  generic_balanced: { primary: [], secondary: [], avoid: [] },
+  generic_volatile: { primary: [], secondary: [], avoid: [] },
 }
 
 export const SPORTYBET_MARKET_SCHEMA = {
   '1X2': { id: '1', outcomes: { home: '1', draw: '2', away: '3' } },
+  '1X2 1UP': { id: '60200', outcomes: { home: '1', draw: '2', away: '3' } },
+  '1X2 2UP': { id: '60100', outcomes: { home: '1', draw: '2', away: '3' } },
+  'Over 0.5': { id: '18', specifier: 'total=0.5', outcome: 'Over' },
   'Over 1.5': { id: '18', specifier: 'total=1.5', outcome: 'Over' },
   'Over 2.5': { id: '18', specifier: 'total=2.5', outcome: 'Over' },
+  'Over 3.5': { id: '18', specifier: 'total=3.5', outcome: 'Over' },
   'Under 1.5': { id: '18', specifier: 'total=1.5', outcome: 'Under' },
   'Under 2.5': { id: '18', specifier: 'total=2.5', outcome: 'Under' },
   'Under 3.5': { id: '18', specifier: 'total=3.5', outcome: 'Under' },
   'Under 4.5': { id: '18', specifier: 'total=4.5', outcome: 'Under' },
-  'Over 0.5': { id: '18', specifier: 'total=0.5', outcome: 'Over' },
-  'Double Chance': { id: '29', outcomes: { home_draw: '1X', home_away: '12', draw_away: 'X2' } },
-  'Home or Draw': { id: '29', outcome: '1X' },
-  'Away or Draw': { id: '29', outcome: 'X2' },
-  'Draw No Bet': { id: '258', outcomes: { home: '1', away: '2' } },
-  'Both Teams to Score': { id: '36', outcomes: { yes: '1', no: '2' } },
-  'BTTS Yes': { id: '36', outcome: '1' },
-  'BTTS No': { id: '36', outcome: '2' },
-  'Asian Handicap': { id: '12' },
-  'Half-Time 1X2': { id: '2' },
+  'Double Chance': { id: '10', outcomes: { home_draw: '1X', home_away: '12', draw_away: 'X2' } },
+  'Home or Draw': { id: '10', outcome: '1X' },
+  'Away or Draw': { id: '10', outcome: 'X2' },
+  '1H 1X2': { id: '60', outcomes: { home: '1', draw: '2', away: '3' } },
+  'Half-Time 1X2': { id: '60', outcomes: { home: '1', draw: '2', away: '3' } },
+  'Corners Over 8.5': { id: '166', specifier: 'total=8.5', outcome: 'Over' },
+  'Corners Under 8.5': { id: '166', specifier: 'total=8.5', outcome: 'Under' },
+  'Corners Over 9.5': { id: '166', specifier: 'total=9.5', outcome: 'Over' },
+  'Corners Under 9.5': { id: '166', specifier: 'total=9.5', outcome: 'Under' },
 } as const
 
 export function findOdds(match: Match, marketName: string, availableMarketsMap?: Map<string, Array<{ id?: string | number; marketId?: string | number; desc?: string; name?: string; specifier?: string; outcomes?: Array<{ id?: string | number; desc?: string; name?: string; odds?: string | number; odd?: string | number; oddsDecimal?: string | number }> }>>): MarketOdds | null {
+  if (!isAllowedMarket(marketName)) return null
   if (availableMarketsMap && availableMarketsMap.has(match.id)) {
     const rawMarkets = availableMarketsMap.get(match.id)!
     const searchName = marketName.toLowerCase().trim()

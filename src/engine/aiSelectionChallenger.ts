@@ -8,6 +8,7 @@
 
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { SemanticIconName } from '../components/ui/PremiumPrimitives'
+import { isAllowedMarket } from './allowedMarkets'
 
 export type ChallengeAction = 'KEEP' | 'REPLACE' | 'REVIEW' | 'REMOVE'
 
@@ -192,7 +193,10 @@ export function getBoomingAlternatives(
   allEventPicks: DailySurePick[]
 ): BoomingPickTier[] {
   const matchMarkets = allEventPicks.filter(
-    (p) => p.eventId === currentPick.eventId && !(p.marketId === currentPick.marketId && p.outcomeId === currentPick.outcomeId && (p.specifier || '') === (currentPick.specifier || ''))
+    (p) =>
+      p.eventId === currentPick.eventId &&
+      isAllowedMarket(p.marketName, p.marketId, p.marketFamily, p.market) &&
+      !(p.marketId === currentPick.marketId && p.outcomeId === currentPick.outcomeId && (p.specifier || '') === (currentPick.specifier || ''))
   )
 
   const scoredPicks = matchMarkets
@@ -210,9 +214,9 @@ export function getBoomingAlternatives(
     })
     .filter((p) => {
       const mLower = p.market.toLowerCase()
-      if (mLower.includes('under') && !mLower.includes('over/under')) return false
+      if (!isAllowedMarket(p.marketName, p.marketId, p.marketFamily, p.market)) return false
       if (p.optaStats?.trapWarning && p.probability < 0.58) return false
-      if (mLower.includes('1h ') && (mLower.includes('corner') || mLower.includes('1x2'))) return false
+      if (mLower.includes('1h ') && mLower.includes('corner')) return false
       return p.odds >= 1.12 && p.odds <= 2.40 && p.probability >= 0.54
     })
 
@@ -282,7 +286,7 @@ export function challengeSelection(
   const ev = calculateExpectedValue(currentPick.odds, trueProb)
 
   const siblingPicks = allMatchPicks.filter(
-    (p) => p.eventId === currentPick.eventId && p.id !== currentPick.id
+    (p) => p.eventId === currentPick.eventId && p.id !== currentPick.id && isAllowedMarket(p.marketName, p.marketId, p.marketFamily, p.market)
   )
 
   if (currentPick.optaStats?.trapWarning || edge < -0.05 || trueProb < 0.46) {

@@ -13,6 +13,7 @@
  */
 
 import { predictFixtureWithOFI } from './ofi-runtime.js'
+import { ALLOWED_SPORTYBET_MARKET_IDS, isAllowedSportyMarketId } from './allowed-markets.js'
 
 const HDRS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -2224,58 +2225,19 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
 
 
 // ── 8. Shared SportyBet Market Discovery, Filtering & Opta Scoring ─────────────
-export const EXPANDED_SPORTYBET_MARKET_IDS = [
-  // Main & Early Payout
-  1, 10, 11, 12, 13, 14, 16, 18, 29, 30, 47, 60100, 60110, 60200,
-  // Match Specials
-  8, 31, 32, 33, 34, 56, 57, 58, 60000, 60180, 60210, 60300, 60301, 900984,
-  // Combo Match
-  35, 36, 37, 79, 540, 541, 544, 546, 547, 854, 858, 860, 862, 1179, 900042, 900043,
-  // Team Categories & Team Goals / Corners / Shots
-  19, 20, 50, 51, 69, 70, 76, 77, 91, 92, 96, 97, 549, 550,
-  60303, 60304, 60306, 60307, 900300, 900301, 900302, 900303,
-  900393, 900394, 900546, 900547, 900552, 900553,
-  // Goals, Halves, Cards & Match Corners
-  60, 63, 68, 83, 85, 90, 136, 166, 177, 548, 552, 553,
-]
+// HARD POLICY: ONLY 1X2 (1), Double Chance (10), Over/Unders (18), 1H 1X2 (60),
+// Corners (166), 1X2 2UP (60100), and 1X2 1UP (60200) are permitted.
+export const EXPANDED_SPORTYBET_MARKET_IDS = [...ALLOWED_SPORTYBET_MARKET_IDS]
 
-export function getSportyMarketFamily(marketId, desc = '') {
+export function getSportyMarketFamily(marketId, _desc = '') {
   const idNum = parseInt(marketId, 10)
-  const d = (desc || '').toLowerCase()
-
-  if (idNum === 60200 || idNum === 60100 || idNum === 60110) return 'early_payout'
-  if (idNum === 1 || idNum === 11 || idNum === 12 || idNum === 13 || idNum === 47) return 'match_result'
+  if (idNum === 60200 || idNum === 60100) return 'early_payout'
+  if (idNum === 1) return 'match_result'
   if (idNum === 10) return 'double_chance'
-  if (
-    idNum === 35 || idNum === 36 || idNum === 37 || idNum === 79 ||
-    idNum === 540 || idNum === 541 || idNum === 544 || idNum === 546 || idNum === 547 ||
-    idNum === 854 || idNum === 858 || idNum === 860 || idNum === 862 ||
-    idNum === 1179 || idNum === 900042 || idNum === 900043
-  ) return 'combos'
-  if (
-    idNum === 8 || idNum === 56 || idNum === 57 || idNum === 58 ||
-    idNum === 60000 || idNum === 60180 || idNum === 60210 ||
-    idNum === 60300 || idNum === 60301 || idNum === 900984
-  ) return 'specials'
-  if (
-    idNum === 900393 || idNum === 900394 || idNum === 900546 ||
-    idNum === 900547 || idNum === 900552 || idNum === 900553 ||
-    d.includes('shot')
-  ) return 'shots'
-  if (idNum === 136 || idNum === 137 || d.includes('booking') || d.includes('card')) return 'cards'
-  if (
-    idNum === 19 || idNum === 20 || idNum === 31 || idNum === 32 || idNum === 33 || idNum === 34 ||
-    idNum === 50 || idNum === 51 || idNum === 69 || idNum === 70 || idNum === 76 || idNum === 77 ||
-    idNum === 91 || idNum === 92 || idNum === 96 || idNum === 97 || idNum === 549 || idNum === 550 ||
-    idNum === 60303 || idNum === 60304 || idNum === 60306 || idNum === 60307 ||
-    (d.includes('team') && d.includes('over/under'))
-  ) return 'team_goals'
-  if (idNum === 60 || idNum === 63 || idNum === 68 || idNum === 83 || idNum === 85 || idNum === 90 || idNum === 552 || idNum === 553) return 'halves'
-  if (idNum === 18 || idNum === 548) return 'goals'
-  if (idNum === 29 || idNum === 30) return 'btts'
-  if (idNum === 166 || idNum === 177 || idNum === 900300 || idNum === 900301 || idNum === 900302 || idNum === 900303) return 'corners'
-  if (idNum === 16 || idNum === 14) return 'handicap'
-  return 'goals'
+  if (idNum === 18) return 'goals'
+  if (idNum === 166) return 'corners'
+  if (idNum === 60) return 'halves'
+  return 'excluded'
 }
 
 export function isExcludedTriviaMarket(mDesc = '') {
@@ -2314,6 +2276,7 @@ export function scoreSportyOutcomeWithOpta(
   options = {}
 ) {
   const { minOdds = 1.15, maxOdds = 3.20, requirePositiveOpta = true, allowOver05 = false, matchContext = {} } = options
+  if (!isAllowedSportyMarketId(mIdStr)) return null
   if (!opta || !opta.probs) return null
   if (!odds || isNaN(odds) || odds < minOdds || odds > maxOdds) return null
   if (isExcludedTriviaMarket(mDesc)) return null
@@ -2321,18 +2284,13 @@ export function scoreSportyOutcomeWithOpta(
   const oLower = (oDesc || '').toLowerCase()
   const mLower = (mDesc || '').toLowerCase()
 
-  // Strictly exclude straight Under lines & negative "No" props on specials
-  if (oLower.includes('under') || oLower === 'u') return null
-  if (YES_ONLY_SPECIAL_IDS.has(mIdStr) && oLower === 'no') {
-    return null
-  }
   // Prevent full-time Over 0.5 micro-odds flooding unless explicitly opted-in
   const isFullTimeOver05 = mIdStr === '18' && (specifier === 'total=0.5' || oLower.includes('over 0.5'))
   if (isFullTimeOver05 && (!allowOver05 || odds < 1.16)) {
     return null
   }
-  // In 1X2 / 1UP / 2UP / Never Down / 1st Goal, skip Draw / No Goal as default pick unless explicit
-  if ((mIdStr === '60100' || mIdStr === '60200' || mIdStr === '60210' || mIdStr === '8') && (oLower === 'draw' || oLower === 'x' || oLower === 'none' || oLower === 'no goal')) {
+  // In 1UP / 2UP, skip Draw as default pick
+  if ((mIdStr === '60100' || mIdStr === '60200') && (oLower === 'draw' || oLower === 'x' || oLower === 'none')) {
     return null
   }
 
@@ -2427,24 +2385,18 @@ export function scoreSportyOutcomeWithOpta(
     formattedPickLabel = mIdStr === '63' ? `1H Double Chance (${oDesc})` : mIdStr === '85' ? `2H Double Chance (${oDesc})` : `Double Chance (${oDesc})`
   } else if (mIdStr === '18') {
     modelType = 'goals_lock'
-    if (specifier === 'total=2') {
-      badgeLabel = 'Asian Over 2.0'
-      formattedPickLabel = 'Asian Over 2.0 (Refund on 2)'
-    } else if (specifier === 'total=3') {
-      badgeLabel = 'Asian Over 3.0'
-      formattedPickLabel = 'Asian Over 3.0 (Refund on 3)'
-    } else if (specifier === 'total=1.5') {
-      badgeLabel = 'Over 1.5 Goals'
-      formattedPickLabel = 'Over 1.5 Goals'
-    } else if (specifier === 'total=2.5') {
-      badgeLabel = 'Over 2.5 Goals'
-      formattedPickLabel = 'Over 2.5 Goals'
-    } else if (specifier === 'total=0.5') {
-      badgeLabel = 'Over 0.5 Goals'
-      formattedPickLabel = 'Over 0.5 Goals'
+    const isUnder = oLower.includes('under') || oIdStr === '13'
+    const lineVal = specifier.replace('total=', '') || oDesc.replace(/[^0-9.]/g, '') || '2.5'
+    const side = isUnder ? 'Under' : 'Over'
+    if (lineVal === '1.5' || lineVal === '2.5' || lineVal === '3.5' || lineVal === '0.5') {
+      badgeLabel = `${side} ${lineVal} Goals`
+      formattedPickLabel = `${side} ${lineVal} Goals`
+    } else if (lineVal === '2' || lineVal === '3') {
+      badgeLabel = `Asian ${side} ${lineVal}.0`
+      formattedPickLabel = `Asian ${side} ${lineVal}.0 (Refund on ${lineVal})`
     } else {
-      badgeLabel = 'Match Goals'
-      formattedPickLabel = `Over ${specifier.replace('total=', '')} Goals`
+      badgeLabel = `${side} ${lineVal} Goals`
+      formattedPickLabel = `${side} ${lineVal} Goals`
     }
   } else if (mIdStr === '19' || mIdStr === '20' || mIdStr === '91' || mIdStr === '92') {
     const tot = specifier.replace('total=', '') || '0.5'
@@ -2504,17 +2456,12 @@ export function scoreSportyOutcomeWithOpta(
     modelType = 'btts'
     badgeLabel = 'Both Teams Score (GG)'
     formattedPickLabel = 'Both Teams to Score (GG)'
-  } else if (mIdStr === '166' || mIdStr === '177' || mIdStr === '900300' || mIdStr === '900301' || mIdStr === '900302' || mIdStr === '900303') {
+  } else if (mIdStr === '166') {
     modelType = 'corner_lock'
-    badgeLabel = mIdStr === '177' || mIdStr === '900302' || mIdStr === '900303' ? '1H Corners' : (mIdStr === '900300' || mIdStr === '900301') ? 'Team Corners' : 'Match Corners'
-    const tot = specifier.replace('total=', '') || oDesc
-    formattedPickLabel =
-      mIdStr === '177' ? `1H Corners ${oDesc}`
-      : mIdStr === '900300' ? `${home} Corners ${oDesc}`
-      : mIdStr === '900301' ? `${away} Corners ${oDesc}`
-      : mIdStr === '900302' ? `1H ${home} Corners ${oDesc}`
-      : mIdStr === '900303' ? `1H ${away} Corners ${oDesc}`
-      : `Corners Over ${tot}`
+    badgeLabel = 'Match Corners'
+    const isUnder = oLower.includes('under') || oIdStr === '13'
+    const tot = specifier.replace('total=', '') || oDesc.replace(/[^0-9.]/g, '') || '8.5'
+    formattedPickLabel = `Corners ${isUnder ? 'Under' : 'Over'} ${tot}`
   } else if (mIdStr === '900393' || mIdStr === '900394' || mIdStr === '900546' || mIdStr === '900547' || mIdStr === '900552' || mIdStr === '900553') {
     modelType = 'value_play'
     badgeLabel = mIdStr === '900393' || mIdStr === '900394' ? 'Match Shots Special' : 'Team Shots Stat'

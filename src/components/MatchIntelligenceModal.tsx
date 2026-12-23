@@ -11,6 +11,7 @@ import {
   type LiveMatchIntelligence,
 } from '../engine/geminiService'
 import { StatusPill, UiIcon } from './ui/PremiumPrimitives'
+import { isAllowedMarket } from '../engine/allowedMarkets'
 
 interface Props {
   matchPick: DailySurePick
@@ -98,8 +99,11 @@ export function MatchIntelligenceModal({
   )
 
   const filteredEventPicks = useMemo(() => {
-    if (marketFilter === 'ALL') return fullEventPicks
-    return fullEventPicks.filter((p) => (p.marketFamily || 'goals') === marketFilter)
+    const allowed = fullEventPicks.filter((p) =>
+      isAllowedMarket(p.marketName, p.marketId, p.marketFamily, p.market)
+    )
+    if (marketFilter === 'ALL') return allowed
+    return allowed.filter((p) => (p.marketFamily || 'goals') === marketFilter)
   }, [fullEventPicks, marketFilter])
 
   const boomingTiers = useMemo(() => {
@@ -113,7 +117,12 @@ export function MatchIntelligenceModal({
   const availableFamilies = useMemo(() => {
     const fams = new Set<string>()
     for (const p of fullEventPicks) {
-      if (p.eventId === matchPick.eventId && p.marketFamily && p.marketFamily !== 'all') {
+      if (
+        p.eventId === matchPick.eventId &&
+        p.marketFamily &&
+        p.marketFamily !== 'all' &&
+        isAllowedMarket(p.marketName, p.marketId, p.marketFamily, p.market)
+      ) {
         fams.add(p.marketFamily)
       }
     }
@@ -431,19 +440,12 @@ export function MatchIntelligenceModal({
                   </button>
                   {availableFamilies.map((fam) => {
                     const labels: Record<string, string> = {
-                      early_payout: '1UP / 2UP',
-                      specials: 'Match Specials',
-                      combos: 'Combo Match',
-                      team_goals: 'Team Categories',
-                      match_result: '1X2 & DNB',
+                      match_result: '1X2',
+                      early_payout: '1X2 1UP / 2UP',
                       double_chance: 'Double Chance',
-                      goals: 'Goals & Multigoals',
-                      halves: 'Halves',
-                      btts: 'Both Score (GG)',
+                      goals: 'Over/Unders',
                       corners: 'Corners',
-                      cards: 'Cards & Bookings',
-                      shots: 'Shots & SoT',
-                      handicap: 'Handicap',
+                      halves: '1H 1X2',
                     }
                     return (
                       <button

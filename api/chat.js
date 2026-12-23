@@ -13,7 +13,8 @@ try { dns.setDefaultResultOrder('ipv4first') } catch {}
 
 import { callGemini } from './_lib/gemini-client.js'
 import picksHandler from './today-sure-picks.js'
-import { batchResearchFixtures } from './_lib/firecrawl-researcher.js'
+import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
+import { ALLOWED_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import {
   buildFixtureOptaProfile,
   evaluateMarketWithOpta,
@@ -47,7 +48,7 @@ function teamNameMatchesEvent(queryTeam = '', evHome = '', evAway = '') {
 async function fetchLiveSportyEventsDirectory() {
   const fetchList = async (pageNum = 1) => {
     try {
-      const mId = '1%2C10%2C18%2C29%2C136%2C166'
+      const mId = ALLOWED_SPORTYBET_MARKET_IDS.join('%2C')
       const resp = await fetch(
         `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${mId}&pageSize=60&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
         { headers: SB_HEADERS, signal: AbortSignal.timeout(9000) }
@@ -583,13 +584,15 @@ async function runBuildTicket(intent, userMessage) {
   const combinedOdds = Number(accOdds.toFixed(2))
   const survivalProb = Number((selected.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1))
 
-  const newsMap = await batchResearchFixtures(selected, 4).catch(() => new Map())
+  const newsMap = await batchAnalyzeWithOFIAndScraper(selected, { maxFixtures: Math.min(10, selected.length), timeoutMs: 2600 }).catch(() => new Map())
 
-  // Gemini ONLY translates OFI structured picks + Firecrawl news into human-understandable reasons
+  // Gemini ONLY translates OFI structured picks + Scraped News/Form/Stats into human-understandable reasons
   const legSummary = selected.map((p, i) => {
     const newsCtx = newsMap.get(p.eventId) || newsMap.get(`${p.homeTeam} vs ${p.awayTeam}`)
-    const newsNote = newsCtx?.bullets?.[0] ? ` | News:${newsCtx.bullets[0]}` : ''
-    return `${i + 1}. ID:${p.id} | ${p.matchLabel} (${p.league}) | OFI Pick: ${p.market} @${p.odds} | OFI WinProb:${Math.round((p.probability || 0.65) * 100)}% | Facts:${p.modelRationale || ''}${newsNote}`
+    const formNote = (newsCtx?.homeFormStr || newsCtx?.awayFormStr) ? ` | ScrapedForm:${p.homeTeam}(${newsCtx.homeFormStr || '—'}) vs ${p.awayTeam}(${newsCtx.awayFormStr || '—'})` : ''
+    const injuryNote = newsCtx?.injuries?.[0] ? ` | Injury:${newsCtx.injuries[0]}` : ''
+    const newsNote = !injuryNote && newsCtx?.bullets?.[0] ? ` | News:${newsCtx.bullets[0]}` : ''
+    return `${i + 1}. ID:${p.id} | ${p.matchLabel} (${p.league}) | OFI Pick: ${p.market} @${p.odds} | OFI WinProb:${Math.round((p.probability || 0.65) * 100)}% | Facts:${p.modelRationale || ''}${formNote}${injuryNote}${newsNote}`
   }).join('\n')
 
   const gem = await callGemini({

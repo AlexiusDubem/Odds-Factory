@@ -13,30 +13,16 @@ try { dns.setDefaultResultOrder('ipv4first') } catch {}
 import {
   computeDixonColesProbs,
   enrichEventsWithOpta,
-  EXPANDED_SPORTYBET_MARKET_IDS,
   getFotMobMatchesWindow,
   scoreSportyOutcomeWithOpta,
 } from './_lib/opta-engine.js'
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
 import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
+import { ALLOWED_SPORTYBET_MARKET_IDS, ALLOWED_MARKET_FAMILY_LABELS } from './_lib/allowed-markets.js'
 
 export const config = { maxDuration: 60 }
 
-const MARKET_FAMILY_LABELS = {
-  early_payout: { label: '1UP & 2UP Early Payout', desc: 'Auto-win when your team goes 1 or 2 goals ahead' },
-  match_result: { label: 'Match Result, DNB & HT/FT', desc: '1X2, Home/Away Draw No Bet, Half-Time/Full-Time' },
-  double_chance: { label: 'Double Chance', desc: '1X (Home or Draw), X2 (Away or Draw), 12 (Home or Away)' },
-  goals: { label: 'Total Goals & Multigoals', desc: 'Over/Under 0.5–3.5, Asian Over 2/3, Multigoals' },
-  btts: { label: 'Both Teams to Score (GG)', desc: 'BTTS Yes / No full-time & halves' },
-  halves: { label: '1st & 2nd Half Markets', desc: '1H/2H Over 0.5 & 1.5, 1H/2H 1X2 & Double Chance' },
-  team_goals: { label: 'Team Goals & Clean Sheets', desc: 'Home/Away Over 0.5/1.5/2.5, Clean Sheet, Win Either Half' },
-  corners: { label: 'Corners', desc: 'Match Corners, 1H Corners & Home/Away Team Corners' },
-  cards: { label: 'Cards & Bookings', desc: 'Over/Under Bookings & Match Card Markets' },
-  handicap: { label: 'Asian & Match Handicaps', desc: 'Goal cushions and split Asian handicap lines' },
-  combos: { label: 'Combos & Correct Combos', desc: 'Result & Over/Under, Result & BTTS, DC + Goals' },
-  specials: { label: 'Specials & Score First/Both Halves', desc: 'First Goal, Never Down, Early Goals, Goal Both Halves' },
-  shots: { label: 'Shots & Shots on Target', desc: 'Total Shots and Team Shots on Target' },
-}
+const MARKET_FAMILY_LABELS = ALLOWED_MARKET_FAMILY_LABELS
 
 const responseCache = new Map()
 const RESPONSE_CACHE_TTL_MS = 4 * 60 * 1000
@@ -339,12 +325,8 @@ export default async function handler(req, res) {
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
 
   try {
-    const CHUNK_CORE = [1, 10, 11, 18, 19, 20, 29, 136, 166, 548, 60100, 60110, 60200, 16, 14].join('%2C')
-    const CHUNK_EXPANDED = EXPANDED_SPORTYBET_MARKET_IDS.filter(
-      (id) => ![1, 10, 11, 18, 19, 20, 29, 136, 166, 548, 60100, 60110, 60200, 16, 14].includes(id)
-    )
-    const CHUNK_MID = CHUNK_EXPANDED.slice(0, 18).join('%2C')
-    const CHUNK_TAIL = CHUNK_EXPANDED.slice(18).join('%2C')
+    // STRICT MARKET POLICY: Single fast chunk containing ONLY the 7 allowed SportyBet market IDs
+    const CHUNK_CORE = ALLOWED_SPORTYBET_MARKET_IDS.join('%2C')
 
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
       if (!marketParam) return { tournaments: [], totalNum: 0 }
@@ -423,12 +405,8 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
-      // Fetch page 1 across Core, Mid, and Tail markets first, then only remaining valid pages up to 6
-      const [p1CoreRes, p1MidRes, p1TailRes] = await Promise.all([
-        fetchChunk(CHUNK_CORE, queryTimeline, 1),
-        fetchChunk(CHUNK_MID, queryTimeline, 1),
-        fetchChunk(CHUNK_TAIL, queryTimeline, 1),
-      ])
+      // Single ultra-fast market request per page (only 7 allowed market IDs)
+      const p1CoreRes = await fetchChunk(CHUNK_CORE, queryTimeline, 1)
       const totalNum = Number(p1CoreRes?.totalNum || 0)
       const totalPages = totalNum > 0 ? Math.min(6, Math.max(1, Math.ceil(totalNum / 60))) : 3
       const extraPages = []
@@ -438,8 +416,6 @@ export default async function handler(req, res) {
       const extraRes = extraPages.length > 0 ? await Promise.all(extraPages) : []
       return mergeTournamentLists([
         p1CoreRes.tournaments || [],
-        p1MidRes.tournaments || [],
-        p1TailRes.tournaments || [],
         ...extraRes.map((r) => r.tournaments || []),
       ])
     }

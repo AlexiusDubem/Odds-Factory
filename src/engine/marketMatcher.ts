@@ -59,6 +59,8 @@ interface MarketConfigSpecifier {
 
 type MarketConfig = MarketConfigFixed | MarketConfigSpecifier
 
+import { isAllowedMarket } from './allowedMarkets'
+
 const MARKET_SCHEMA: Record<string, MarketConfig> = {
   // ── 1X2 ──────────────────────────────────────────────────────────────────
   '1X2': {
@@ -68,6 +70,26 @@ const MARKET_SCHEMA: Record<string, MarketConfig> = {
       home:  { id: '1', pattern: /^(home|1|h)$/i },
       draw:  { id: '2', pattern: /^(draw|x|d)$/i },
       away:  { id: '3', pattern: /^(away|2|a)$/i },
+    },
+  },
+
+  // ── 1X2 1UP & 2UP (Early Payout) ─────────────────────────────────────────
+  '1X2 1UP': {
+    type: 'fixed',
+    id: '60200',
+    outcomes: {
+      home: { id: '1', pattern: /^(home|1|h)$/i },
+      draw: { id: '2', pattern: /^(draw|x|d)$/i },
+      away: { id: '3', pattern: /^(away|2|a)$/i },
+    },
+  },
+  '1X2 2UP': {
+    type: 'fixed',
+    id: '60100',
+    outcomes: {
+      home: { id: '1', pattern: /^(home|1|h)$/i },
+      draw: { id: '2', pattern: /^(draw|x|d)$/i },
+      away: { id: '3', pattern: /^(away|2|a)$/i },
     },
   },
 
@@ -86,38 +108,29 @@ const MARKET_SCHEMA: Record<string, MarketConfig> = {
   // ── Double Chance ─────────────────────────────────────────────────────────
   'Double Chance': {
     type: 'fixed',
-    id: '29',
+    id: '10',
     outcomes: {
-      home_draw: { id: '1', pattern: /1x|home\s*or\s*draw/i },
-      home_away: { id: '2', pattern: /12|home\s*or\s*away/i },
-      draw_away: { id: '3', pattern: /x2|draw\s*or\s*away/i },
+      home_draw: { id: '9',  pattern: /1x|home\s*or\s*draw/i },
+      home_away: { id: '10', pattern: /12|home\s*or\s*away/i },
+      draw_away: { id: '11', pattern: /x2|draw\s*or\s*away/i },
     },
   },
-  'Home or Draw':  { type: 'fixed', id: '29', outcomes: { home_draw: { id: '1', pattern: /1x|home/i } } },
-  'Away or Draw':  { type: 'fixed', id: '29', outcomes: { draw_away: { id: '3', pattern: /x2|away/i } } },
+  'Home or Draw':  { type: 'fixed', id: '10', outcomes: { home_draw: { id: '9',  pattern: /1x|home/i } } },
+  'Away or Draw':  { type: 'fixed', id: '10', outcomes: { draw_away: { id: '11', pattern: /x2|away/i } } },
 
-  // ── Draw No Bet ───────────────────────────────────────────────────────────
-  'Draw No Bet': {
+  // ── 1H 1X2 ───────────────────────────────────────────────────────────────
+  '1H 1X2': {
     type: 'fixed',
-    id: '258',
+    id: '60',
     outcomes: {
-      home: { id: '1', pattern: /^(home|1|h)$/i },
-      away: { id: '2', pattern: /^(away|2|a)$/i },
+      home:  { id: '1', pattern: /home|1/i },
+      draw:  { id: '2', pattern: /draw|x/i },
+      away:  { id: '3', pattern: /away|2/i },
     },
   },
-
-  // ── Both Teams to Score ───────────────────────────────────────────────────
-  'BTTS Yes': { type: 'fixed', id: '36', outcomes: { yes: { id: '1', pattern: /yes|gg/i } } },
-  'BTTS No':  { type: 'fixed', id: '36', outcomes: { no:  { id: '2', pattern: /no|ng/i } } },
-
-  // ── Asian Handicap ────────────────────────────────────────────────────────
-  'Asian Handicap +0.5': { type: 'specifier', id: '12', specifierPattern: /\+0\.5/i, overOutcomeId: '1', underOutcomeId: '2' },
-  'Asian Handicap -0.5': { type: 'specifier', id: '12', specifierPattern: /-0\.5/i, overOutcomeId: '1', underOutcomeId: '2' },
-
-  // ── Half-Time 1X2 ─────────────────────────────────────────────────────────
   'Half-Time 1X2': {
     type: 'fixed',
-    id: '2',
+    id: '60',
     outcomes: {
       home:  { id: '1', pattern: /home|1/i },
       draw:  { id: '2', pattern: /draw|x/i },
@@ -125,26 +138,14 @@ const MARKET_SCHEMA: Record<string, MarketConfig> = {
     },
   },
 
-  // ── HT Over/Under ─────────────────────────────────────────────────────────
-  'HT Over 0.5':  { type: 'specifier', id: '19', specifierPattern: /over[\s(]*0\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-  'HT Under 0.5': { type: 'specifier', id: '19', specifierPattern: /under[\s(]*0\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-
   // ── Corners ───────────────────────────────────────────────────────────────
-  'Corners Over 8.5':  { type: 'specifier', id: '42', specifierPattern: /over[\s(]*8\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-  'Corners Under 8.5': { type: 'specifier', id: '42', specifierPattern: /under[\s(]*8\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-  'Corners Over 9.5':  { type: 'specifier', id: '42', specifierPattern: /over[\s(]*9\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-  'Corners Under 9.5': { type: 'specifier', id: '42', specifierPattern: /under[\s(]*9\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-
-  // ── Cards ─────────────────────────────────────────────────────────────────
-  'Cards Over 3.5':  { type: 'specifier', id: '45', specifierPattern: /over[\s(]*3\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
-  'Cards Under 3.5': { type: 'specifier', id: '45', specifierPattern: /under[\s(]*3\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
+  'Corners Over 8.5':  { type: 'specifier', id: '166', specifierPattern: /over[\s(]*8\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
+  'Corners Under 8.5': { type: 'specifier', id: '166', specifierPattern: /under[\s(]*8\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
+  'Corners Over 9.5':  { type: 'specifier', id: '166', specifierPattern: /over[\s(]*9\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
+  'Corners Under 9.5': { type: 'specifier', id: '166', specifierPattern: /under[\s(]*9\.5/i, overOutcomeId: '12', underOutcomeId: '13' },
 }
 
-// ─── Both Halves Under 1.5 ───────────────────────────────────────────────────
-// SportyBet markets this under a specialised ID; we try to find it by label match.
-const LABEL_MATCH_MARKETS: Record<string, RegExp> = {
-  'Both Halves Under 1.5 Yes': /both halves.*under.*1\.5.*yes|both h.*u.*1\.5/i,
-}
+const LABEL_MATCH_MARKETS: Record<string, RegExp> = {}
 
 // ─── Core class ───────────────────────────────────────────────────────────────
 
@@ -160,6 +161,9 @@ export class SportyMarketMatcher {
     selectionHint: string,
     rawMarkets: RawMarket[]
   ): ResolvedMarket {
+    if (!isAllowedMarket(marketName, null, null, selectionHint)) {
+      throw new Error(`Market "${marketName}" is disallowed by Odds Factory policy. Allowed: 1X2, Over/Unders, Corners, 1X2 1UP/2UP, Double Chance, 1H 1X2.`)
+    }
     // 1. Try schema-based resolution
     const config = MARKET_SCHEMA[marketName]
     if (config) {

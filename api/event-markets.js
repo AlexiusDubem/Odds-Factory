@@ -16,6 +16,7 @@ import {
   getSportyMarketFamily,
   isExcludedTriviaMarket,
 } from './_lib/opta-engine.js'
+import { isAllowedSportyMarketId } from './_lib/allowed-markets.js'
 
 function extract1x2FromMarkets(markets = []) {
   const m1 = markets.find((m) => String(m.id) === '1' || String(m.id) === '219')
@@ -128,17 +129,16 @@ export default async function handler(req, res) {
       const mId = String(m.id)
       const mDesc = m.desc || ''
       const specifier = m.specifier || ''
+      // STRICT MARKET POLICY: Only 1X2 (1), Double Chance (10), Over/Unders (18), 1H 1X2 (60), Corners (166), 1X2 2UP (60100), 1X2 1UP (60200)
+      if (!isAllowedSportyMarketId(mId)) continue
       if (isExcludedTriviaMarket(mDesc)) continue
-      if (m.group === 'Players' || (Number(mId) >= 800000 && Number(mId) < 900000)) continue
 
       for (const o of (m.outcomes || [])) {
         const odds = parseFloat(o.odds)
         if (!odds || isNaN(odds) || odds < 1.08 || odds > 4.50) continue
         const oDesc = (o.desc || '').trim()
-        const oLower = oDesc.toLowerCase()
 
         if (isFootball) {
-          if (oLower.includes('under') || oLower === 'u') continue
           if (opta) {
             const scored = scoreSportyOutcomeWithOpta(
               mId,

@@ -56,25 +56,21 @@ const BASE_PROBABILITIES: Record<string, Record<string, number>> = {
 }
 
 const MARKET_ADJUSTMENTS: Record<string, number> = {
+  '1X2': 0,
+  '1X2 1UP': 2,
+  '1X2 2UP': 1,
+  '1H 1X2': 0,
+  'Over 0.5': 2,
   'Over 1.5': 1,
-  'Both Halves Under 1.5 Yes': 1,
-  'Under 2.5': 1,
-  'Home or Draw': 1,
-  'Asian Handicap -0.5': 1,
-  'Asian Handicap +0.5': 1,
-  'Draw No Bet': 1,
-  'BTTS Yes': 0,
   'Over 2.5': 0,
-  'Over Total Points': 1,
-  'Under Total Points': 1,
-  'Spread on Favorite': 1,
-  'Moneyline (Favorite)': 0,
-  'Spread on Underdog': 1,
-  'Match Winner': 1,
-  'Handicap': 1,
-  'Over Total Games': 1,
-  'Team Over': 0,
-  'Team Under': 0,
+  'Under 2.5': 1,
+  'Under 3.5': 2,
+  'Under 4.5': 2,
+  'Home or Draw': 2,
+  'Away or Draw': 1,
+  'Double Chance': 2,
+  'Corners Over 8.5': 1,
+  'Corners Under 9.5': 1,
 }
 
 export function estimateProbability(
@@ -134,12 +130,12 @@ export function estimateProbability(
   else if (formMomentum < 20) contextAdj -= 6
   else if (formMomentum < 35) contextAdj -= 3
 
-  if (sportKey === 'football' && (market === 'Under 2.5' || market === 'Home or Draw' || market === 'Draw No Bet')) {
+  if (sportKey === 'football' && (market === 'Under 2.5' || market === 'Under 3.5' || market === 'Home or Draw' || market === 'Away or Draw' || market === 'Double Chance')) {
     const u25Signal = features.under25Signal ?? 50
     if (u25Signal > 80) contextAdj += 6
   }
 
-  if (sportKey === 'football' && (market === 'BTTS Yes' || market === 'Over 2.5' || market === 'Over 1.5')) {
+  if (sportKey === 'football' && (market === 'Over 2.5' || market === 'Over 1.5' || market === 'Over 0.5')) {
     const bttsSignal = features.bttsSignal ?? 50
     if (bttsSignal > 80) contextAdj += 8
     else if (bttsSignal > 65) contextAdj += 4

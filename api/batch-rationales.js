@@ -6,7 +6,7 @@
 
 import { getLiveMatchStats } from './_lib/real-sports-stats.js'
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
-import { batchResearchFixtures } from './_lib/firecrawl-researcher.js'
+import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { callGemini } from './_lib/gemini-client.js'
 
 function isPickRisky(pick, oStats) {
@@ -38,6 +38,9 @@ function buildContextLine(pick, stats, newsCtx) {
   if (o?.projectedTotalXg != null) parts.push(`Projected Goals: ${o.projectedTotalXg}`)
   if (o?.projectedCorners != null) parts.push(`Projected Corners: ${o.projectedCorners}`)
   if (o?.h2hSummary) parts.push(`H2H: ${o.h2hSummary}`)
+  if (newsCtx?.homeFormStr) parts.push(`Scraped Home Form: ${newsCtx.homeFormStr}`)
+  if (newsCtx?.awayFormStr) parts.push(`Scraped Away Form: ${newsCtx.awayFormStr}`)
+  if (newsCtx?.injuries?.length) parts.push(`Injury Alert: ${newsCtx.injuries[0]}`)
   if (newsCtx?.bullets?.length) parts.push(`Live News: ${newsCtx.bullets[0]}`)
   if (o?.trapWarning) parts.push(`Risk Alert: ${o.trapWarning}`)
 
@@ -66,7 +69,7 @@ export default async function handler(req, res) {
         }
       })
     ),
-    batchResearchFixtures(picks, 5).catch(() => new Map()),
+    batchAnalyzeWithOFIAndScraper(picks, { maxFixtures: 8, timeoutMs: 2600 }).catch(() => new Map()),
   ])
 
   const statsContexts = enrichedList

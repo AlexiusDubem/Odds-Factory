@@ -16,7 +16,7 @@ import {
 } from './_lib/opta-engine.js'
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
 import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
-import { batchResearchFixtures } from './_lib/firecrawl-researcher.js'
+import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { callGemini } from './_lib/gemini-client.js'
 import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
 
@@ -30,44 +30,23 @@ function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
       spec: specifier || '',
     }
   }
+  if (m.includes('1h 1x2') || m.includes('1st half 1x2') || m.includes('half-time 1x2') || m.includes('first half 1x2')) {
+    return { mId: '60', mDesc: '1st Half - 1X2', oDesc: m, spec: '' }
+  }
   if (m.includes('1up')) return { mId: '60200', mDesc: '1X2 - 1UP', oDesc: m, spec: '' }
   if (m.includes('2up')) return { mId: '60100', mDesc: '1X2 - 2UP', oDesc: m, spec: '' }
   if (m.includes('double chance') || /\b1x\b|\bx2\b|\b12\b|home or draw|draw or away|home or away/.test(m)) {
     return { mId: '10', mDesc: 'Double Chance', oDesc: m, spec: '' }
   }
-  if (m.includes('draw no bet') || m.includes('dnb')) {
-    return { mId: '11', mDesc: 'Draw No Bet', oDesc: m, spec: '' }
-  }
   if (m.includes('corner')) {
     const line = m.match(/(\d+(?:\.\d+)?)/)?.[1] || '8.5'
-    return { mId: '166', mDesc: 'Corners - Over/Under', oDesc: `Over ${line}`, spec: `total=${line}` }
+    const side = m.includes('under') ? 'Under' : 'Over'
+    return { mId: '166', mDesc: 'Corners - Over/Under', oDesc: `${side} ${line}`, spec: `total=${line}` }
   }
-  if (m.includes('card') || m.includes('booking')) {
-    const line = m.match(/(\d+(?:\.\d+)?)/)?.[1] || '3.5'
-    return { mId: '136', mDesc: 'Bookings - Over/Under', oDesc: m.includes('under') ? `Under ${line}` : `Over ${line}`, spec: `total=${line}` }
-  }
-  if (m.includes('btts') || m.includes('both teams') || /\bgg\b/.test(m)) {
-    return { mId: '29', mDesc: 'GG/NG', oDesc: 'Yes', spec: '' }
-  }
-  if (m.includes('win either half')) {
-    return { mId: '50', mDesc: 'Win Either Half', oDesc: 'Yes', spec: '' }
-  }
-  if (m.includes('multigoals')) {
-    const rng = m.match(/(\d+-\d+)/)?.[1] || '2-4'
-    return { mId: '548', mDesc: 'Multigoals', oDesc: rng, spec: '' }
-  }
-  if (m.includes('handicap')) {
-    return { mId: '16', mDesc: 'Asian Handicap', oDesc: marketText.split(':').pop()?.trim() || m, spec: specifier || '' }
-  }
-  if (m.includes('asian over 2') || m.includes('over 2.0')) {
-    return { mId: '18', mDesc: 'Over/Under', oDesc: 'Over 2', spec: 'total=2' }
-  }
-  if (m.includes('asian over 3') || m.includes('over 3.0')) {
-    return { mId: '18', mDesc: 'Over/Under', oDesc: 'Over 3', spec: 'total=3' }
-  }
-  if (/\bover\b/.test(m)) {
+  if (/\b(over|under)\b/.test(m)) {
     const line = m.match(/(\d+(?:\.\d+)?)/)?.[1] || '1.5'
-    return { mId: '18', mDesc: 'Over/Under', oDesc: `Over ${line}`, spec: `total=${line}` }
+    const side = m.includes('under') ? 'Under' : 'Over'
+    return { mId: '18', mDesc: 'Over/Under', oDesc: `${side} ${line}`, spec: `total=${line}` }
   }
   return { mId: '1', mDesc: '1X2', oDesc: m, spec: '' }
 }
@@ -225,7 +204,7 @@ export default async function handler(req, res) {
 
     const [optaMap, newsMap] = await Promise.all([
       footballJobs.length > 0 ? enrichEventsWithOpta(footballJobs, 5, footballJobs.length) : new Map(),
-      batchResearchFixtures(footballJobs, 4).catch(() => new Map()),
+      batchAnalyzeWithOFIAndScraper(footballJobs, { maxFixtures: Math.min(12, footballJobs.length), timeoutMs: 2600 }).catch(() => new Map()),
     ])
 
     // Before returning NO_DATA on missing table legs, enrich via OFI historical club priors + HTML Web Scraper
@@ -351,13 +330,15 @@ export default async function handler(req, res) {
         : null
 
       const proof = buildOptaPunditRationale(opta, desc.mDesc, desc.oDesc, home, away, l.league || '', desc.spec, odds)
-      const newsSuffix = newsCtx?.bullets?.[0] ? ` News: ${newsCtx.bullets[0]}` : ''
+      const injurySuffix = newsCtx?.injuries?.[0] ? ` Injury Alert: ${newsCtx.injuries[0]}` : ''
+      const newsSuffix = !injurySuffix && newsCtx?.bullets?.[0] ? ` News: ${newsCtx.bullets[0]}` : ''
+      const formSuffix = (newsCtx?.homeFormStr || newsCtx?.awayFormStr) ? ` Scraped Form: ${home} (${newsCtx.homeFormStr || '—'}) vs ${away} (${newsCtx.awayFormStr || '—'}).` : ''
 
-      let rationale = `${proof}${newsSuffix}`
+      let rationale = `${proof}${formSuffix}${injurySuffix}${newsSuffix}`
       if (optaEval.trapWarning) {
-        rationale = `⚠️ Risky Leg: ${optaEval.trapWarning} ${proof}${suggestedAlternative ? ` Closest safe swap: ${suggestedAlternative}.` : ''}${newsSuffix}`
+        rationale = `⚠️ Risky Leg: ${optaEval.trapWarning} ${proof}${formSuffix}${suggestedAlternative ? ` Closest safe swap: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
       } else if (shouldDrop) {
-        rationale = `⚠️ Low Hit Chance (${Math.round(trueProb * 100)}% vs @${odds.toFixed(2)}). ${proof}${suggestedAlternative ? ` Closest safe swap: ${suggestedAlternative}.` : ''}${newsSuffix}`
+        rationale = `⚠️ Low Hit Chance (${Math.round(trueProb * 100)}% vs @${odds.toFixed(2)}). ${proof}${formSuffix}${suggestedAlternative ? ` Closest safe swap: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
       }
 
       return {

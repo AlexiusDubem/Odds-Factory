@@ -124,15 +124,13 @@ const RISK_PROFILES: Record<
 }
 
 const MARKET_OPTIONS = [
-  { id: 'ALL', label: 'Optimal Mixed Football' },
-  { id: 'double_chance', label: 'Double Chance (1X / X2)' },
-  { id: 'early_payout', label: '1UP / 2UP Early Payout' },
-  { id: 'goals', label: 'Over / Under Goals' },
-  { id: 'team_goals', label: 'Team Goals' },
+  { id: 'ALL', label: 'All Allowed Markets' },
+  { id: 'match_result', label: '1X2' },
+  { id: 'early_payout', label: '1X2 1UP / 2UP' },
+  { id: 'double_chance', label: 'Double Chance' },
+  { id: 'goals', label: 'Over/Unders' },
   { id: 'corners', label: 'Corners' },
-  { id: 'cards', label: 'Cards & Bookings' },
-  { id: 'handicap', label: 'Asian Handicap' },
-  { id: 'match_result', label: 'Match Result (1X2)' },
+  { id: 'halves', label: '1H 1X2' },
 ]
 
 function isTopLeague(p: DailySurePick): boolean {
@@ -238,15 +236,16 @@ function buildRolloverDailySlip(
       const isFtOver05 = mLower === 'over 0.5 goals' || (mLower.includes('over 0.5') && String(p.marketId || '') === '18')
       if (isFtOver05 && p.odds < 1.18) return false
 
+      // HARD POLICY: Only allowed markets (1X2, Over/Unders, Corners, 1X2 1UP/2UP, Double Chance, 1H 1X2)
+      if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', ['ALL'], p.marketId, p.market)) return false
+
       if (!config.preferredMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
         const allowed =
           config.preferredMarkets.some((m) => m.toLowerCase() === fam) ||
-          isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets)
+          isMarketFamilyAllowed(p.marketFamily || '', p.marketName || '', config.preferredMarkets, p.marketId, p.market)
         if (!allowed) return false
       } else {
-        // In mixed Rollover, never include high-variance cards/combos or longshot straight wins
-        if (famLower === 'cards' || famLower === 'combos') return false
         if (famLower === 'match_result' && config.riskLevel === 'conservative' && (p.odds || 0) > 1.50) return false
       }
       // Strict OFI protection: never allow flagged traps, unbacked coin-flips, or negative-EV junk into Rollover
@@ -1598,13 +1597,24 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     <span className="text-[#b4d4bd] mr-2">SportyBet Copy-Trade Code:</span>
                     <strong className="font-mono text-base tracking-[0.18em] text-[#dfff46]">{bookingCode}</strong>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => navigator.clipboard.writeText(bookingCode)}
-                    className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
-                  >
-                    Copy Code
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard.writeText(bookingCode)}
+                      className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+                    >
+                      Copy Code
+                    </button>
+                    <a
+                      href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(bookingCode)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1 rounded-lg bg-[#dfff46] hover:bg-[#d2f23a] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                    >
+                      <span>Open on SportyBet</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                  </div>
                 </div>
               )}
 
@@ -1678,9 +1688,15 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                   <span className="text-zinc-400 mx-2">·</span>
                   <span className="text-zinc-600">@{d.odds.toFixed(2)}x</span>
                   {d.bookingCode && (
-                    <span className="ml-2 px-1.5 py-0.5 rounded bg-[#eef5f0] font-mono text-[10px] text-[#183b2d]">
-                      {d.bookingCode}
-                    </span>
+                    <a
+                      href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(d.bookingCode)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ml-2 px-1.5 py-0.5 rounded bg-[#eef5f0] hover:bg-[#dcebe0] font-mono text-[10px] text-[#183b2d] no-underline inline-flex items-center gap-0.5"
+                      title="Open directly on SportyBet"
+                    >
+                      {d.bookingCode} ↗
+                    </a>
                   )}
                 </div>
                 <div className="flex items-center gap-3 font-mono">

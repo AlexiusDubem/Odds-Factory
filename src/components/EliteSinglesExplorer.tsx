@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import { UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
+import { isAllowedMarket } from '../engine/allowedMarkets'
 
 interface Props {
   allLivePicks: DailySurePick[]
@@ -10,16 +11,13 @@ interface Props {
 }
 
 export const SPORTYBET_CATEGORIES_EXPLORER: Array<{ id: string; label: string; icon: SemanticIconName }> = [
-  { id: 'ALL', label: 'ALL Markets', icon: 'stack' },
-  { id: 'MAIN', label: 'MAIN (1X2/DC)', icon: 'star' },
-  { id: 'GOALS', label: 'GOALS (Over/GG)', icon: 'football' },
+  { id: 'ALL', label: 'ALL Allowed', icon: 'stack' },
+  { id: '1X2', label: '1X2', icon: 'star' },
+  { id: 'EARLY', label: '1X2 1UP/2UP', icon: 'lightning' },
+  { id: 'DC', label: 'DOUBLE CHANCE', icon: 'shield_check' },
+  { id: 'GOALS', label: 'OVER/UNDERS', icon: 'football' },
   { id: 'CORNERS', label: 'CORNERS', icon: 'flag' },
-  { id: 'HALF', label: 'HALF', icon: 'stopwatch' },
-  { id: 'TEAM', label: 'TEAM', icon: 'shield_check' },
-  { id: 'SPECIAL', label: 'SPECIAL (2UP)', icon: 'lightning' },
-  { id: 'MATCH', label: 'COMBOS', icon: 'flame' },
-  { id: 'BOOKING', label: 'BOOKINGS', icon: 'copy' },
-  { id: 'MINUTES', label: 'MINUTES', icon: 'history' },
+  { id: '1H_1X2', label: '1H 1X2', icon: 'stopwatch' },
 ]
 
 export function EliteSinglesExplorer({
@@ -36,6 +34,7 @@ export function EliteSinglesExplorer({
   const fixtureGroups = useMemo(() => {
     const map = new Map<string, DailySurePick[]>()
     for (const pick of allLivePicks) {
+      if (!isAllowedMarket(pick.marketName, pick.marketId, pick.marketFamily, pick.market)) continue
       if (!map.has(pick.eventId)) {
         map.set(pick.eventId, [])
       }
@@ -112,15 +111,13 @@ export function EliteSinglesExplorer({
         const hasMatchingMarket = allFixturePicks.some((p) => {
           const mLower = (p.marketName + ' ' + p.market).toLowerCase()
           const fLower = (p.marketFamily || '').toLowerCase()
-          if (cat === 'main') return fLower === 'match_result' || mLower.includes('1x2') || mLower.includes('double chance') || mLower.includes('2-up') || mLower.includes('2up')
-          if (cat === 'goals') return fLower === 'goals' || fLower === 'btts' || mLower.includes('over') || mLower.includes('under') || mLower.includes('gg')
-          if (cat === 'corners') return fLower === 'corners' || mLower.includes('corner')
-          if (cat === 'half') return fLower === 'intervals_halves' || mLower.includes('half') || mLower.includes('interval')
-          if (cat === 'team') return fLower === 'team_goals' || fLower === 'cleansheet' || mLower.includes('team') || mLower.includes('clean sheet')
-          if (cat === 'special') return mLower.includes('2-up') || mLower.includes('special') || mLower.includes('multi') || mLower.includes('combo') || fLower === 'handicap' || mLower.includes('handicap')
-          if (cat === 'match') return fLower === 'match_result' || mLower.includes('1x2') || mLower.includes('combo')
-          if (cat === 'booking') return fLower === 'cards_bookings' || mLower.includes('card') || mLower.includes('booking')
-          if (cat === 'minutes') return fLower === 'intervals_halves' || mLower.includes('minute') || mLower.includes('before')
+          const idStr = String(p.marketId || '')
+          if (cat === '1x2') return idStr === '1' || fLower === 'match_result'
+          if (cat === 'early') return idStr === '60100' || idStr === '60200' || fLower === 'early_payout' || mLower.includes('1up') || mLower.includes('2up')
+          if (cat === 'dc') return idStr === '10' || fLower === 'double_chance' || mLower.includes('double chance')
+          if (cat === 'goals') return idStr === '18' || (fLower === 'goals' && !mLower.includes('corner'))
+          if (cat === 'corners') return idStr === '166' || fLower === 'corners' || mLower.includes('corner')
+          if (cat === '1h_1x2') return idStr === '60' || fLower === 'halves' || mLower.includes('1h 1x2') || mLower.includes('1st half')
           return true
         })
         if (!hasMatchingMarket) return false

@@ -560,13 +560,24 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                         {msg.slip.bookingCode}
                       </strong>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => navigator.clipboard.writeText(msg.slip!.bookingCode!)}
-                      className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
-                    >
-                      Copy Code
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard.writeText(msg.slip!.bookingCode!)}
+                        className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+                      >
+                        Copy Code
+                      </button>
+                      <a
+                        href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(msg.slip.bookingCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-[#dfff46] hover:bg-[#d2f23a] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                      >
+                        <span>Open on SportyBet</span>
+                        <span aria-hidden="true">↗</span>
+                      </a>
+                    </div>
                   </div>
                 )}
 

@@ -85,6 +85,7 @@ export function buildFootballPunditRationale(
 
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import { buildFootballModel, evaluateCalibratedLine, type MarketLine } from './footballPredictionEngine'
+import { isAllowedMarket } from './allowedMarkets'
 
 export type FixtureAnalysisStatus = 'QUALIFIED' | 'NO_QUALIFYING_SELECTION' | 'INSUFFICIENT_DATA'
 
@@ -137,8 +138,12 @@ export interface TargetOddsAssemblyResult {
 
 /**
  * Checks if a market belongs to any of the user's allowed families or SportyBet categories.
+ * HARD POLICY: Only 1X2, Over/Unders, Corners, 1X2 1UP/2UP, Double Chance, and 1H 1X2 are ever allowed.
  */
-export function isMarketFamilyAllowed(marketFamily: string, marketName: string, allowedFamilies: string[]): boolean {
+export function isMarketFamilyAllowed(marketFamily: string, marketName: string, allowedFamilies: string[], marketId?: string | number | null, selectionText?: string | null): boolean {
+  if (!isAllowedMarket(marketName, marketId, marketFamily, selectionText)) {
+    return false
+  }
   if (allowedFamilies.includes('ALL') || allowedFamilies.includes('all') || allowedFamilies.length === 0) return true
 
   const famLower = (marketFamily || '').toLowerCase()
@@ -148,28 +153,20 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
     const a = allowed.toLowerCase()
     if (a === 'all') return true
 
-    // Direct strict family match (prevents e.g. selecting 'match_result' + 'corners' from leaking Goals/1UP/Double Chance!)
     if (famLower) {
       if (famLower === a) return true
-      // Explicitly allow standard aliases ONLY when mapped accurately to that category
       if (a === 'main' && (famLower === 'match_result' || famLower === 'double_chance' || famLower === 'early_payout')) return true
-      if ((a === 'half' || a === 'intervals_halves') && (famLower === 'halves' || famLower === 'intervals_halves')) return true
-      if (a === 'team' && (famLower === 'team_goals' || famLower === 'cleansheet')) return true
-      if ((a === 'booking' || a === 'cards') && famLower === 'cards_bookings') return true
+      if ((a === 'half' || a === 'intervals_halves') && famLower === 'halves') return true
       continue
     }
 
     // Fallback keyword matching only when marketFamily is unlabelled
-    if (a === 'match_result' && (nameLower === '1x2' || nameLower === 'draw no bet' || nameLower === 'winner') && !nameLower.includes('&') && !nameLower.includes('half')) return true
+    if (a === 'match_result' && (nameLower === '1x2' || nameLower.includes('match result')) && !nameLower.includes('half') && !nameLower.includes('1h')) return true
     if (a === 'early_payout' && (nameLower.includes('1up') || nameLower.includes('2up') || nameLower.includes('2-up'))) return true
     if (a === 'double_chance' && nameLower.includes('double chance')) return true
-    if (a === 'combos' && (nameLower.includes('&') || nameLower.includes('combo'))) return true
-    if ((a === 'halves' || a === 'half' || a === 'intervals_halves') && nameLower.includes('half')) return true
-    if (a === 'goals' && (nameLower.includes('over/under') || nameLower.includes('multigoals') || nameLower.includes('total goals')) && !nameLower.includes('corner')) return true
-    if (a === 'btts' && (nameLower.includes('btts') || nameLower.includes('gg/ng') || nameLower.includes('both teams'))) return true
+    if ((a === 'halves' || a === 'half' || a === 'intervals_halves') && (nameLower.includes('1h 1x2') || nameLower.includes('1st half') || nameLower.includes('first half'))) return true
+    if (a === 'goals' && (nameLower.includes('over/under') || nameLower.includes('total goals')) && !nameLower.includes('corner')) return true
     if (a === 'corners' && nameLower.includes('corner')) return true
-    if ((a === 'team' || a === 'team_goals') && (nameLower.includes('team') || nameLower.includes('clean sheet'))) return true
-    if (a === 'handicap' && nameLower.includes('handicap')) return true
   }
 
   return false
@@ -240,9 +237,9 @@ export function analyzeFixtureIndependently(
   const marketBook: MarketLine[] = fixtureMarkets.map(toMarketLine)
   const model = buildFootballModel(marketBook)
 
-  // 2. Filter markets to only those within the user's permitted families
+  // 2. Filter markets to only those strictly within allowed policy AND user's permitted families
   const candidateMarkets = fixtureMarkets.filter(pick =>
-    isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, allowedFamilies)
+    isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, allowedFamilies, pick.marketId, pick.market)
   )
 
   if (candidateMarkets.length === 0) {
@@ -309,15 +306,12 @@ export function analyzeFixtureIndependently(
       : calibrated!.edge
     const ev = Number((trueProb * odds - 1).toFixed(4))
 
-    // Strict Punter Market Rules: Disqualify Under outcomes, traps & obscure trivia
-    const isUnder = outcomeLower.includes('under') || outcomeLower === 'u'
+    // Strict Punter Market Rules: Allow both Over & Under for Over/Unders and Corners; reject traps & obscure trivia
     const isObscure = nameLower.includes('odd/even') || nameLower.includes('last corner') || nameLower.includes('exact corner') || nameLower.includes('corner range') || nameLower.includes('interval') || nameLower.includes('minute')
     const isModelTrap = Boolean(pick.optaStats?.trapWarning && edge < -0.02) || (hasOpta && edge < -0.06)
 
     let disqualification: string | undefined
-    if (isUnder) {
-      disqualification = 'Under outcomes are excluded from football accumulator slips.'
-    } else if (isObscure) {
+    if (isObscure) {
       disqualification = 'Obscure or coin-toss trivia markets are excluded.'
     } else if (isModelTrap) {
       disqualification = pick.optaStats?.trapWarning || 'Rejected by statistical regression / negative edge check.'
@@ -766,7 +760,7 @@ export function assembleTargetOddsTicket(
 
   // ── Balanced Diversity Filter: Scale core families naturally, cap niche props at <= 2 ──
   if (bestCombination.length > 2) {
-    const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result'])
+    const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves'])
     const maxCore = Math.max(4, Math.ceil(bestCombination.length * 0.42))
     const maxNiche = 2
     const familyCounts: Record<string, number> = {}

@@ -340,7 +340,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     for (const p of allLivePicks) {
       if (top10Only && !p.isTop10League) continue
       if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
-      if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies)) continue
+      if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market)) continue
       if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
       fixtureMap.get(p.eventId)!.push(p)
     }
@@ -349,7 +349,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     if (fixtureMap.size < 4 && top10Only) {
       for (const p of allLivePicks) {
         if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
-        if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies)) continue
+        if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market)) continue
         if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
         fixtureMap.get(p.eventId)!.push(p)
       }
@@ -593,8 +593,8 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           }
           finalPicks = mixed
         } else if (explicitFamilies.length === 0) {
-          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result'])
-          const diversePoolFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'btts', 'team_goals', 'corners', 'handicap'])
+          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves'])
+          const diversePoolFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves'])
           const maxCore = Math.max(2, Math.ceil(finalPicks.length * 0.28))
           const maxNiche = Math.max(2, Math.ceil(finalPicks.length * 0.22))
           const familyCounts: Record<string, number> = {}

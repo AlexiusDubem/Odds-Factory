@@ -348,7 +348,7 @@ Use emojis. Be brutally honest. Format beautifully.`,
       find_alternatives: `
 For each leg, find exactly 3 safer market alternatives. Return a raw JSON array where each element is an EditDirective:
 [{ "legId": "...", "changed": true, "dropped": false, "market": "Safe Market Name", "message": "Reason backed by data" }]
-Use ONLY these exact safe market strings: "Over 0.5", "Over 1.5", "Under 3.5", "Under 4.5", "Home or Draw", "Away or Draw", "Draw No Bet", "BTTS Yes", "BTTS No".`,
+Use ONLY these exact allowed market strings: "1X2", "1X2 1UP", "1X2 2UP", "Double Chance", "Home or Draw", "Away or Draw", "Over 0.5", "Over 1.5", "Over 2.5", "Under 2.5", "Under 3.5", "Under 4.5", "Corners Over 8.5", "Corners Under 9.5", "1H 1X2".`,
 
       remove_leg: `
 For each leg, decide: REMOVE or KEEP. Return a raw JSON array of EditDirective objects:
@@ -383,8 +383,8 @@ ${dataSection}
 [ACTION: ${action.toUpperCase()}]
 ${actionInstructions[action]}
 
-Valid Safe Market Strings (use EXACTLY):
-Football: "Over 0.5", "Over 1.5", "Asian Over 2.0", "Asian Over 3.0", "Over 2.5", "Home or Draw", "Away or Draw", "Draw No Bet", "BTTS Yes", "2UP Early Payout", "Corners Over 8.5"
+Valid Allowed Market Strings (use EXACTLY — nothing else allowed):
+Football: "1X2", "1X2 1UP", "1X2 2UP", "Double Chance", "Home or Draw", "Away or Draw", "Over 0.5", "Over 1.5", "Over 2.5", "Under 2.5", "Under 3.5", "Under 4.5", "Corners Over 8.5", "Corners Under 9.5", "1H 1X2"
 `
   }
 
