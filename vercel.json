@@ -23,6 +23,10 @@
       "destination": "/api/telegram/webhook?__action=stats"
     },
     {
+      "source": "/api/whatsapp/webhook",
+      "destination": "/api/telegram/webhook?__action=whatsapp"
+    },
+    {
       "source": "/api/sportybet/:match*",
       "destination": "https://www.sportybet.com/api/ng/:match*"
     },
