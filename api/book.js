@@ -1,5 +1,6 @@
 import dns from 'node:dns'
 try { dns.setDefaultResultOrder('ipv4first') } catch {}
+import { verifyGatewayRequest } from './_lib/wa-auth.js'
 
 export function validateSelections(selections) {
   const invalid = selections.filter(
@@ -40,6 +41,9 @@ async function postShare(selections, device, source, regionCode = 'ng') {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
+
+  const gwAuth = verifyGatewayRequest(req);
+  if (!gwAuth.ok) return res.status(401).json({ success: false, error: gwAuth.error });
   
   let body = req.body || {};
   if (typeof body === 'string') {

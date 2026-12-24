@@ -19,6 +19,7 @@ import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { callGemini } from './_lib/gemini-client.js'
 import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
+import { verifyGatewayRequest } from './_lib/wa-auth.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -117,6 +118,11 @@ function buildClosestSafeSwap(opta, home, away, currentMarket, currentProb) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' })
+  }
+
+  const gwAuth = verifyGatewayRequest(req)
+  if (!gwAuth.ok) {
+    return res.status(401).json({ success: false, error: gwAuth.error })
   }
 
   let body = req.body || {}

@@ -36,3 +36,9 @@ ofi_ml/data/*.csv
 ofi_ml/data/raw/
 ofi_ml/artifacts/*.pkl
 .netlify
+
+# WhatsApp Baileys Gateway (never commit sessions or gateway node_modules)
+wa-auth/
+auth_info*/
+apps/wa-gateway/node_modules/
+apps/wa-gateway/.env

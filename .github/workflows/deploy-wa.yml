@@ -1,0 +1,50 @@
+name: Deploy WhatsApp Gateway to VPS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/wa-gateway/**'
+      - '.github/workflows/deploy-wa.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: SSH Deploy & PM2 Reload
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy Baileys Gateway via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script_stop: true
+          script: |
+            set -e
+            APP_DIR="${{ secrets.VPS_APP_DIR }}"
+            if [ -z "$APP_DIR" ]; then
+              APP_DIR="$HOME/Odds-Factory"
+            fi
+
+            cd "$APP_DIR"
+            git fetch origin main
+            git checkout main
+            git pull --ff-only origin main
+
+            cd "$APP_DIR/apps/wa-gateway"
+            npm ci --omit=dev
+
+            if pm2 describe odds-factory-wa >/dev/null 2>&1; then
+              pm2 reload ecosystem.config.cjs --update-env
+            else
+              pm2 start ecosystem.config.cjs
+            fi
+            pm2 save
+
+            sleep 2
+            pm2 status odds-factory-wa
+            curl -fsS http://127.0.0.1:3010/health

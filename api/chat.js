@@ -15,6 +15,7 @@ import { callGemini } from './_lib/gemini-client.js'
 import picksHandler from './today-sure-picks.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { ALLOWED_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
+import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import {
   buildFixtureOptaProfile,
   evaluateMarketWithOpta,
@@ -841,6 +842,11 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' })
+  }
+
+  const gwAuth = verifyGatewayRequest(req)
+  if (!gwAuth.ok) {
+    return res.status(401).json({ success: false, error: gwAuth.error })
   }
 
   let body = req.body || {}
