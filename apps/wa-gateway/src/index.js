@@ -85,6 +85,7 @@ function enqueueSafeReply(sock, jid, text, options = {}) {
 
       try {
         await trySend(activeSock || sock)
+        logger.info({ jid, len: text.length }, 'WhatsApp reply sent')
       } catch (err) {
         logger.warn({ err: err?.message || err, jid }, 'Initial WhatsApp send failed; waiting briefly to retry on active socket')
         // Wait up to 8s if a 500/515 reconnect is in progress, then retry once
@@ -95,6 +96,7 @@ function enqueueSafeReply(sock, jid, text, options = {}) {
         if (activeSock && isConnected) {
           try {
             await activeSock.sendMessage(jid, payload, sendOpts)
+            logger.info({ jid, len: text.length }, 'WhatsApp reply sent on retry')
             return
           } catch (retryErr) {
             logger.warn({ err: retryErr?.message || retryErr, jid }, 'Retry sending WhatsApp reply also failed')
@@ -217,10 +219,10 @@ async function startGateway() {
 
     const sock = makeWASocket({
       version,
-      logger: pino({ level: 'silent' }),
+      logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' }),
       auth: {
         creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
+        keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'warn' })),
       },
       browser: Browsers.ubuntu('Chrome'),
       syncFullHistory: false,
@@ -310,15 +312,24 @@ async function startGateway() {
     })
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify' || !Array.isArray(messages)) return
+      if (!Array.isArray(messages)) return
 
       for (const msg of messages) {
         const jid = msg?.key?.remoteJid || ''
+        const rawText = extractMessageText(msg)
+        logger.info({
+          type,
+          jid,
+          fromMe: Boolean(msg?.key?.fromMe),
+          participant: msg?.key?.participant || null,
+          hasText: Boolean(rawText),
+        }, 'WA messages.upsert')
+
+        if (type !== 'notify') continue
         if (!jid || msg.key.fromMe) continue
         if (jid === 'status@broadcast') continue
 
         const isGroup = jid.endsWith('@g.us')
-        const rawText = extractMessageText(msg)
         if (!rawText && !isGroup) continue
 
         let text = rawText
