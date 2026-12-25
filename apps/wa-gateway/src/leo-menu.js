@@ -1,11 +1,16 @@
 /**
- * Odds Factory — UBA LEO-Style Numbered WhatsApp Menu & Conversational Router
+ * Odds Factory — UBA LEO-Style Numbered WhatsApp Menu & Full Feature Router
  *
- * Supports:
- * - Greeting ("Hi", "Hello", "Menu", "0") -> crisp numbered menu
- * - Numbered choices ("1".."6", "0")
- * - Stateful follow-ups (e.g. pressing "5" then sending code, "B" to book, "N" for next)
- * - Direct shortcuts (pasting a SportyBet code or natural language anytime)
+ * Parity with Telegram Bot + Full Custom Odds & Conditions:
+ * - "Hi" / "Menu" / "0" -> UBA LEO numbered menu
+ * - "1" -> Today's Top Picks (reply "B" to book on SportyBet)
+ * - "2" -> Safe Banker (user chooses ANY target odds, e.g. 2, 3, 5)
+ * - "3" -> Daily Rollover (user chooses ANY target odds + "N" to rotate fresh matches)
+ * - "4" -> Build Custom Slip (any odds, timeframe, & market conditions)
+ * - "5" -> Audit a SportyBet Code (leg-by-leg risk + safer swaps)
+ * - "6" -> AI Analyst (ask anything, paste matches, or natural language)
+ * - Direct shortcuts anytime: send any number ("15"), natural language ("20 odds corners & 1X2"),
+ *   or any 5-8 char SportyBet code ("X60VQ9")!
  */
 
 import {
@@ -16,7 +21,7 @@ import {
   loadBookingCode,
 } from './vercel-client.js'
 
-const SESSION_TTL_MS = 20 * 60 * 1000
+const SESSION_TTL_MS = 25 * 60 * 1000
 const userSessions = new Map()
 
 function getSession(jid) {
@@ -25,7 +30,15 @@ function getSession(jid) {
   if (existing && now - existing.updatedAt < SESSION_TTL_MS) {
     return existing
   }
-  const fresh = { step: 'idle', lastPicks: [], lastCommand: null, updatedAt: now }
+  const fresh = {
+    step: 'idle',
+    lastPicks: [],
+    lastCommand: null,
+    lastPrompt: null,
+    lastHeading: null,
+    usedEventIds: [],
+    updatedAt: now,
+  }
   userSessions.set(jid, fresh)
   return fresh
 }
@@ -41,18 +54,18 @@ export function buildMainMenu(pushName = '') {
   const hello = pushName ? `Hi *${pushName}*, welcome to *Odds Factory* 👋` : 'Welcome to *Odds Factory* 👋'
   return [
     hello,
-    '_6 Core Markets: 1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2_',
+    '_Allowed Markets: 1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2_',
     '',
     'Reply with a number:',
     '*1.* 🎯 Today\'s Top Picks',
-    '*2.* 🛡️ Safe Banker (2 Odds)',
-    '*3.* 📈 Daily Rollover (2 Odds)',
-    '*4.* ⚡ Quick Acca (5 Odds)',
+    '*2.* 🛡️ Safe Banker _(choose your odds)_',
+    '*3.* 📈 Daily Rollover _(choose your odds)_',
+    '*4.* ⚡ Build Custom Slip _(any odds & markets)_',
     '*5.* 🔍 Audit a SportyBet Code',
-    '*6.* 🤖 Custom Slip / AI Analyst',
+    '*6.* 🤖 AI Analyst / Paste Matches',
     '*0.* 📋 Main Menu',
     '',
-    '_Or paste any SportyBet code (e.g. X60VQ9) directly._',
+    '_Shortcuts: Send any odds directly (e.g. *10*, *50 odds corners & 1X2*) or paste a code (*X60VQ9*)._',
   ].join('\n')
 }
 
@@ -78,6 +91,9 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
       `*${idx + 1}. ${p.matchLabel}*`,
       `   ▸ ${p.market} *@${Number(p.odds).toFixed(2)}* (${pct}%)`
     )
+    if (p.modelRationale) {
+      lines.push(`   _${String(p.modelRationale).slice(0, 120)}_`)
+    }
   })
 
   if (slip.bookingCode) {
@@ -91,12 +107,7 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
     lines.push('', `⚠️ Booking note: ${slip.bookingError}`)
   }
 
-  if (showNextHint) {
-    lines.push('', '_Reply *N* for a fresh slip, or *0* for Menu._')
-  } else {
-    lines.push('', '_Reply *0* for Menu._')
-  }
-
+  lines.push('', showNextHint ? '_Reply *N* for a fresh slip, or *0* for Menu._' : '_Reply *0* for Menu._')
   return lines.join('\n')
 }
 
@@ -132,10 +143,7 @@ async function handleTodayPicks(jid) {
     )
   })
 
-  lines.push(
-    '',
-    'Reply *B* to book these on SportyBet, or *0* for Menu.'
-  )
+  lines.push('', 'Reply *B* to book these on SportyBet, or *0* for Menu.')
   return lines.join('\n')
 }
 
@@ -270,6 +278,25 @@ async function handleAuditCode(rawCode) {
   return lines.join('\n')
 }
 
+async function runAndRememberSlip(jid, prompt, heading) {
+  const res = await askVercelAnalyst(prompt)
+  setSession(jid, {
+    step: 'idle',
+    lastPrompt: prompt,
+    lastHeading: heading,
+  })
+  return formatAnalystSlipResponse(res, heading, true)
+}
+
+function parseOddsInput(raw) {
+  const cleaned = String(raw || '').toLowerCase().replace(/,/g, '').trim()
+  const kMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*k$/)
+  if (kMatch) return Math.min(2500, Math.max(1.2, parseFloat(kMatch[1]) * 1000))
+  const numMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*(?:x|odds?)?$/)
+  if (numMatch) return Math.min(2500, Math.max(1.2, parseFloat(numMatch[1])))
+  return null
+}
+
 export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   const text = String(rawText || '').trim()
   if (!text) return null
@@ -283,7 +310,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     return buildMainMenu(pushName)
   }
 
-  // Extract SportyBet shareCode if pasted directly anywhere
+  // Direct SportyBet shareCode or URL anywhere
   const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
   const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
   if (urlCode || bareCode) {
@@ -291,16 +318,41 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     return handleAuditCode(urlCode || bareCode)
   }
 
-  // Handle stateful follow-ups first
+  // Stateful follow-ups
+  if (session.step === 'awaiting_safe_odds') {
+    const oddsVal = parseOddsInput(text)
+    if (oddsVal) {
+      return runAndRememberSlip(jid, `Give me ${oddsVal} odds safe today`, `🛡️ SAFE BANKER (${oddsVal} ODDS)`)
+    }
+    return runAndRememberSlip(jid, `safe ${text}`, '🛡️ SAFE BANKER')
+  }
+
+  if (session.step === 'awaiting_rollover_odds') {
+    const oddsVal = parseOddsInput(text)
+    if (oddsVal) {
+      return runAndRememberSlip(jid, `Give me ${oddsVal} odds safe rollover today`, `📈 ROLLOVER (${oddsVal} ODDS)`)
+    }
+    return runAndRememberSlip(jid, `rollover ${text}`, '📈 ROLLOVER SLIP')
+  }
+
+  if (session.step === 'awaiting_custom_slip') {
+    const oddsVal = parseOddsInput(text)
+    const prompt = oddsVal ? `Give me ${oddsVal} odds today` : text
+    return runAndRememberSlip(jid, prompt, '⚡ CUSTOM SLIP')
+  }
+
   if (session.step === 'awaiting_audit_code') {
     setSession(jid, { step: 'idle' })
     return handleAuditCode(text)
   }
 
-  if (session.step === 'awaiting_custom_prompt') {
-    setSession(jid, { step: 'idle', lastCommand: '6' })
+  if (session.step === 'awaiting_ai_analyst') {
+    setSession(jid, { step: 'idle' })
     const res = await askVercelAnalyst(text)
-    return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
+    if (res?.slip?.picks?.length) {
+      return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
+    }
+    return `${res?.reply || 'No response right now.'}\n\n_Reply *0* for Menu._`
   }
 
   // Book cached picks from Option 1
@@ -309,53 +361,57 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     return handleBookCachedPicks(jid)
   }
 
-  // Next / Rotate slip from Options 2, 3, 4
-  if (/^(n|next)$/i.test(lower) && ['2', '3', '4'].includes(session.lastCommand)) {
-    const cmd = session.lastCommand
-    if (cmd === '2') {
-      const res = await askVercelAnalyst('Give me 2 odds safe today')
-      return formatAnalystSlipResponse(res, '🛡️ SAFE BANKER (2 ODDS)')
-    }
-    if (cmd === '3') {
-      const res = await askVercelAnalyst('Give me 2 odds safe rollover today')
-      return formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER (2 ODDS)')
-    }
-    if (cmd === '4') {
-      const res = await askVercelAnalyst('Give me 5 odds today')
-      return formatAnalystSlipResponse(res, '⚡ QUICK ACCA (5 ODDS)')
-    }
+  // Rotate / Next fresh slip
+  if (/^(n|next)$/i.test(lower) && session.lastPrompt) {
+    return runAndRememberSlip(jid, session.lastPrompt, session.lastHeading || '⚡ FRESH SLIP')
   }
 
-  // Numbered UBA LEO Menu Options
+  // UBA LEO Numbered Menu Options
   if (text === '1') {
     return handleTodayPicks(jid)
   }
   if (text === '2') {
-    setSession(jid, { step: 'idle', lastCommand: '2' })
-    const res = await askVercelAnalyst('Give me 2 odds safe today')
-    return formatAnalystSlipResponse(res, '🛡️ SAFE BANKER (2 ODDS)')
+    setSession(jid, { step: 'awaiting_safe_odds', lastCommand: '2' })
+    return '🛡️ *Safe Banker*\n\nHow many odds do you want? _(e.g. *2*, *3*, *4*, *5*, or any number)_\n\n_Reply *0* for Menu._'
   }
   if (text === '3') {
-    setSession(jid, { step: 'idle', lastCommand: '3' })
-    const res = await askVercelAnalyst('Give me 2 odds safe rollover today')
-    return formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER (2 ODDS)')
+    setSession(jid, { step: 'awaiting_rollover_odds', lastCommand: '3' })
+    return '📈 *Daily Rollover*\n\nEnter your Rollover target odds _(e.g. *2*, *3*, *5*, or any number)_:\n\n_Reply *0* for Menu._'
   }
   if (text === '4') {
-    setSession(jid, { step: 'idle', lastCommand: '4' })
-    const res = await askVercelAnalyst('Give me 5 odds today')
-    return formatAnalystSlipResponse(res, '⚡ QUICK ACCA (5 ODDS)')
+    setSession(jid, { step: 'awaiting_custom_slip', lastCommand: '4' })
+    return [
+      '⚡ *Build Custom Slip*',
+      '',
+      'Tell me your exact odds & conditions:',
+      '• *"10 odds today"*',
+      '• *"25 odds over 1.5 & double chance"*',
+      '• *"100 odds corners, 1X2, 1UP weekend"*',
+      '• *"5 odds only 1H 1X2"*',
+      '',
+      '_Reply *0* for Menu._',
+    ].join('\n')
   }
   if (text === '5') {
     setSession(jid, { step: 'awaiting_audit_code', lastCommand: '5' })
-    return '🔍 *Audit a SportyBet Code*\n\nReply with your booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* to cancel._'
+    return '🔍 *Audit a SportyBet Code*\n\nReply with your booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* for Menu._'
   }
   if (text === '6') {
-    setSession(jid, { step: 'awaiting_custom_prompt', lastCommand: '6' })
-    return '🤖 *AI Analyst*\n\nTell me what you want (e.g. *"10 odds corners & 1X2"*, *"5 odds 1H 1X2"*) or paste matches to audit.\n\n_Reply *0* to cancel._'
+    setSession(jid, { step: 'awaiting_ai_analyst', lastCommand: '6' })
+    return '🤖 *AI Analyst*\n\nAsk any football question, request a custom slip, or paste matches to audit & book.\n\n_Reply *0* for Menu._'
   }
 
-  // Fallback: direct natural-language request -> AI Analyst
-  setSession(jid, { step: 'idle', lastCommand: '6' })
+  // Direct number shortcut when idle (e.g. user sends "15" or "100")
+  const directOdds = parseOddsInput(text)
+  if (directOdds) {
+    return runAndRememberSlip(jid, `Give me ${directOdds} odds today`, `⚡ ${directOdds} ODDS SLIP`)
+  }
+
+  // Direct natural-language request / pasted matches -> AI Analyst
   const res = await askVercelAnalyst(text)
-  return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
+  if (res?.slip?.picks?.length) {
+    setSession(jid, { step: 'idle', lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
+    return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
+  }
+  return `${res?.reply || 'Ask me for any odds, markets, or paste a SportyBet code!'}\n\n_Reply *0* for Menu._`
 }

@@ -27,7 +27,7 @@ import makeWASocket, {
 import { handleIncomingWhatsAppText } from './leo-menu.js'
 
 const PORT = Number(process.env.PORT || 3010)
-const WA_BOT_NUMBER = String(process.env.WA_BOT_NUMBER || '2348120067869').replace(/\D/g, '')
+const WA_BOT_NUMBER = String(process.env.WA_BOT_NUMBER || '2349045814444').replace(/\D/g, '')
 const WA_USE_PAIRING_CODE = String(process.env.WA_USE_PAIRING_CODE || 'true').toLowerCase() === 'true'
 const WA_AUTH_DIR = path.resolve(process.env.WA_AUTH_DIR || (process.platform === 'win32' ? '../wa-auth' : '/home/ubuntu/wa-auth'))
 

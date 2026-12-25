@@ -12,7 +12,7 @@ Lightweight, $0/month WhatsApp bot using `@whiskeysockets/baileys` with **UBA LE
 ### On AWS EC2 Ubuntu VM (`~/Odds-Factory/apps/wa-gateway/.env`)
 ```env
 VERCEL_API_BASE=https://oddsfactorybetsai.vercel.app
-WA_BOT_NUMBER=2348120067869
+WA_BOT_NUMBER=2349045814444
 WA_USE_PAIRING_CODE=true
 WA_AUTH_DIR=/home/ubuntu/wa-auth
 WA_GATEWAY_SECRET=<same-secret-as-vercel>
@@ -50,11 +50,11 @@ pm2 start ecosystem.config.cjs
 pm2 save
 pm2 startup  # run the sudo command printed by PM2
 
-# 5. View pairing code for 2348120067869
+# 5. View pairing code for 2349045814444
 pm2 logs odds-factory-wa --lines 40
 ```
 
-Link in WhatsApp on your dedicated SIM (`2348120067869`):
+Link in WhatsApp on your dedicated SIM (`2349045814444`):
 **WhatsApp -> Settings -> Linked Devices -> Link a Device -> Link with phone number instead** -> enter the 8-character pairing code printed in `pm2 logs`.
 
 ---
