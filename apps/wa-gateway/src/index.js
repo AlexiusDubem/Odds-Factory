@@ -315,21 +315,27 @@ async function startGateway() {
       if (!Array.isArray(messages)) return
 
       for (const msg of messages) {
-        const jid = msg?.key?.remoteJid || ''
+        const rawJid = msg?.key?.remoteJid || ''
+        const altJid = msg?.key?.remoteJidAlt || ''
         const rawText = extractMessageText(msg)
         logger.info({
           type,
-          jid,
+          jid: rawJid,
+          altJid: altJid || null,
           fromMe: Boolean(msg?.key?.fromMe),
           participant: msg?.key?.participant || null,
           hasText: Boolean(rawText),
         }, 'WA messages.upsert')
 
         if (type !== 'notify') continue
-        if (!jid || msg.key.fromMe) continue
-        if (jid === 'status@broadcast') continue
+        if (!rawJid || msg.key.fromMe) continue
+        if (rawJid === 'status@broadcast') continue
 
-        const isGroup = jid.endsWith('@g.us')
+        const isGroup = rawJid.endsWith('@g.us')
+        // Prefer @s.whatsapp.net phone JID over @lid for DM replies when available (avoids missing tctoken 463)
+        const jid = !isGroup && rawJid.endsWith('@lid') && altJid.endsWith('@s.whatsapp.net')
+          ? altJid
+          : rawJid
         if (!rawText && !isGroup) continue
 
         let text = rawText
