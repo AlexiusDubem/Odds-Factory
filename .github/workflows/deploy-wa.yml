@@ -36,7 +36,11 @@ jobs:
             git pull --ff-only origin main
 
             cd "$APP_DIR/apps/wa-gateway"
-            npm ci --omit=dev
+            if [ -f package-lock.json ]; then
+              npm ci --omit=dev
+            else
+              npm install --omit=dev
+            fi
 
             if pm2 describe odds-factory-wa >/dev/null 2>&1; then
               pm2 reload ecosystem.config.cjs --update-env
