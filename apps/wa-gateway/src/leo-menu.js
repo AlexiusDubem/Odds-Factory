@@ -359,9 +359,21 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   const session = getSession(jid)
 
   // 0. Greetings / Menu reset
-  if (/^(hi|hello|hey|menu|start|help|leo|0)$/i.test(lower)) {
+  if (/^(hi+|hello+|hey+|yo+|sup|good\s*(?:morning|afternoon|evening)|menu|start|help|leo|0)[!.,\s]*$/i.test(lower)) {
     setSession(jid, { step: 'idle', lastCommand: '0' })
     return buildMainMenu(pushName)
+  }
+
+  // Natural-language Audit Code (e.g. "audit X60VQ9", "check code X60VQ9")
+  const auditPhrase = text.match(/^(?:audit|check|verify|inspect)\s+(?:code\s+)?([A-Za-z0-9]{4,10})$/i)?.[1]
+  if (auditPhrase && !/^\d+$/.test(auditPhrase)) {
+    setSession(jid, { step: 'idle' })
+    return handleAuditCode(auditPhrase)
+  }
+
+  // Natural-language Today's Picks shortcut
+  if (/^(?:today'?s?\s*picks?|picks?\s*today|top\s*picks?)[!.,\s]*$/i.test(lower)) {
+    return handleTodayPicks(jid)
   }
 
   // Direct SportyBet shareCode or URL anywhere
