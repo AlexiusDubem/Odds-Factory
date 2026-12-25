@@ -257,9 +257,16 @@ function extractRequestedMarkets(text = '') {
     addMarket('halves')
     strictMarketIds.push('60')
   }
-  if (normalized.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away|away or draw)\b/.test(normalized)) {
+  if (normalized.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away|away or draw|home or away)\b/.test(normalized)) {
     addMarket('double_chance')
     strictMarketIds.push('10')
+    if (/\b(home or away|12)\b/.test(normalized)) {
+      exactMarketPhrase = 'Home or Away'
+    } else if (/\b(home or draw|1x)\b/.test(normalized)) {
+      exactMarketPhrase = 'Home or Draw'
+    } else if (/\b(draw or away|away or draw|x2)\b/.test(normalized)) {
+      exactMarketPhrase = 'Draw or Away'
+    }
   }
   if (
     (normalized.includes('1x2') && !normalized.includes('1h 1x2')) ||
@@ -309,7 +316,7 @@ function extractRequestedMarkets(text = '') {
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine|combo)\b/.test(normalized)
-  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b|\bnothing else\b/.test(normalized)
+  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?market\b|\bkeep\s+(?:the\s+)?market\b|\bnothing else\b/.test(normalized)
 
   // If user asks for a single strict market (e.g. "1x2 only") without "etc/options", enforce strictly.
   // If user asks for multiple markets OR mentions "etc/options/mixed", prefer those markets without locking out high-odds builds!
@@ -385,8 +392,26 @@ function pickMatchesLeagueFilters(pick, leagueFilters = []) {
   })
 }
 
-function heuristicParseIntent(message = '') {
+function heuristicParseIntent(message = '', hasCurrentPicks = false) {
   const lower = message.toLowerCase()
+  const isEditCommand =
+    hasCurrentPicks &&
+    /\b(edit|modify|adjust|update|change|remove\s+risky|drop\s+risky|keep\s+(?:only\s+)?(?:safe|green)|only\s+green|don'?t\s+change\s+(?:the\s+)?market|keep\s+(?:the\s+)?market|this\s+slip|game\s+i\s+sent|code\s+i\s+sent)\b/i.test(lower)
+
+  if (isEditCommand) {
+    const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly } = extractRequestedMarkets(lower)
+    return {
+      mode: 'edit_slip',
+      targetOdds: parseTargetOddsFromText(lower),
+      keepGreenOnly: /\b(remove\s+risky|drop\s+risky|keep\s+(?:only\s+)?(?:safe|green)|only\s+green|green\s+only)\b/i.test(lower),
+      keepSameMarket: /\b(don'?t\s+change\s+(?:the\s+)?market|keep\s+(?:the\s+)?(?:same\s+)?market|same\s+market)\b/i.test(lower) && markets[0] === 'ALL',
+      markets,
+      strictMarketIds,
+      strictMarketsOnly: true,
+      exactMarketPhrase,
+      leagueFilters: extractRequestedLeagues(message),
+    }
+  }
   const hasMultipleMatches =
     (message.match(/\bvs\b/gi) || []).length >= 1 ||
     (message.includes(',') && /\b(over|1x|x2|win|gg|btts|dnb|corner|1up|2up)\b/i.test(message) && !/(book|build|give me|generate|odds|markets?\s*options)/i.test(lower)) ||
@@ -1009,6 +1034,125 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
   }
 }
 
+async function runEditSlip(intent, userMessage, currentPicks = []) {
+  const baseLegs = Array.isArray(currentPicks) ? currentPicks.filter(Boolean) : []
+  if (baseLegs.length === 0) {
+    return runBuildTicket({ ...intent, mode: 'build_ticket' }, userMessage)
+  }
+
+  // 1. Optional filter: keep only green/safe legs
+  let workingLegs = intent.keepGreenOnly
+    ? baseLegs.filter((p) => !p.isRisky && p.status !== 'RISKY' && p.status !== 'NO_DATA')
+    : [...baseLegs]
+  if (intent.keepGreenOnly && workingLegs.length === 0) {
+    workingLegs = baseLegs.filter((p) => !p.isRisky)
+  }
+  if (workingLegs.length === 0) {
+    return {
+      success: true,
+      mode: 'edit_slip',
+      reply: 'No safe (green) legs remained after removing risky picks. Want me to build a fresh slip instead?',
+      slip: null,
+    }
+  }
+
+  // 2. If user specified a market/outcome (e.g. "home or away") and did NOT say keepSameMarket,
+  // convert existing matches strictly to that requested market via live SportyBet event lookup.
+  const exactPhrase = String(intent.exactMarketPhrase || '').trim()
+  const wantedMarkets = Array.isArray(intent.markets) && intent.markets.length > 0 ? intent.markets : ['ALL']
+  const hasMarketChange = !intent.keepSameMarket && (Boolean(exactPhrase) || wantedMarkets[0] !== 'ALL')
+
+  if (hasMarketChange) {
+    const wantedDesc = exactPhrase || wantedMarkets.join(' ')
+    const converted = await Promise.all(
+      workingLegs.map(async (leg) => {
+        if (!leg.eventId) return null
+        try {
+          const resp = await fetch(
+            `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(leg.eventId)}&productId=3`,
+            { headers: SB_HEADERS, signal: AbortSignal.timeout(4500) }
+          )
+          const txt = await resp.text()
+          if (!txt || !txt.trim().startsWith('{')) return null
+          const evData = JSON.parse(txt)?.data
+          if (!evData) return null
+          const matchedLine = matchWantedMarketInEvent(wantedDesc, evData, leg.homeTeam, leg.awayTeam)
+          if (!matchedLine) return null
+          if (exactPhrase && !matchedLine.label.toLowerCase().includes(exactPhrase.toLowerCase())) return null
+          return {
+            ...leg,
+            market: matchedLine.label,
+            marketName: matchedLine.marketName,
+            marketId: matchedLine.marketId,
+            outcomeId: matchedLine.outcomeId,
+            specifier: matchedLine.specifier,
+            odds: matchedLine.odds,
+            probability: Math.max(0.08, Math.min(0.95, (1 / matchedLine.odds) * 0.945)),
+            isRisky: false,
+            modelRationale: `Updated to ${matchedLine.label} (@${matchedLine.odds.toFixed(2)}) as requested.`,
+          }
+        } catch {
+          return null
+        }
+      })
+    )
+    const validConverted = converted.filter(Boolean)
+    if (validConverted.length > 0) {
+      workingLegs = validConverted
+    }
+  }
+
+  let accOdds = workingLegs.reduce((a, p) => a * Number(p.odds || 1), 1)
+  const targetOdds = intent.targetOdds ? Math.max(1.2, Math.min(10000, Number(intent.targetOdds))) : null
+
+  // 3. If targetOdds is requested and current legs haven't reached 90% of target,
+  // top up with additional fixtures strictly respecting the SAME market/outcome constraint.
+  if (targetOdds && accOdds < targetOdds * 0.90) {
+    const existingIds = new Set(workingLegs.map((l) => String(l.eventId || '')))
+    const dominantPhrase =
+      exactPhrase ||
+      (intent.keepSameMarket && workingLegs.length > 0
+        ? String(workingLegs[0].market || '').split(':').pop()?.trim() || ''
+        : '')
+    const topUpRes = await runBuildTicket(
+      {
+        mode: 'build_ticket',
+        targetOdds: Number((targetOdds / Math.max(1, accOdds)).toFixed(2)),
+        duration: 'today_tomorrow',
+        markets: wantedMarkets[0] !== 'ALL' ? wantedMarkets : ['ALL'],
+        strictMarketIds: intent.strictMarketIds || [],
+        strictMarketsOnly: true,
+        exactMarketPhrase: dominantPhrase,
+        leagueFilters: intent.leagueFilters || [],
+        riskProfile: 'balanced',
+      },
+      userMessage
+    )
+    const extraPicks = (topUpRes?.slip?.picks || []).filter((p) => !existingIds.has(String(p.eventId || '')))
+    for (const extra of extraPicks) {
+      if (accOdds >= targetOdds * 0.94 || workingLegs.length >= 30) break
+      workingLegs.push(extra)
+      existingIds.add(String(extra.eventId || ''))
+      accOdds *= Number(extra.odds || 1)
+    }
+  }
+
+  const combinedOdds = Number(workingLegs.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
+  const survivalProb = Number((workingLegs.reduce((a, p) => a * (p.probability || 0.62), 1) * 100).toFixed(1))
+
+  return {
+    success: true,
+    mode: 'edit_slip',
+    reply: `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ~${survivalProb}% hit chance)${exactPhrase ? ` strictly using ${exactPhrase}` : ''}. Ready to book on SportyBet!`,
+    slip: {
+      title: `Edited Slip · ${combinedOdds.toFixed(2)}x`,
+      combinedOdds,
+      survivalProb,
+      picks: workingLegs,
+    },
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' })
@@ -1074,8 +1218,11 @@ Return ONLY valid JSON matching the selected mode fields.`,
       timeoutMs: 7000,
     })
 
-    const heurIntent = heuristicParseIntent(userText)
-    const intent = aiIntent && aiIntent.mode ? { ...aiIntent, sport: 'football' } : heurIntent
+    const hasCurrentPicks = Array.isArray(currentPicks) && currentPicks.length > 0
+    const heurIntent = heuristicParseIntent(userText, hasCurrentPicks)
+    const intent = heurIntent.mode === 'edit_slip'
+      ? heurIntent
+      : (aiIntent && aiIntent.mode ? { ...aiIntent, sport: 'football' } : heurIntent)
     if (intent.mode === 'build_ticket') {
       if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
       if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
@@ -1102,6 +1249,11 @@ Return ONLY valid JSON matching the selected mode fields.`,
         const aiLeagues = Array.isArray(intent.leagueFilters) ? intent.leagueFilters : []
         intent.leagueFilters = [...new Set([...heurIntent.leagueFilters, ...aiLeagues])]
       }
+    }
+
+    if (intent.mode === 'edit_slip') {
+      const result = await runEditSlip(intent, userText, currentPicks)
+      return res.status(200).json(result)
     }
 
     if (intent.mode === 'parse_slip') {

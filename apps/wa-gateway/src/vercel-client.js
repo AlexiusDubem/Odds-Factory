@@ -60,8 +60,8 @@ export function fetchTodayPicks(duration = 'today') {
   return getJson(`/api/today-sure-picks?duration=${encodeURIComponent(duration)}`, 25000)
 }
 
-export function askVercelAnalyst(message, history = []) {
-  return postJson('/api/chat', { message, history, currentPicks: [] }, 40000)
+export function askVercelAnalyst(message, history = [], currentPicks = []) {
+  return postJson('/api/chat', { message, history, currentPicks }, 40000)
 }
 
 export function bookSelections(selections = []) {

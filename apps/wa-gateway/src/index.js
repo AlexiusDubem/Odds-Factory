@@ -53,6 +53,16 @@ function isRateLimited(rateKey) {
   return false
 }
 
+// Human-like incoming message debounce (3s) so multi-part messages
+// (e.g. dropping a code, then immediately sending "edit to 200 odds home or away")
+// are combined into a single context-aware turn.
+const DEBOUNCE_MS = 3000
+const pendingIncomingBuffers = new Map()
+function isInstantCommand(text = '') {
+  const t = String(text || '').trim().toLowerCase()
+  return /^[0-6bcksn]$/.test(t) || /^(hi+|hello+|hey+|menu|start|help|leo)$/.test(t)
+}
+
 // Serialized reply queue with safe 1.5s - 3.0s human typing delay
 let sendChain = Promise.resolve()
 function sleep(ms) {
@@ -363,25 +373,41 @@ async function startGateway() {
 
         const sessionKey = isGroup ? `${jid}::${senderJid}` : jid
 
-        try {
-          const reply = await handleIncomingWhatsAppText(sessionKey, text, msg.pushName || '')
-          if (reply) {
+        const processBufferedMessage = async (combinedText, lastMsg) => {
+          try {
+            const reply = await handleIncomingWhatsAppText(sessionKey, combinedText, lastMsg.pushName || '')
+            if (reply) {
+              await enqueueSafeReply(
+                sock,
+                jid,
+                reply,
+                isGroup ? { quoted: lastMsg, mentions: [senderJid] } : undefined
+              )
+            }
+          } catch (err) {
+            logger.error({ err: err?.message || err, jid, senderJid }, 'Error handling WhatsApp message')
             await enqueueSafeReply(
               sock,
               jid,
-              reply,
-              isGroup ? { quoted: msg, mentions: [senderJid] } : undefined
+              '⚠️ Temporary error reaching Odds Factory engine. Reply *0* for Menu.',
+              isGroup ? { quoted: lastMsg, mentions: [senderJid] } : undefined
             )
           }
-        } catch (err) {
-          logger.error({ err: err?.message || err, jid, senderJid }, 'Error handling WhatsApp message')
-          await enqueueSafeReply(
-            sock,
-            jid,
-            '⚠️ Temporary error reaching Odds Factory engine. Reply *0* for Menu.',
-            isGroup ? { quoted: msg, mentions: [senderJid] } : undefined
-          )
         }
+
+        if (isInstantCommand(text) && !pendingIncomingBuffers.has(sessionKey)) {
+          await processBufferedMessage(text, msg)
+          continue
+        }
+
+        const existingBuf = pendingIncomingBuffers.get(sessionKey)
+        if (existingBuf?.timer) clearTimeout(existingBuf.timer)
+        const texts = existingBuf ? [...existingBuf.texts, text] : [text]
+        const timer = setTimeout(() => {
+          pendingIncomingBuffers.delete(sessionKey)
+          processBufferedMessage(texts.join('\n'), msg).catch(() => {})
+        }, DEBOUNCE_MS)
+        pendingIncomingBuffers.set(sessionKey, { texts, timer, lastMsg: msg })
       }
     })
   } finally {
