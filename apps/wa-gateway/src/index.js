@@ -66,18 +66,40 @@ function enqueueSafeReply(sock, jid, text, options = {}) {
   sendChain = sendChain
     .then(async () => {
       if (!text) return
-      try {
-        await sock.sendPresenceUpdate('composing', jid)
-        await sleep(randomDelayMs())
-        await sock.sendPresenceUpdate('paused', jid)
-        const payload = { text }
-        if (Array.isArray(options.mentions) && options.mentions.length > 0) {
-          payload.mentions = options.mentions
+      const payload = { text }
+      if (Array.isArray(options.mentions) && options.mentions.length > 0) {
+        payload.mentions = options.mentions
+      }
+      const sendOpts = options.quoted ? { quoted: options.quoted } : undefined
+
+      const trySend = async (targetSock) => {
+        try {
+          await targetSock.sendPresenceUpdate('composing', jid)
+          await sleep(randomDelayMs())
+          await targetSock.sendPresenceUpdate('paused', jid)
+        } catch {
+          // Presence update is best-effort; still send the actual message
         }
-        const sendOpts = options.quoted ? { quoted: options.quoted } : undefined
-        await sock.sendMessage(jid, payload, sendOpts)
+        await targetSock.sendMessage(jid, payload, sendOpts)
+      }
+
+      try {
+        await trySend(activeSock || sock)
       } catch (err) {
-        logger.warn({ err: err?.message || err, jid }, 'Failed sending WhatsApp reply')
+        logger.warn({ err: err?.message || err, jid }, 'Initial WhatsApp send failed; waiting briefly to retry on active socket')
+        // Wait up to 8s if a 500/515 reconnect is in progress, then retry once
+        const deadline = Date.now() + 8000
+        while (!isConnected && Date.now() < deadline) {
+          await sleep(500)
+        }
+        if (activeSock && isConnected) {
+          try {
+            await activeSock.sendMessage(jid, payload, sendOpts)
+            return
+          } catch (retryErr) {
+            logger.warn({ err: retryErr?.message || retryErr, jid }, 'Retry sending WhatsApp reply also failed')
+          }
+        }
       }
     })
     .catch(() => {})
@@ -201,7 +223,6 @@ async function startGateway() {
         keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
       },
       browser: Browsers.ubuntu('Chrome'),
-      printQRInTerminal: !WA_USE_PAIRING_CODE,
       syncFullHistory: false,
       markOnlineOnConnect: false,
       keepAliveIntervalMs: 25_000,
@@ -374,6 +395,22 @@ process.on('unhandledRejection', (err) => {
 process.on('uncaughtException', (err) => {
   logger.error({ err: err?.message || err }, 'Uncaught exception in WA gateway')
 })
+
+function gracefulShutdown(signal) {
+  logger.info({ signal }, 'Shutting down WA gateway cleanly...')
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  try {
+    activeSock?.end(undefined)
+  } catch {}
+  healthServer.close(() => process.exit(0))
+  setTimeout(() => process.exit(0), 2000).unref()
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'))
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'))
 
 // Local health endpoint (127.0.0.1 only) for PM2 and GitHub Actions verification
 const healthServer = http.createServer((req, res) => {
