@@ -155,8 +155,8 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
         if (mId === '10' && (oLower === 'home/draw' || oLower === '1x' || oLower.includes('home or draw'))) score = 100
       } else if (w.includes('x2') || w.includes('away or draw') || w.includes('draw or away')) {
         if (mId === '10' && (oLower === 'draw/away' || oLower === 'x2' || oLower.includes('draw or away'))) score = 100
-      } else if (w.includes('12') || w.includes('double chance')) {
-        if (mId === '10' && (oLower === 'home/away' || oLower === '12')) score = 95
+      } else if (w.includes('12') || w.includes('home or away') || w.includes('double chance')) {
+        if (mId === '10' && (oLower === 'home/away' || oLower === '12' || oLower.includes('home or away'))) score = 100
       } else if (w.includes('dnb') || w.includes('draw no bet')) {
         if (mId === '11') {
           if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '2')) score = 95
@@ -316,7 +316,7 @@ function extractRequestedMarkets(text = '') {
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine|combo)\b/.test(normalized)
-  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?market\b|\bkeep\s+(?:the\s+)?market\b|\bnothing else\b/.test(normalized)
+  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?(?:market|options?)\b|\bkeep\s+(?:the\s+)?(?:market|options?)\b|\bnothing else\b/.test(normalized)
 
   // If user asks for a single strict market (e.g. "1x2 only") without "etc/options", enforce strictly.
   // If user asks for multiple markets OR mentions "etc/options/mixed", prefer those markets without locking out high-odds builds!
@@ -396,7 +396,7 @@ function heuristicParseIntent(message = '', hasCurrentPicks = false) {
   const lower = message.toLowerCase()
   const isEditCommand =
     hasCurrentPicks &&
-    /\b(edit|modify|adjust|update|change|remove\s+risky|drop\s+risky|keep\s+(?:only\s+)?(?:safe|green)|only\s+green|don'?t\s+change\s+(?:the\s+)?market|keep\s+(?:the\s+)?market|this\s+slip|game\s+i\s+sent|code\s+i\s+sent)\b/i.test(lower)
+    /\b(edit|modify|adjust|update|change|remove\s+risky|drop\s+risky|keep\s+(?:only\s+)?(?:safe|green)|only\s+green|don'?t\s+change\s+(?:the\s+)?(?:market|options?)|keep\s+(?:the\s+)?(?:market|options?)|this\s+slip|game\s+i\s+sent|code\s+i\s+sent)\b/i.test(lower)
 
   if (isEditCommand) {
     const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly } = extractRequestedMarkets(lower)
@@ -404,7 +404,7 @@ function heuristicParseIntent(message = '', hasCurrentPicks = false) {
       mode: 'edit_slip',
       targetOdds: parseTargetOddsFromText(lower),
       keepGreenOnly: /\b(remove\s+risky|drop\s+risky|keep\s+(?:only\s+)?(?:safe|green)|only\s+green|green\s+only)\b/i.test(lower),
-      keepSameMarket: /\b(don'?t\s+change\s+(?:the\s+)?market|keep\s+(?:the\s+)?(?:same\s+)?market|same\s+market)\b/i.test(lower) && markets[0] === 'ALL',
+      keepSameMarket: /\b(don'?t\s+change\s+(?:the\s+)?(?:market|options?)|keep\s+(?:the\s+)?(?:same\s+)?(?:market|options?)|same\s+(?:market|options?))\b/i.test(lower) && markets[0] === 'ALL',
       markets,
       strictMarketIds,
       strictMarketsOnly: true,
@@ -579,7 +579,17 @@ async function runBuildTicket(intent, userMessage) {
       if (!wantsMicroOdds && (mText === 'over 0.5 goals' || (mText.includes('over 0.5') && !mText.includes('1h') && !mText.includes('2h') && String(p.marketId || '') === '18'))) {
         return false
       }
-      if (exactPhrase && !mText.includes(exactPhrase)) return false
+      if (exactPhrase) {
+        if (exactPhrase === 'home or away') {
+          if (!mText.includes('home or away') && !mText.includes('home/away') && !/\b12\b/.test(mText)) return false
+        } else if (exactPhrase === 'home or draw') {
+          if (!mText.includes('home or draw') && !mText.includes('home/draw') && !/\b1x\b/.test(mText)) return false
+        } else if (exactPhrase === 'draw or away') {
+          if (!mText.includes('draw or away') && !mText.includes('away or draw') && !mText.includes('draw/away') && !/\bx2\b/.test(mText)) return false
+        } else if (!mText.includes(exactPhrase)) {
+          return false
+        }
+      }
       if (enforceStrict && strictIds.length > 0 && !strictIds.includes(String(p.marketId || ''))) return false
       if (enforceStrict && !wantedMarkets.includes('ALL')) {
         const fam = String(p.marketFamily || '').toLowerCase()
@@ -1078,7 +1088,15 @@ async function runEditSlip(intent, userMessage, currentPicks = []) {
           if (!evData) return null
           const matchedLine = matchWantedMarketInEvent(wantedDesc, evData, leg.homeTeam, leg.awayTeam)
           if (!matchedLine) return null
-          if (exactPhrase && !matchedLine.label.toLowerCase().includes(exactPhrase.toLowerCase())) return null
+          if (exactPhrase) {
+            const lbl = matchedLine.label.toLowerCase()
+            const ep = exactPhrase.toLowerCase()
+            if (ep === 'home or away') {
+              if (!lbl.includes('home or away') && !lbl.includes('home/away') && !/\b12\b/.test(lbl)) return null
+            } else if (!lbl.includes(ep)) {
+              return null
+            }
+          }
           return {
             ...leg,
             market: matchedLine.label,
