@@ -1535,18 +1535,26 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   } else if (mId === '13') {
     optaProb = oLower.includes('home') ? p.homeWin / Math.max(0.1, p.homeWin + p.draw) : p.draw / Math.max(0.1, p.homeWin + p.draw)
   }
-  // 4. Match Total Goals (Market 18)
+  // 4. Match Total Goals (Market 18 — Over & Under)
   else if (mId === '18') {
-    if (spec === 'total=0.5' || oLower.includes('0.5')) optaProb = p.over0_5
-    else if (spec === 'total=1.5' || oLower.includes('1.5')) optaProb = p.over1_5
-    else if (spec === 'total=2' || oLower === 'over 2') optaProb = p.asianOver2_0
-    else if (spec === 'total=2.5' || oLower.includes('2.5')) optaProb = p.over2_5
-    else if (spec === 'total=3' || oLower === 'over 3') optaProb = p.asianOver3_0
-    else if (spec === 'total=3.5' || oLower.includes('3.5')) optaProb = p.over3_5
+    const isUnder = oLower.includes('under') || oLower === 'u'
+    let overP = null
+    if (spec === 'total=0.5' || oLower.includes('0.5')) overP = p.over0_5
+    else if (spec === 'total=1.5' || oLower.includes('1.5')) overP = p.over1_5
+    else if (spec === 'total=2' || oLower.includes('over 2') || oLower.includes('under 2')) overP = p.asianOver2_0
+    else if (spec === 'total=2.5' || oLower.includes('2.5')) overP = p.over2_5
+    else if (spec === 'total=3' || oLower.includes('over 3') || oLower.includes('under 3')) overP = p.asianOver3_0
+    else if (spec === 'total=3.5' || oLower.includes('3.5')) overP = p.over3_5
 
-    if (optaProb !== null && opta.flags?.lowScoringGrind && !spec.includes('0.5')) {
-      optaProb -= 0.08
-      trapWarning = `Low-scoring match alert (OFI total xG ${opta.projectedTotalXg})`
+    if (overP !== null) {
+      optaProb = isUnder ? Math.max(0.05, 1 - overP) : overP
+      if (!isUnder && opta.flags?.lowScoringGrind && !spec.includes('0.5')) {
+        optaProb -= 0.08
+        trapWarning = `Low-scoring match alert (OFI total xG ${opta.projectedTotalXg})`
+      } else if (isUnder && opta.projectedTotalXg >= 3.1 && !spec.includes('3.5')) {
+        optaProb -= 0.07
+        trapWarning = `High-scoring match alert (OFI total xG ${opta.projectedTotalXg})`
+      }
     }
   }
   // 5. Individual Team Goals (Markets 19 Home, 20 Away) — strict line matching!
@@ -1628,9 +1636,9 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   }
   // 9. 1st & 2nd Half Markets (60, 63, 68, 69, 70, 83, 85, 90)
   else if (mId === '60') {
-    if (oLower === 'home' || oLower === '1') optaProb = p.fhHome
+    if (oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase())) optaProb = p.fhHome
     else if (oLower === 'draw' || oLower === 'x') optaProb = p.fhDraw
-    else if (oLower === 'away' || oLower === '2') optaProb = p.fhAway
+    else if (oLower === 'away' || oLower === '2' || oLower === '3' || oLower.includes(awayTeam.toLowerCase())) optaProb = p.fhAway
   } else if (mId === '63') {
     if (oLower.includes('home or draw') || oLower === '1x') optaProb = p.fhDC1X
     else if (oLower.includes('draw or away') || oLower === 'x2') optaProb = p.fhDCX2
@@ -1654,14 +1662,17 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     if (spec.includes('0.5') || oLower.includes('0.5')) optaProb = p.shOver0_5
     else if (spec.includes('1.5') || oLower.includes('1.5')) optaProb = p.shOver1_5
   }
-  // 10. Corners Over (166 Full Match, 177 1H Corners, 900300 Home, 900301 Away)
+  // 10. Corners Over/Under (166 Full Match)
   else if (mId === '166') {
+    const isUnder = oLower.includes('under') || oLower === 'u'
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : 8.5
-    if (line <= 7.5) optaProb = p.cornersOver7_5
-    else if (line <= 8.5) optaProb = p.cornersOver8_5
-    else if (line <= 9.5) optaProb = p.cornersOver9_5
-    else optaProb = p.cornersOver10_5
+    let overP = p.cornersOver8_5
+    if (line <= 7.5) overP = p.cornersOver7_5
+    else if (line <= 8.5) overP = p.cornersOver8_5
+    else if (line <= 9.5) overP = p.cornersOver9_5
+    else overP = p.cornersOver10_5
+    optaProb = isUnder ? Math.max(0.05, 1 - overP) : overP
   } else if (mId === '177') {
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : 3.5
@@ -1828,10 +1839,13 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
       else if (oLower.includes('draw or away') || oLower === 'x2') ofiProb = ofiProbs.dcX2
       else if (oLower.includes('home or away') || oLower === '12') ofiProb = ofiProbs.dc12
     } else if (mId === '18') {
-      if (spec === 'total=0.5' || oLower.includes('0.5')) ofiProb = ofiProbs.over05
-      else if (spec === 'total=1.5' || oLower.includes('1.5')) ofiProb = ofiProbs.over15
-      else if (spec === 'total=2.5' || oLower.includes('2.5')) ofiProb = ofiProbs.over25
-      else if (spec === 'total=3.5' || oLower.includes('3.5')) ofiProb = ofiProbs.over35
+      const isUnder = oLower.includes('under') || oLower === 'u'
+      let overOfi = null
+      if (spec === 'total=0.5' || oLower.includes('0.5')) overOfi = ofiProbs.over05
+      else if (spec === 'total=1.5' || oLower.includes('1.5')) overOfi = ofiProbs.over15
+      else if (spec === 'total=2.5' || oLower.includes('2.5')) overOfi = ofiProbs.over25
+      else if (spec === 'total=3.5' || oLower.includes('3.5')) overOfi = ofiProbs.over35
+      if (overOfi != null) ofiProb = isUnder ? Math.max(0.05, 1 - overOfi) : overOfi
     } else if ((mId === '29' || mId === '30') && (oLower === 'yes' || oLower.includes('gg'))) {
       ofiProb = ofiProbs.bttsYes
     } else if (mId === '68' && (spec.includes('0.5') || oLower.includes('0.5'))) {
@@ -1919,7 +1933,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   // Market-Anchored Bayesian Calibration:
   // Bounds naive statistical divergence cleanly against vig-free bookmaker probability (`fairImplied`),
   // preventing inflated +25% hallucinated edges while spotlighting genuine statistical superiority.
-  const isResultMarket = mId === '1' || mId === '11' || mId === '14' || mId === '16' || mId === '47' || mId === '60100' || mId === '60200'
+  const isResultMarket = mId === '1' || mId === '60' || mId === '60100' || mId === '60200'
   const statWeight = isResultMarket ? 0.36 : 0.48
   const maxDivergence = isResultMarket ? 0.09 : 0.11
   const anchoredStatProb = Math.max(

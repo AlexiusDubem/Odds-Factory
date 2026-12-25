@@ -165,6 +165,27 @@ export default async function handler(req, res) {
           }
         })
 
+      // Persist continuous-learning settlement logs to Firestore (always active on Vercel)
+      if (learningLogs.length > 0) {
+        try {
+          const { loadAdminApp } = await import('./_lib/firebase-admin-app.js')
+          const { getFirestore, FieldValue } = await import('firebase-admin/firestore')
+          const app = await loadAdminApp()
+          const db = getFirestore(app)
+          const batch = db.batch()
+          for (const ll of learningLogs.slice(0, 40)) {
+            const ref = db.collection('ofi_learning_logs').doc()
+            batch.set(ref, {
+              ...ll,
+              createdAt: FieldValue.serverTimestamp(),
+            })
+          }
+          await batch.commit()
+        } catch {
+          // Non-fatal if Firebase Admin is not configured in local dev
+        }
+      }
+
       // Forward to optional external Python OFI FastAPI continuous-learning endpoint if configured
       if (learningLogs.length > 0 && process.env.OFI_ML_URL) {
         fetch(`${process.env.OFI_ML_URL.replace(/\/$/, '')}/v1/learn/settle`, {
