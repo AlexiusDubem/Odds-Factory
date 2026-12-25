@@ -284,6 +284,66 @@ function extractRequestedMarkets(text = '') {
   }
 }
 
+const LEAGUE_ALIAS_MAP = [
+  { pattern: /\b(turkish|turkey|s[uü]per\s*lig|tff)\b/i, tokens: ['turkey', 'super lig', '1. lig'] },
+  { pattern: /\b(epl|english\s+premier|premier\s+league)\b/i, tokens: ['england', 'premier league'] },
+  { pattern: /\b(championship|efl\s+championship)\b/i, tokens: ['england', 'championship'] },
+  { pattern: /\b(la\s*liga|spanish\s+league|spain)\b/i, tokens: ['spain', 'laliga', 'la liga'] },
+  { pattern: /\b(serie\s*a|italian\s+league|italy)\b/i, tokens: ['italy', 'serie a'] },
+  { pattern: /\b(bundesliga|german\s+league|germany)\b/i, tokens: ['germany', 'bundesliga'] },
+  { pattern: /\b(ligue\s*1|french\s+league|france)\b/i, tokens: ['france', 'ligue 1'] },
+  { pattern: /\b(champions\s+league|ucl)\b/i, tokens: ['champions league'] },
+  { pattern: /\b(europa\s+league|uel)\b/i, tokens: ['europa league'] },
+  { pattern: /\b(conference\s+league|uecl)\b/i, tokens: ['conference league'] },
+  { pattern: /\b(saudi|roshn)\b/i, tokens: ['saudi'] },
+  { pattern: /\b(nigeria|nigerian|npfl)\b/i, tokens: ['nigeria', 'npfl'] },
+  { pattern: /\b(eredivisie|dutch|netherlands|holland)\b/i, tokens: ['netherlands', 'eredivisie'] },
+  { pattern: /\b(portugal|portuguese|primeira\s*liga)\b/i, tokens: ['portugal', 'primeira'] },
+  { pattern: /\b(scotland|scottish|spfl)\b/i, tokens: ['scotland'] },
+  { pattern: /\b(belgium|belgian|jupiler)\b/i, tokens: ['belgium', 'pro league'] },
+  { pattern: /\b(brazil|brazilian|brasileir[aã]o)\b/i, tokens: ['brazil'] },
+  { pattern: /\b(mls|usa|american\s+league)\b/i, tokens: ['usa', 'mls'] },
+  { pattern: /\b(norway|norwegian|eliteserien)\b/i, tokens: ['norway', 'eliteserien'] },
+  { pattern: /\b(sweden|swedish|allsvenskan)\b/i, tokens: ['sweden', 'allsvenskan'] },
+  { pattern: /\b(japan|japanese|j-?league)\b/i, tokens: ['japan'] },
+  { pattern: /\b(south\s+africa|psl)\b/i, tokens: ['south africa'] },
+  { pattern: /\b(egypt|egyptian)\b/i, tokens: ['egypt'] },
+  { pattern: /\b(morocco|moroccan|botola)\b/i, tokens: ['morocco'] },
+  { pattern: /\b(ghana|ghanaian)\b/i, tokens: ['ghana'] },
+  { pattern: /\b(austria|austrian)\b/i, tokens: ['austria'] },
+  { pattern: /\b(switzerland|swiss)\b/i, tokens: ['switzerland'] },
+  { pattern: /\b(denmark|danish|superliga)\b/i, tokens: ['denmark'] },
+  { pattern: /\b(greece|greek)\b/i, tokens: ['greece'] },
+  { pattern: /\b(poland|polish|ekstraklasa)\b/i, tokens: ['poland'] },
+  { pattern: /\b(romania|romanian)\b/i, tokens: ['romania'] },
+  { pattern: /\b(argentina|argentine)\b/i, tokens: ['argentina'] },
+  { pattern: /\b(mexico|mexican|liga\s*mx)\b/i, tokens: ['mexico'] },
+  { pattern: /\b(colombia|colombian)\b/i, tokens: ['colombia'] },
+  { pattern: /\b(china|chinese)\b/i, tokens: ['china'] },
+  { pattern: /\b(korea|korean|k-?league)\b/i, tokens: ['korea'] },
+]
+
+function extractRequestedLeagues(text = '') {
+  const tokens = []
+  for (const entry of LEAGUE_ALIAS_MAP) {
+    if (entry.pattern.test(text)) {
+      for (const tok of entry.tokens) {
+        if (!tokens.includes(tok)) tokens.push(tok)
+      }
+    }
+  }
+  return tokens
+}
+
+function pickMatchesLeagueFilters(pick, leagueFilters = []) {
+  if (!Array.isArray(leagueFilters) || leagueFilters.length === 0) return true
+  const leagueLow = String(pick?.league || '').toLowerCase()
+  return leagueFilters.some((f) => {
+    const token = String(f || '').toLowerCase().trim()
+    return token && leagueLow.includes(token)
+  })
+}
+
 function heuristicParseIntent(message = '') {
   const lower = message.toLowerCase()
   const hasMultipleMatches =
@@ -304,6 +364,7 @@ function heuristicParseIntent(message = '') {
 
   const gamesMatch = lower.match(/(\d+)\s*(?:games|legs|matches|picks)/)
   const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly } = extractRequestedMarkets(lower)
+  const leagueFilters = extractRequestedLeagues(message)
 
   const duration = lower.includes('weekend')
     ? 'weekend'
@@ -327,6 +388,7 @@ function heuristicParseIntent(message = '') {
     strictMarketIds,
     strictMarketsOnly,
     exactMarketPhrase,
+    leagueFilters,
     top10Only: /top\s*10|major\s*leagues?/i.test(lower),
     riskProfile: lower.includes('safe') || lower.includes('banker') || lower.includes('rollover') || lower.includes('low risk')
       ? 'safe'
@@ -421,9 +483,8 @@ async function runBuildTicket(intent, userMessage) {
     const edge = Math.max(-0.02, Math.min(0.16, p.edge || 0))
     const oddsRatio = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealPerLeg)))
     const oddsFit = Math.max(0, 1 - oddsRatio / 0.72)
-    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.08 : 0
+    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.09 : 0
     const ofiBonus = p.ofiVersion ? 0.05 : 0
-    const leagueBonus = p.isTop10League || isTopCompetitionName(p.league) ? 0.10 : 0
     const fam = String(p.marketFamily || '').toLowerCase()
     const prefBonus = !wantedMarkets.includes('ALL') && wantedMarkets.some((w) => w.toLowerCase() === fam) ? 0.14 : 0
     const volatilePenalty =
@@ -434,12 +495,20 @@ async function runBuildTicket(intent, userMessage) {
     const fitWeight = targetOdds && targetOdds >= 100 ? 0.38 : 0.28
     const isOver05Market = String(p.market || '').toLowerCase().includes('over 0.5')
     const microPenalty = isOver05Market && !wantsMicroOdds ? -0.35 : 0
-    return prob * probWeight + oddsFit * fitWeight + edge * 1.15 + formBonus + ofiBonus + leagueBonus + prefBonus + volatilePenalty + microPenalty
+    return prob * probWeight + oddsFit * fitWeight + edge * 1.15 + formBonus + ofiBonus + prefBonus + volatilePenalty + microPenalty
   }
+
+  const leagueFilters = Array.isArray(intent.leagueFilters) ? intent.leagueFilters.filter(Boolean) : []
+  const teamFilters = Array.isArray(intent.teamFilters) ? intent.teamFilters.map((t) => String(t || '').toLowerCase().trim()).filter(Boolean) : []
 
   const groupEligibleByEvent = (sourcePicks, floorOdds, enforceStrict = strictOnly) => {
     const matches = sourcePicks.filter((p) => {
       if (intent.top10Only && !p.isTop10League && !isTopCompetitionName(p.league)) return false
+      if (leagueFilters.length > 0 && !pickMatchesLeagueFilters(p, leagueFilters)) return false
+      if (teamFilters.length > 0) {
+        const label = `${p.homeTeam || ''} ${p.awayTeam || ''} ${p.matchLabel || ''}`.toLowerCase()
+        if (!teamFilters.some((tf) => label.includes(tf))) return false
+      }
       const mText = String(p.market || '').toLowerCase()
       if (!wantsMicroOdds && (mText === 'over 0.5 goals' || (mText.includes('over 0.5') && !mText.includes('1h') && !mText.includes('2h') && String(p.marketId || '') === '18'))) {
         return false
@@ -501,16 +570,23 @@ async function runBuildTicket(intent, userMessage) {
   }
 
   if (byEvent.size === 0) {
+    const scopeText = leagueFilters.length > 0
+      ? `requested league (${leagueFilters.join(', ')})`
+      : exactPhrase || wantedMarkets.join(', ')
     return {
       success: true,
       mode: 'build_ticket',
-      reply: `No qualifying upcoming picks matched those exact criteria (${exactPhrase || wantedMarkets.join(', ')}). Try broader market filters or a longer slate.`,
+      reply: `No qualifying upcoming picks matched ${scopeText} on the live slate right now. Want me to widen to other leagues or adjust your odds/market filters?`,
       slip: null,
     }
   }
 
   const rawPool = [...byEvent.values()].map((list) => list[0])
-  const pool = [...rawPool].sort((a, b) => scoreCandidate(b) - scoreCandidate(a))
+  // Add controlled score jitter (±0.0275) among qualified picks so concurrent users requesting the same target odds receive distinct valid slips
+  const pool = [...rawPool]
+    .map((pick) => ({ pick, rank: scoreCandidate(pick) + (Math.random() - 0.5) * 0.055 }))
+    .sort((a, b) => b.rank - a.rank)
+    .map((entry) => entry.pick)
 
   const selected = []
   const familyCounts = {}
@@ -885,7 +961,9 @@ Classify the user's latest message into ONE of 3 modes:
    - markets (array from ["ALL","match_result","early_payout","double_chance","goals","corners","halves"] — ONLY these 6 markets are allowed in Odds Factory: 1X2, 1X2 1UP/2UP, Double Chance, Over/Unders, Corners, and 1H 1X2)
    - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2 straight win only; ["10"] ONLY if strictly Double Chance only; ["60"] ONLY if strictly 1H 1X2 only; ["166"] ONLY if strictly Corners only; else [])
    - strictMarketsOnly (boolean)
-   - top10Only (boolean — true if user specifically requests Top 10 / major leagues)
+   - leagueFilters (array of lowercase country/league names if user asked for specific league(s), e.g. ["turkey", "super lig"] for "Turkish League", ["england", "premier league"] for "EPL", ["saudi"] for "Saudi League"; [] if no specific league requested)
+   - teamFilters (array of lowercase team names if user asked for specific team(s) in a build request, else [])
+   - top10Only (boolean — true ONLY if user specifically requests Top 10 / major leagues)
    - exactMarketPhrase (e.g. "Over 1.5" ONLY if user asked for an exact line like "over 1.5", else "" for generic "over goals")
    - riskProfile ("safe"|"balanced"|"booming")
 3. "qa": User asks a question or explanation.
@@ -926,6 +1004,10 @@ Return ONLY valid JSON matching the selected mode fields.`,
         intent.exactMarketPhrase = heurIntent.exactMarketPhrase
       }
       if (heurIntent.strictMarketsOnly) intent.strictMarketsOnly = true
+      if (Array.isArray(heurIntent.leagueFilters) && heurIntent.leagueFilters.length > 0) {
+        const aiLeagues = Array.isArray(intent.leagueFilters) ? intent.leagueFilters : []
+        intent.leagueFilters = [...new Set([...heurIntent.leagueFilters, ...aiLeagues])]
+      }
     }
 
     if (intent.mode === 'parse_slip') {

@@ -308,9 +308,12 @@ export function assembleSlipNearTarget(
       byEvent.get(p.eventId).push(p)
     }
 
+    const jitteredScore = (pick) =>
+      scorePickForAssembly(pick, { rolloverSafe }) + (Math.random() - 0.5) * 0.045
+
     const rankedGroups = [...byEvent.values()]
-      .map((group) => [...group].sort((a, b) => scorePickForAssembly(b, { rolloverSafe }) - scorePickForAssembly(a, { rolloverSafe })))
-      .sort((a, b) => scorePickForAssembly(b[0], { rolloverSafe }) - scorePickForAssembly(a[0], { rolloverSafe }))
+      .map((group) => [...group].sort((a, b) => jitteredScore(b) - jitteredScore(a)))
+      .sort((a, b) => jitteredScore(b[0]) - jitteredScore(a[0]))
 
     const selected = []
     const usedMarkets = new Map()

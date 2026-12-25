@@ -735,8 +735,9 @@ export default async function handler(req, res) {
 
 function existingPickRank(p) {
   const edge = p?.optaStats?.edge ?? p?.ev ?? 0
-  const leagueBonus = p?.isTop10League ? 0.04 : (Number(p?.leaguePriority || 0) >= 620 ? 0.015 : 0)
-  return (Number(p?.probability || 0) * 0.65) + (Number(edge) * 1.1) + leagueBonus
+  const hasStats = p?.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.03 : 0
+  const ofiBonus = p?.ofiVersion ? 0.02 : 0
+  return (Number(p?.probability || 0) * 0.68) + (Number(edge) * 1.15) + hasStats + ofiBonus
 }
 
 function slimPick(p) {
