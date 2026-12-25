@@ -41,17 +41,53 @@ const START_KEYBOARD = {
   inline_keyboard: [
     [
       { text: "🎯 Today's Picks", callback_data: 'cmd:picks:today' },
-      { text: '🛡️ Safe (2 Odds)', callback_data: 'cmd:safe:2' },
+      { text: '🛡️ Safe Banker', callback_data: 'ask:safe' },
     ],
     [
-      { text: '📈 Rollover (2 Odds)', callback_data: 'cmd:rollover:2' },
-      { text: '⚡ Medium (5 Odds)', callback_data: 'cmd:book:5' },
+      { text: '📈 Daily Rollover', callback_data: 'ask:rollover' },
+      { text: '⚡ Custom Slip', callback_data: 'ask:custom' },
+    ],
+    [
+      { text: '🔍 Audit Code', callback_data: 'ask:audit' },
+      { text: '🤖 AI Analyst', callback_data: 'ask:ai' },
     ],
     [
       { text: '🔔 Alerts', callback_data: 'cmd:alerts:toggle' },
       { text: '🌐 Open App', url: SITE_URL },
     ],
   ],
+}
+
+const pendingActions = new Map()
+const PENDING_TTL_MS = 15 * 60 * 1000
+
+function setPendingAction(chatId, step) {
+  const key = String(chatId)
+  if (!step) {
+    pendingActions.delete(key)
+    return
+  }
+  pendingActions.set(key, { step, ts: Date.now() })
+}
+
+function getPendingAction(chatId) {
+  const key = String(chatId)
+  const entry = pendingActions.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.ts > PENDING_TTL_MS) {
+    pendingActions.delete(key)
+    return null
+  }
+  return entry.step
+}
+
+function parseTelegramOdds(raw = '') {
+  const cleaned = String(raw || '').toLowerCase().replace(/,/g, '').trim()
+  const kMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*k$/)
+  if (kMatch) return Math.min(2500, Math.max(1.2, parseFloat(kMatch[1]) * 1000))
+  const numMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*(?:x|odds?)?$/)
+  if (numMatch) return Math.min(2500, Math.max(1.2, parseFloat(numMatch[1])))
+  return null
 }
 
 function isSimulatedMatch(text = '') {
@@ -147,20 +183,17 @@ async function bookSelectionsList(selections = []) {
 }
 
 async function handleHelp(chatId, fromUser = null, command = '/start') {
+  setPendingAction(chatId, null)
   const msg = [
-    '<b>ODDS FACTORY</b> · <i>6 Core Markets</i>',
+    '<b>⚡ ODDS FACTORY · OFI ENGINE</b>',
     '<code>1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2</code>',
     '━━━━━━━━━━━━━━━━━━━━',
-    '<b>Commands</b>',
-    '• <code>/picks</code> — Top verified picks today',
-    '• <code>/safe 2</code> — Safe 2 odds ticket',
-    '• <code>/rollover 2</code> — Daily Rollover + booking code',
-    '• <code>/book 10 odds corners &amp; 1X2</code> — Custom request',
-    '• <code>/audit CODE</code> — Audit any SportyBet code',
-    '• <code>/ask ...</code> — Ask AI Analyst anything',
-    '• <code>/alerts</code> — Toggle daily Telegram alerts',
+    'Choose an option below, or just type:',
+    '• Any target odds (e.g. <code>10</code>, <code>25</code>, <code>100</code>)',
+    '• Any request (e.g. <code>15 odds corners &amp; 1X2</code>)',
+    '• Any SportyBet code (e.g. <code>X60VQ9</code>) to audit',
     '',
-    `🌐 <a href="${escapeHtml(SITE_URL)}">Open Odds Factory Web</a>`,
+    '<i>Commands: /picks · /safe · /rollover · /book · /audit · /ask · /alerts</i>',
   ].join('\n')
   await sendTelegramMessage(chatId, msg, { reply_markup: START_KEYBOARD })
   await recordBotTelemetry({ chatId, fromUser, command })
@@ -618,7 +651,24 @@ export default async function handler(req, res) {
 
       if (chatId) {
         const cqUser = cq.from || null
-        if (data.startsWith('cmd:picks:')) {
+        if (data === 'cmd:menu') {
+          await handleHelp(chatId, cqUser, '/menu')
+        } else if (data === 'ask:safe') {
+          setPendingAction(chatId, 'awaiting_safe_odds')
+          await sendTelegramMessage(chatId, '🛡️ <b>Safe Banker</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
+        } else if (data === 'ask:rollover') {
+          setPendingAction(chatId, 'awaiting_rollover_odds')
+          await sendTelegramMessage(chatId, '📈 <b>Daily Rollover</b>\n\nReply with your target Rollover odds <i>(e.g. <code>2</code>, <code>3</code>, <code>4</code>, or any number)</i>:')
+        } else if (data === 'ask:custom') {
+          setPendingAction(chatId, 'awaiting_custom_slip')
+          await sendTelegramMessage(chatId, '⚡ <b>Build Custom Slip</b>\n\nTell me your odds &amp; markets:\n• <code>10 odds today</code>\n• <code>25 odds over 1.5 &amp; double chance</code>\n• <code>5 odds only 1H 1X2</code>')
+        } else if (data === 'ask:audit') {
+          setPendingAction(chatId, 'awaiting_audit_code')
+          await sendTelegramMessage(chatId, '🔍 <b>Audit a SportyBet Code</b>\n\nReply with your booking code (e.g. <code>X60VQ9</code>) or share link:')
+        } else if (data === 'ask:ai') {
+          setPendingAction(chatId, 'awaiting_ai_analyst')
+          await sendTelegramMessage(chatId, '🤖 <b>AI Analyst</b>\n\nAsk any football question, request a custom slip, or paste matches to audit &amp; book:')
+        } else if (data.startsWith('cmd:picks:')) {
           await handlePicks(chatId, data.slice('cmd:picks:'.length), cqUser)
         } else if (data.startsWith('cmd:safe:') || data.startsWith('safenext:')) {
           const val = parseFloat(data.split(':')[1]) || 1.8
@@ -672,38 +722,96 @@ export default async function handler(req, res) {
     const rawCmd = parts[0].split('@')[0].toLowerCase()
     const argText = text.slice(parts[0].length).trim()
 
-    if (rawCmd === '/start' || rawCmd === '/help') {
+    if (rawCmd === '/start' || rawCmd === '/help' || rawCmd === '/menu') {
       await handleHelp(chatId, fromUser, rawCmd)
     } else if (rawCmd === '/picks') {
+      setPendingAction(chatId, null)
       await handlePicks(chatId, argText.toLowerCase() || 'today', fromUser)
     } else if (rawCmd === '/safe') {
-      const target = parseFloat(argText) || 1.8
-      await handleBuildAndBook(chatId, target, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
+      const target = parseTelegramOdds(argText)
+      if (!target) {
+        setPendingAction(chatId, 'awaiting_safe_odds')
+        await sendTelegramMessage(chatId, '🛡️ <b>Safe Banker</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
+      } else {
+        setPendingAction(chatId, null)
+        await handleBuildAndBook(chatId, target, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
+      }
     } else if (rawCmd === '/rollover') {
-      const target = parseFloat(argText) || 2.0
-      await handleBuildAndBook(chatId, target, { modeLabel: 'Rollover', minProb: 0.71, rolloverSafe: true, fromUser, command: '/rollover' })
+      const target = parseTelegramOdds(argText)
+      if (!target) {
+        setPendingAction(chatId, 'awaiting_rollover_odds')
+        await sendTelegramMessage(chatId, '📈 <b>Daily Rollover</b>\n\nReply with your target Rollover odds <i>(e.g. <code>2</code>, <code>3</code>, <code>4</code>, or any number)</i>:')
+      } else {
+        setPendingAction(chatId, null)
+        await handleBuildAndBook(chatId, target, { modeLabel: 'Rollover', minProb: 0.71, rolloverSafe: true, fromUser, command: '/rollover' })
+      }
     } else if (rawCmd === '/book') {
-      const isPlainNumber = !argText || /^\d+(?:\.\d+)?x?$/i.test(argText)
-      if (isPlainNumber) {
-        const target = parseFloat(argText) || 5.0
-        await handleBuildAndBook(chatId, target, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false, fromUser, command: '/book' })
+      setPendingAction(chatId, null)
+      const directTarget = parseTelegramOdds(argText)
+      if (!argText) {
+        setPendingAction(chatId, 'awaiting_custom_slip')
+        await sendTelegramMessage(chatId, '⚡ <b>Build Custom Slip</b>\n\nTell me your odds &amp; markets (e.g. <code>10 odds corners &amp; 1X2</code> or just <code>15</code>):')
+      } else if (directTarget) {
+        await handleBuildAndBook(chatId, directTarget, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false, fromUser, command: '/book' })
       } else {
         await handleChatPrompt(chatId, `book ${argText}`, { autoBook: true, fromUser, command: '/book' })
       }
     } else if (rawCmd === '/audit') {
-      await auditAndReportCode(chatId, argText, { fromUser })
+      if (!argText) {
+        setPendingAction(chatId, 'awaiting_audit_code')
+        await sendTelegramMessage(chatId, '🔍 <b>Audit a SportyBet Code</b>\n\nReply with your booking code (e.g. <code>X60VQ9</code>) or share link:')
+      } else {
+        setPendingAction(chatId, null)
+        await auditAndReportCode(chatId, argText, { fromUser })
+      }
     } else if (rawCmd === '/ask') {
-      await handleChatPrompt(chatId, argText, { autoBook: /^\s*book\b/i.test(argText), fromUser, command: '/ask' })
+      setPendingAction(chatId, null)
+      await handleChatPrompt(chatId, argText, { autoBook: true, fromUser, command: '/ask' })
     } else if (rawCmd === '/alerts') {
+      setPendingAction(chatId, null)
       await handleToggleAlerts(chatId, fromUser, argText)
     } else {
       // Check if user pasted a SportyBet share URL or raw 5-8 char booking code directly
       const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
-      const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) ? text : null
+      const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
       if (urlCode || bareCode) {
+        setPendingAction(chatId, null)
         await auditAndReportCode(chatId, urlCode || bareCode, { fromUser })
       } else if (!text.startsWith('/')) {
-        await handleChatPrompt(chatId, text, { autoBook: /^\s*book\b/i.test(text), fromUser, command: '/chat' })
+        const pending = getPendingAction(chatId)
+        setPendingAction(chatId, null)
+
+        if (pending === 'awaiting_safe_odds') {
+          const val = parseTelegramOdds(text)
+          if (val) {
+            await handleBuildAndBook(chatId, val, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
+          } else {
+            await handleChatPrompt(chatId, `safe ${text}`, { autoBook: true, fromUser, command: '/safe' })
+          }
+        } else if (pending === 'awaiting_rollover_odds') {
+          const val = parseTelegramOdds(text)
+          if (val) {
+            await handleBuildAndBook(chatId, val, { modeLabel: 'Rollover', minProb: 0.71, rolloverSafe: true, fromUser, command: '/rollover' })
+          } else {
+            await handleChatPrompt(chatId, `rollover ${text}`, { autoBook: true, fromUser, command: '/rollover' })
+          }
+        } else if (pending === 'awaiting_audit_code') {
+          await auditAndReportCode(chatId, text, { fromUser })
+        } else if (pending === 'awaiting_custom_slip') {
+          const val = parseTelegramOdds(text)
+          if (val) {
+            await handleBuildAndBook(chatId, val, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false, fromUser, command: '/book' })
+          } else {
+            await handleChatPrompt(chatId, `book ${text}`, { autoBook: true, fromUser, command: '/book' })
+          }
+        } else {
+          const directOdds = parseTelegramOdds(text)
+          if (directOdds) {
+            await handleBuildAndBook(chatId, directOdds, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false, fromUser, command: '/book' })
+          } else {
+            await handleChatPrompt(chatId, text, { autoBook: true, fromUser, command: '/chat' })
+          }
+        }
       } else {
         await handleHelp(chatId, fromUser, rawCmd)
       }
