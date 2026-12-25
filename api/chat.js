@@ -14,7 +14,7 @@ try { dns.setDefaultResultOrder('ipv4first') } catch {}
 import { callGemini } from './_lib/gemini-client.js'
 import picksHandler from './today-sure-picks.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
-import { ALLOWED_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
+import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import {
   buildFixtureOptaProfile,
@@ -47,15 +47,15 @@ function teamNameMatchesEvent(queryTeam = '', evHome = '', evAway = '') {
 }
 
 async function fetchLiveSportyEventsDirectory() {
-  const fetchList = async (pageNum = 1) => {
+  const fetchPage = async (pageNum = 1) => {
     try {
-      const mId = ALLOWED_SPORTYBET_MARKET_IDS.join('%2C')
+      const mId = CORE_SPORTYBET_MARKET_IDS.join('%2C')
       const resp = await fetch(
-        `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${mId}&pageSize=60&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
+        `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${mId}&pageSize=100&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
         { headers: SB_HEADERS, signal: AbortSignal.timeout(9000) }
       )
       const txt = await resp.text()
-      if (!txt || !txt.trim().startsWith('{')) return []
+      if (!txt || !txt.trim().startsWith('{')) return { list: [], totalNum: 0 }
       const json = JSON.parse(txt)
       const list = []
       for (const t of (json?.data?.tournaments || [])) {
@@ -72,22 +72,31 @@ async function fetchLiveSportyEventsDirectory() {
           })
         }
       }
-      return list
+      return { list, totalNum: Number(json?.data?.totalNum || 0) }
     } catch {
-      return []
+      return { list: [], totalNum: 0 }
     }
   }
 
-  const [fb1, fb2, fb3, fb4] = await Promise.all([
-    fetchList(1),
-    fetchList(2),
-    fetchList(3),
-    fetchList(4),
-  ])
+  const p1 = await fetchPage(1)
+  const totalPages = p1.totalNum > 0 ? Math.min(50, Math.max(1, Math.ceil(p1.totalNum / 100))) : 6
+  const allLists = [p1.list]
+  const BATCH_SIZE = 10
+  for (let startPg = 2; startPg <= totalPages; startPg += BATCH_SIZE) {
+    const reqs = []
+    for (let pg = startPg; pg < Math.min(totalPages + 1, startPg + BATCH_SIZE); pg++) {
+      reqs.push(fetchPage(pg))
+    }
+    const resList = await Promise.all(reqs)
+    for (const r of resList) {
+      if (r?.list?.length) allLists.push(r.list)
+    }
+  }
+
   const seen = new Set()
   const merged = []
-  for (const ev of [...fb1, ...fb2, ...fb3, ...fb4]) {
-    if (!seen.has(ev.eventId)) {
+  for (const ev of allLists.flat()) {
+    if (ev?.eventId && !seen.has(ev.eventId)) {
       seen.add(ev.eventId)
       merged.push(ev)
     }
@@ -264,7 +273,39 @@ function extractRequestedMarkets(text = '') {
   }
   if (normalized.includes('corner')) {
     addMarket('corners')
-    strictMarketIds.push('166')
+    if (/\b(1st half|first half|1h)\b/.test(normalized)) {
+      strictMarketIds.push('177', '900302', '900303')
+    } else {
+      strictMarketIds.push('166')
+    }
+  }
+  if (/\b(btts|gg|ng|both\s+teams?\s+to\s+score|goal\s*goal)\b/.test(normalized)) {
+    addMarket('btts')
+    strictMarketIds.push('29')
+  }
+  if (/\b(dnb|draw\s+no\s+bet)\b/.test(normalized)) {
+    addMarket('dnb')
+    strictMarketIds.push('11')
+  }
+  if (/\b(handicap|asian\s+handicap|hcp)\b/.test(normalized)) {
+    addMarket('handicap')
+    strictMarketIds.push('14', '16')
+  }
+  if (/\b(card|cards|booking|bookings|yellow\s+card|red\s+card)\b/.test(normalized)) {
+    addMarket('cards')
+    strictMarketIds.push('136', '137')
+  }
+  if (/\b(shot|shots|sot|shots\s+on\s+target)\b/.test(normalized)) {
+    addMarket('shots')
+  }
+  if (/\b(combo|1x2\s*&\s*|dc\s*&\s*|win\s*&\s*over|win\s*&\s*gg)\b/.test(normalized)) {
+    addMarket('combos')
+  }
+  if (/\b(team\s+goals?|home\s+over|away\s+over)\b/.test(normalized)) {
+    addMarket('team_goals')
+  }
+  if (/\b(goal\s+streak|in\s+a\s+row|correct\s+score|winning\s+margin|multigoal|odd\/?even|clean\s+sheet|win\s+to\s+nil|both\s+halves)\b/.test(normalized)) {
+    addMarket('specials')
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine|combo)\b/.test(normalized)
@@ -566,6 +607,59 @@ async function runBuildTicket(intent, userMessage) {
     if (widerMap.size > byEvent.size) {
       byEvent = widerMap
       autoExtendedNote = `Extended to the ${widerDur === '3days' ? '72-hour' : '7-day'} live slate to maximize qualifying ${exactPhrase || 'high-value'} matches toward your ${targetOdds ? `${targetOdds}x ` : ''}target.`
+    }
+  }
+
+  if (byEvent.size === 0 && (wantedMarkets.some((m) => m !== 'ALL') || exactPhrase || /\b(streak|in\s+a\s+row|corner|card|red\s+card|correct\s+score|margin|multigoal|clean\s+sheet|win\s+to\s+nil|odd\/?even|handicap|shot|combo|team\s+goal)\b/i.test(userMessage))) {
+    // Exotic / Specific Market Live Fallback: inspect full SportyBet event markets for matching fixtures
+    const uniqueCandidates = []
+    const seenCand = new Set()
+    for (const p of allPicks) {
+      if (seenCand.has(p.eventId)) continue
+      if (intent.top10Only && !p.isTop10League && !isTopCompetitionName(p.league)) continue
+      if (leagueFilters.length > 0 && !pickMatchesLeagueFilters(p, leagueFilters)) continue
+      if (teamFilters.length > 0) {
+        const label = `${p.homeTeam || ''} ${p.awayTeam || ''} ${p.matchLabel || ''}`.toLowerCase()
+        if (!teamFilters.some((tf) => label.includes(tf))) continue
+      }
+      seenCand.add(p.eventId)
+      uniqueCandidates.push(p)
+      if (uniqueCandidates.length >= 12) break
+    }
+    const fetchedFull = await Promise.all(
+      uniqueCandidates.map(async (cand) => {
+        try {
+          const resp = await fetch(
+            `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(cand.eventId)}&productId=3`,
+            { headers: SB_HEADERS, signal: AbortSignal.timeout(4500) }
+          )
+          const txt = await resp.text()
+          if (!txt || !txt.trim().startsWith('{')) return null
+          const evData = JSON.parse(txt)?.data
+          if (!evData) return null
+          const matchedLine = matchWantedMarketInEvent(userMessage, evData, cand.homeTeam, cand.awayTeam)
+          if (!matchedLine) return null
+          return {
+            ...cand,
+            id: `chat-exotic-${cand.eventId}-${matchedLine.marketId}-${matchedLine.outcomeId}-${matchedLine.specifier || '0'}`,
+            market: matchedLine.label,
+            marketName: matchedLine.marketName,
+            marketFamily: 'specials',
+            marketId: matchedLine.marketId,
+            outcomeId: matchedLine.outcomeId,
+            specifier: matchedLine.specifier,
+            odds: matchedLine.odds,
+            probability: Math.max(0.08, Math.min(0.92, (1 / matchedLine.odds) * 0.94)),
+            edge: 0,
+            modelRationale: `${matchedLine.label} (@${matchedLine.odds.toFixed(2)}) matched directly from live SportyBet markets.`,
+          }
+        } catch {
+          return null
+        }
+      })
+    )
+    for (const item of fetchedFull) {
+      if (item) byEvent.set(item.eventId, [item])
     }
   }
 
@@ -958,8 +1052,8 @@ Classify the user's latest message into ONE of 3 modes:
    - targetOdds (number|null — expand shorthand: "2k" = 2000, "1.5k" = 1500, "500 odds" = 500, "10x" = 10, "book 100" = 100)
    - numGames (number|null)
    - duration ("today"|"today_tomorrow"|"weekend"|"3days"|"1week")
-   - markets (array from ["ALL","match_result","early_payout","double_chance","goals","corners","halves"] — ONLY these 6 markets are allowed in Odds Factory: 1X2, 1X2 1UP/2UP, Double Chance, Over/Unders, Corners, and 1H 1X2)
-   - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2 straight win only; ["10"] ONLY if strictly Double Chance only; ["60"] ONLY if strictly 1H 1X2 only; ["166"] ONLY if strictly Corners only; else [])
+   - markets (array from ["ALL","match_result","early_payout","double_chance","goals","btts","dnb","handicap","corners","halves","team_goals","cards","shots","combos","specials"] — ALL SportyBet football markets are supported!)
+   - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2 straight win only; ["10"] ONLY if strictly Double Chance only; ["60"] ONLY if strictly 1H 1X2 only; ["166"] ONLY if strictly full-match Corners only; ["177"] ONLY if strictly 1H Corners only; ["29"] ONLY if strictly BTTS/GG only; ["11"] ONLY if strictly Draw No Bet only; else [])
    - strictMarketsOnly (boolean)
    - leagueFilters (array of lowercase country/league names if user asked for specific league(s), e.g. ["turkey", "super lig"] for "Turkish League", ["england", "premier league"] for "EPL", ["saudi"] for "Saudi League"; [] if no specific league requested)
    - teamFilters (array of lowercase team names if user asked for specific team(s) in a build request, else [])
@@ -1026,12 +1120,23 @@ Return ONLY valid JSON matching the selected mode fields.`,
       : 'No active slip attached.'
 
     const qaAnswer = await callGemini({
-      prompt: `You are Odds Factory's friendly, sharp sports betting analyst assistant.
+      prompt: `You are Odds Factory's sharp, honest football betting analyst assistant.
+
+ODDS FACTORY KNOWLEDGE BASE (STRICT RULES — NEVER CONTRADICT):
+- WHAT WE DO:
+  1. Scan live upcoming FOOTBALL matches on SportyBet worldwide (up to 5,000 games across both major & small/unknown leagues).
+  2. Analyze fixtures using OFI (Odds Factory Intelligence) ML probabilities, team form, xG, injuries, and news.
+  3. Build custom football slips for any target odds (e.g. Safe Banker, Daily Rollover, 100+ odds accumulators) across ALL SportyBet football markets (1X2, Double Chance, Over/Under, GG/BTTS, Corners, 1H/2H, Handicaps, Bookings/Cards, Combos, Goal Streaks, Team Totals, 1UP/2UP, etc.).
+  4. Generate real SportyBet booking codes (shareCode) and audit existing SportyBet booking codes.
+- WHAT WE DO NOT DO (MUST POLITELY DECLINE — NEVER SAY "NO PROBLEM"):
+  1. Bookmakers: We ONLY generate and audit **SportyBet** booking codes. We do NOT support Bet9ja, 1xBet, BetKing, MSport, or other bookmaker codes. If a user asks for a Bet9ja (or other bookmaker) code, clearly tell them Odds Factory only supports SportyBet codes, and offer to build/analyze the games with a SportyBet code instead.
+  2. Sports: Football only right now (no basketball, tennis, or virtuals).
+  3. Never claim fixed/rigged games or 100% guaranteed wins.
+
 Style rules:
 - Write clearly in short paragraphs and clean numbered/bulleted lines when listing options (put each point on its own new line!).
 - Do NOT use raw Markdown formatting like **bold** or *italic* asterisks unless necessary; clean plain prose with line breaks is preferred.
 - Never mention "Opta". Never invent game scores, stats, or odds not in context.
-- Odds Factory supports building tickets up to 2,000+ odds (e.g. "Build a 2k odds weekend acca") as well as conservative bankers or pasting custom slips for a SportyBet booking code.
 
 Active Slip Context:
 ${contextPicks}

@@ -1794,6 +1794,20 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     const lineMatch = (spec + ' ' + oLower).match(/(\d+(?:\.\d+)?)/)
     const line = lineMatch ? parseFloat(lineMatch[1]) : 0.5
     optaProb = line <= 0.5 ? p.fhAwayCornersOver0_5 : p.fhAwayCornersOver1_5
+  } else if (mId === '177') {
+    const line = extractMarketLine(spec, oLower, 4.5)
+    const exp1HCorners = (p.lambdaTotalCorners || 9.8) * 0.45
+    const baseOver = poissonOverCorners(exp1HCorners, line)
+    optaProb = oLower.includes('under') ? Math.max(0.05, 1 - baseOver) : baseOver
+  } else if (mId === '75') {
+    if (oLower === 'yes' || oLower.includes('gg')) optaProb = p.fhGG
+    else if (oLower === 'no' || oLower.includes('ng')) optaProb = 1 - p.fhGG
+  } else if (mId === '19' || mId === '20') {
+    const line = extractMarketLine(spec, oLower, 1.5)
+    const isHome = mId === '19'
+    const lam = isHome ? p.lambdaHome : p.lambdaAway
+    const baseOver = poissonOverCorners(lam, line)
+    optaProb = oLower.includes('under') ? Math.max(0.05, 1 - baseOver) : baseOver
   } else if ((mId === '136' || mId === '137' || mLower.includes('booking') || mLower.includes('card')) && !mLower.includes('player') && !spec.includes('playerprops')) {
     const line = extractMarketLine(spec, oLower, 3.5)
     const expCards = opta?.ofiProfile?.projectedCards ?? 4.1
@@ -2239,31 +2253,29 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
 
 
 // ── 8. Shared SportyBet Market Discovery, Filtering & Opta Scoring ─────────────
-// HARD POLICY: ONLY 1X2 (1), Double Chance (10), Over/Unders (18), 1H 1X2 (60),
-// Corners (166), 1X2 2UP (60100), and 1X2 1UP (60200) are permitted.
 export const EXPANDED_SPORTYBET_MARKET_IDS = [...ALLOWED_SPORTYBET_MARKET_IDS]
 
-export function getSportyMarketFamily(marketId, _desc = '') {
+export function getSportyMarketFamily(marketId, desc = '') {
   const idNum = parseInt(marketId, 10)
+  const d = String(desc || '').toLowerCase()
   if (idNum === 60200 || idNum === 60100) return 'early_payout'
   if (idNum === 1) return 'match_result'
   if (idNum === 10) return 'double_chance'
   if (idNum === 18) return 'goals'
-  if (idNum === 166) return 'corners'
-  if (idNum === 60) return 'halves'
-  return 'excluded'
+  if (idNum === 29 || idNum === 30) return 'btts'
+  if (idNum === 11) return 'dnb'
+  if (idNum === 14 || idNum === 16 || d.includes('handicap')) return 'handicap'
+  if (idNum === 166 || idNum === 177 || idNum === 900300 || idNum === 900301 || idNum === 900302 || idNum === 900303 || d.includes('corner')) return 'corners'
+  if (idNum === 60 || idNum === 63 || idNum === 68 || idNum === 75 || idNum === 83 || idNum === 90 || d.includes('1st half') || d.includes('2nd half')) return 'halves'
+  if (idNum === 19 || idNum === 20 || idNum === 91 || idNum === 92) return 'team_goals'
+  if (idNum === 136 || idNum === 137 || d.includes('booking') || d.includes('card')) return 'cards'
+  if (idNum === 900393 || idNum === 900394 || idNum === 900546 || idNum === 900547 || idNum === 900552 || idNum === 900553 || d.includes('shot')) return 'shots'
+  if ([31, 32, 33, 34, 35, 36, 37, 50, 51, 56, 57, 58, 79, 540, 541, 544, 854, 858, 860, 862, 900042, 900043].includes(idNum) || d.includes('&')) return 'combos'
+  return 'specials'
 }
 
-export function isExcludedTriviaMarket(mDesc = '') {
-  const mLower = (mDesc || '').toLowerCase()
-  return (
-    mLower.includes('odd/even') ||
-    mLower.includes('last corner') ||
-    mLower.includes('exact corner') ||
-    mLower.includes('corner range') ||
-    mLower.includes('minute') ||
-    mLower.includes('interval')
-  )
+export function isExcludedTriviaMarket(_mDesc = '') {
+  return false
 }
 
 const YES_ONLY_SPECIAL_IDS = new Set([

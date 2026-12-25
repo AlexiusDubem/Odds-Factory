@@ -54,7 +54,7 @@ export function buildMainMenu(pushName = '') {
   const hello = pushName ? `Hi *${pushName}*, welcome to *Odds Factory* 👋` : 'Welcome to *Odds Factory* 👋'
   return [
     hello,
-    '_Allowed Markets: 1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2_',
+    '_All SportyBet Football Markets · Big & Small Leagues_',
     '',
     'Reply with a number:',
     '*1.* 🎯 Today\'s Top Picks',
@@ -62,10 +62,10 @@ export function buildMainMenu(pushName = '') {
     '*3.* 📈 Daily Rollover _(choose your odds)_',
     '*4.* ⚡ Build Custom Slip _(any odds & markets)_',
     '*5.* 🔍 Audit a SportyBet Code',
-    '*6.* 🤖 AI Analyst / Paste Matches',
+    '*6.* 🤖 AI Analyst _(Menu & Custom Requests)_',
     '*0.* 📋 Main Menu',
     '',
-    '_Shortcuts: Send any odds directly (e.g. *10*, *50 odds corners & 1X2*) or paste a code (*X60VQ9*)._',
+    '_Shortcuts: Send any odds directly (e.g. *10*, *50 odds corners & GG*) or paste a SportyBet code (*X60VQ9*)._',
   ].join('\n')
 }
 
@@ -453,9 +453,9 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
       '',
       'Tell me your exact odds & conditions:',
       '• *"10 odds today"*',
-      '• *"25 odds over 1.5 & double chance"*',
-      '• *"100 odds corners, 1X2, 1UP weekend"*',
-      '• *"5 odds only 1H 1X2"*',
+      '• *"25 odds GG, over 1.5 & double chance"*',
+      '• *"100 odds corners, 1X2, 1UP Turkish League"*',
+      '• *"5 odds 1st half corners or bookings"*',
       '',
       '_Reply *0* for Menu._',
     ].join('\n')
@@ -466,7 +466,19 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   }
   if (text === '6') {
     setSession(jid, { step: 'awaiting_ai_analyst', lastCommand: '6' })
-    return '🤖 *AI Analyst*\n\nAsk any football question, request a custom slip, or paste matches to audit & book.\n\n_Reply *0* for Menu._'
+    return [
+      '🤖 *AI ANALYST MENU*',
+      '_Powered by OFI Live Stats & SportyBet Full-Slate Scanner_',
+      '━━━━━━━━━━━━━━━',
+      'Ask in plain English for anything below:',
+      '',
+      '• *Any League / Club:* _"10 odds Turkish League"_ or _"Arsenal & Real Madrid"_',
+      '• *Any SportyBet Market:* _"5 odds 1st half corners"_, _"20 odds GG & Over 2.5"_, _"goal streak"_, _"bookings"_',
+      '• *Paste Matches to Audit:* _"Arsenal vs Chelsea Over 1.5, Madrid 1X"_',
+      '• *Football Questions:* Ask form, injuries, or strategy _(SportyBet codes only)_',
+      '',
+      '_Reply *0* for Main Menu._',
+    ].join('\n')
   }
 
   // Direct number shortcut when idle (e.g. user sends "15" or "100")

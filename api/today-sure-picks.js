@@ -18,7 +18,11 @@ import {
 } from './_lib/opta-engine.js'
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
 import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
-import { ALLOWED_SPORTYBET_MARKET_IDS, ALLOWED_MARKET_FAMILY_LABELS } from './_lib/allowed-markets.js'
+import {
+  CORE_SPORTYBET_MARKET_IDS,
+  EXPANDED_SCAN_MARKET_IDS,
+  ALLOWED_MARKET_FAMILY_LABELS,
+} from './_lib/allowed-markets.js'
 
 export const config = { maxDuration: 60 }
 
@@ -105,24 +109,10 @@ function isAmateurOrRubbishLeague(text) {
   if (!text) return false
   const lower = String(text).toLowerCase()
   return (
-    lower.includes('northern premier') || lower.includes('southern league') ||
-    lower.includes('southern premier') || lower.includes('isthmian') ||
-    lower.includes('challenge cup') || lower.includes('efl trophy') ||
-    lower.includes('premier league 2') || lower.includes('development league') ||
-    lower.includes('u21') || lower.includes('u23') || lower.includes('u19') ||
-    lower.includes('u20') || lower.includes('u18') || lower.includes('youth') || lower.includes('reserves') ||
-    lower.includes('b team') || lower.includes('alef') || lower.includes('liga bet') ||
-    lower.includes('liga gimel') || lower.includes('tercera') || lower.includes('preferente') ||
-    lower.includes('autonomica') || lower.includes('division de honor') ||
-    (lower.includes('rfef') && (lower.includes('segunda') || lower.includes('tercera'))) ||
-    lower.includes('oberliga') || lower.includes('regionalliga') || lower.includes('landesliga') ||
-    lower.includes('verbandsliga') || lower.includes('serie d') || lower.includes('eccellenza') ||
-    lower.includes('promozione') || lower.includes('national 2') || lower.includes('national 3') ||
-    lower.includes('regional 1') || lower.includes('ligue 3') || lower.includes('derde divisie') ||
-    lower.includes('vierde divisie') || lower.includes('srl') || lower.includes('simulated') ||
+    lower.includes('srl') || lower.includes('simulated') ||
     lower.includes('virtual') || lower.includes('electronic') || lower.includes('efootball') ||
     lower.includes('cyber') || lower.includes('esport') || lower.includes('fifa') ||
-    lower.includes('pes ') || lower.includes('amateur') || lower.includes('regional cup')
+    lower.includes('pes ')
   )
 }
 
@@ -325,15 +315,16 @@ export default async function handler(req, res) {
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
 
   try {
-    // STRICT MARKET POLICY: Single fast chunk containing ONLY the 7 allowed SportyBet market IDs
-    const CHUNK_CORE = ALLOWED_SPORTYBET_MARKET_IDS.join('%2C')
+    // Full-slate scan across Core + Expanded SportyBet markets, up to 5,000 events (50 pages x 100)
+    const CHUNK_CORE = CORE_SPORTYBET_MARKET_IDS.join('%2C')
+    const CHUNK_EXPANDED = EXPANDED_SCAN_MARKET_IDS.join('%2C')
 
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
       if (!marketParam) return { tournaments: [], totalNum: 0 }
       const attempt = async (regionCode = 'ng') => {
         try {
           const resp = await fetch(
-            `https://www.sportybet.com/api/${regionCode}/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=60&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
+            `https://www.sportybet.com/api/${regionCode}/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=100&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
             {
               headers: {
                 'Accept': 'application/json, text/plain, */*',
@@ -405,18 +396,29 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
-      // Single ultra-fast market request per page (only 7 allowed market IDs), up to 12 pages to gather all daily matches
-      const p1CoreRes = await fetchChunk(CHUNK_CORE, queryTimeline, 1)
-      const totalNum = Number(p1CoreRes?.totalNum || 0)
-      const totalPages = totalNum > 0 ? Math.min(12, Math.max(1, Math.ceil(totalNum / 60))) : 5
-      const extraPages = []
-      for (let pg = 2; pg <= totalPages; pg++) {
-        extraPages.push(fetchChunk(CHUNK_CORE, queryTimeline, pg))
+      const [p1CoreRes, p1ExpRes] = await Promise.all([
+        fetchChunk(CHUNK_CORE, queryTimeline, 1),
+        fetchChunk(CHUNK_EXPANDED, queryTimeline, 1),
+      ])
+      const totalNum = Number(p1CoreRes?.totalNum || p1ExpRes?.totalNum || 0)
+      const totalPages = totalNum > 0 ? Math.min(50, Math.max(1, Math.ceil(totalNum / 100))) : 8
+      const extraLists = []
+      const BATCH_SIZE = 10
+      for (let startPg = 2; startPg <= totalPages; startPg += BATCH_SIZE) {
+        const batchReqs = []
+        for (let pg = startPg; pg < Math.min(totalPages + 1, startPg + BATCH_SIZE); pg++) {
+          batchReqs.push(fetchChunk(CHUNK_CORE, queryTimeline, pg))
+          batchReqs.push(fetchChunk(CHUNK_EXPANDED, queryTimeline, pg))
+        }
+        const batchRes = await Promise.all(batchReqs)
+        for (const r of batchRes) {
+          if (r?.tournaments?.length) extraLists.push(r.tournaments)
+        }
       }
-      const extraRes = extraPages.length > 0 ? await Promise.all(extraPages) : []
       return mergeTournamentLists([
         p1CoreRes.tournaments || [],
-        ...extraRes.map((r) => r.tournaments || []),
+        p1ExpRes.tournaments || [],
+        ...extraLists,
       ])
     }
 
