@@ -189,7 +189,8 @@ async function handleAuditCode(rawCode) {
   let loaded
   try {
     loaded = await loadBookingCode(code)
-  } catch {
+  } catch (err) {
+    console.warn('[WA] loadBookingCode failed:', code, err?.message || err)
     loaded = null
   }
   const data = loaded?.data || loaded
