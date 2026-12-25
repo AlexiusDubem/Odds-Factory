@@ -79,9 +79,10 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
     return `${data.reply || 'No qualifying matches found right now.'}\n\nReply *0* for Menu.`
   }
 
+  const hitPct = slip.survivalProbability ?? slip.survivalProb ?? 65
   const lines = [
     `*${heading}*`,
-    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · Est. Hit: *${slip.survivalProbability || 65}%*`,
+    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · Est. Hit: *${hitPct}%*`,
     '━━━━━━━━━━━━━━━',
   ]
 
@@ -104,10 +105,12 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
       `🔗 Open: ${openUrl}`
     )
   } else if (slip.bookingError) {
-    lines.push('', `⚠️ Booking note: ${slip.bookingError}`)
+    lines.push('', `⚠️ Booking note: ${slip.bookingError}`, '_Reply *C* to retry booking code._')
+  } else {
+    lines.push('', '_Reply *C* to get SportyBet code._')
   }
 
-  lines.push('', showNextHint ? '_Reply *N* for a fresh slip, or *0* for Menu._' : '_Reply *0* for Menu._')
+  lines.push('', showNextHint ? '_Reply *N* for a fresh slip, *C* for code, or *0* for Menu._' : '_Reply *C* for code, or *0* for Menu._')
   return lines.join('\n')
 }
 
@@ -278,10 +281,44 @@ async function handleAuditCode(rawCode) {
   return lines.join('\n')
 }
 
+async function attachBookingCodeToSlip(data) {
+  const picks = data?.slip?.picks
+  if (!data?.success || !Array.isArray(picks) || picks.length === 0) return data
+  if (data.slip.bookingCode) return data
+
+  const selections = picks
+    .map((p) => ({
+      eventId: String(p.eventId || p.matchId || p.rawSelection?.eventId || '').trim(),
+      marketId: String(p.marketId || p.rawSelection?.marketId || '').trim(),
+      outcomeId: String(p.outcomeId || p.rawSelection?.outcomeId || '').trim(),
+      ...(p.specifier || p.rawSelection?.specifier ? { specifier: String(p.specifier || p.rawSelection?.specifier) } : {}),
+    }))
+    .filter((s) => s.eventId && s.marketId && s.outcomeId)
+
+  if (selections.length === 0) {
+    data.slip.bookingError = 'Missing market selection IDs for SportyBet booking.'
+    return data
+  }
+
+  try {
+    const booked = await bookSelections(selections)
+    if (booked?.shareCode) {
+      data.slip.bookingCode = booked.shareCode
+    } else {
+      data.slip.bookingError = booked?.error || 'SportyBet could not book these selections.'
+    }
+  } catch (err) {
+    data.slip.bookingError = err?.message || 'Booking request timed out.'
+  }
+  return data
+}
+
 async function runAndRememberSlip(jid, prompt, heading) {
   const res = await askVercelAnalyst(prompt)
+  await attachBookingCodeToSlip(res)
   setSession(jid, {
     step: 'idle',
+    lastPicks: res?.slip?.picks || [],
     lastPrompt: prompt,
     lastHeading: heading,
   })
@@ -350,13 +387,15 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     setSession(jid, { step: 'idle' })
     const res = await askVercelAnalyst(text)
     if (res?.slip?.picks?.length) {
+      await attachBookingCodeToSlip(res)
+      setSession(jid, { lastPicks: res.slip.picks, lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
       return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
     }
     return `${res?.reply || 'No response right now.'}\n\n_Reply *0* for Menu._`
   }
 
-  // Book cached picks from Option 1
-  if (/^(b|book)$/i.test(lower) && session.step === 'viewed_picks') {
+  // Book cached picks from Option 1 OR any recently generated slip (B / Book / C / Code / Generate code)
+  if (/^(b|book|c|code|get\s*code|generate\s*(?:the\s*)?code|book\s*(?:it|this|slip)?)$/i.test(lower)) {
     setSession(jid, { step: 'idle' })
     return handleBookCachedPicks(jid)
   }
@@ -410,7 +449,8 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   // Direct natural-language request / pasted matches -> AI Analyst
   const res = await askVercelAnalyst(text)
   if (res?.slip?.picks?.length) {
-    setSession(jid, { step: 'idle', lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
+    await attachBookingCodeToSlip(res)
+    setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
     return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
   }
   return `${res?.reply || 'Ask me for any odds, markets, or paste a SportyBet code!'}\n\n_Reply *0* for Menu._`
