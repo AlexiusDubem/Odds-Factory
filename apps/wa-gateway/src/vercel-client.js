@@ -73,5 +73,5 @@ export function loadBookingCode(code) {
 }
 
 export function auditSlipLegs(legs = []) {
-  return postJson('/api/eval-legs', { legs }, 35000)
+  return postJson('/api/eval-legs', { legs, goal: { mode: 'balanced' } }, 35000)
 }

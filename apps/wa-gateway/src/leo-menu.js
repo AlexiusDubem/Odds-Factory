@@ -180,8 +180,18 @@ async function handleBookCachedPicks(jid) {
 }
 
 async function handleAuditCode(rawCode) {
-  const code = String(rawCode || '').trim().toUpperCase()
-  const loaded = await loadBookingCode(code)
+  const urlMatch = String(rawCode || '').match(/shareCode=([A-Za-z0-9]{4,10})/i)
+  const code = (urlMatch?.[1] || String(rawCode || '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (!code || code.length < 4 || code.length > 10) {
+    return `⚠️ Please send a valid SportyBet booking code (e.g. *X60VQ9*).\n\nReply *0* for Menu.`
+  }
+
+  let loaded
+  try {
+    loaded = await loadBookingCode(code)
+  } catch {
+    loaded = null
+  }
   const data = loaded?.data || loaded
   const outcomes = Array.isArray(data?.outcomes) ? data.outcomes : []
   const selections = Array.isArray(data?.ticket?.selections)
@@ -190,7 +200,12 @@ async function handleAuditCode(rawCode) {
       ? data.selections
       : []
 
-  if (!loaded?.success || (outcomes.length === 0 && selections.length === 0)) {
+  const hasError =
+    !loaded ||
+    Boolean(loaded.error) ||
+    (loaded.bizCode !== undefined && loaded.bizCode !== 10000 && !loaded.success)
+
+  if (hasError || (outcomes.length === 0 && selections.length === 0)) {
     return `⚠️ Could not load SportyBet code *${code}* (it may be expired or invalid).\n\nReply *0* for Menu.`
   }
 
@@ -258,8 +273,9 @@ async function handleAuditCode(rawCode) {
   let riskyCount = 0
   legs.forEach((leg, idx) => {
     const ev = evals.find((e) => e.legId === leg.id)
-    const icon = ev?.status === 'RISKY' ? '⚠️' : ev?.status === 'VERIFIED' ? '✅' : 'ℹ️'
-    if (ev?.status === 'RISKY') riskyCount++
+    const isRisky = Boolean(ev?.shouldDrop || ev?.status === 'RISKY')
+    const icon = ev?.status === 'NO_DATA' ? '⚪' : isRisky ? '⚠️' : '✅'
+    if (isRisky) riskyCount++
     const probText = typeof ev?.trueProbability === 'number' ? ` · ${Math.round(ev.trueProbability * 100)}%` : ''
     lines.push(
       `${icon} *${idx + 1}. ${leg.matchLabel}*`,

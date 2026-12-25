@@ -29,6 +29,14 @@ async function fetchShareCode(code, regionCode = 'ng') {
   }
 }
 
+function hasValidShareData(d) {
+  return Boolean(
+    d &&
+      d.bizCode === 10000 &&
+      (d.data?.outcomes?.length || d.data?.ticket?.selections?.length || d.outcomes?.length)
+  )
+}
+
 export default async function handler(req, res) {
   let body = req.body || {}
   if (typeof body === 'string') {
@@ -50,12 +58,18 @@ export default async function handler(req, res) {
 
   try {
     let data = await fetchShareCode(code, 'ng')
-    if (!data || data.bizCode === 19411) {
+    if (!hasValidShareData(data)) {
       await new Promise((r) => setTimeout(r, data?.bizCode === 19411 ? 400 : 250))
-      data = await fetchShareCode(code, 'ng')
+      const retryNg = await fetchShareCode(code, 'ng')
+      if (hasValidShareData(retryNg) || !data) data = retryNg
     }
-    if (!data) {
-      data = await fetchShareCode(code, 'gh')
+    if (!hasValidShareData(data)) {
+      const ghData = await fetchShareCode(code, 'gh')
+      if (hasValidShareData(ghData) || !data) data = ghData
+    }
+    if (!hasValidShareData(data)) {
+      const keData = await fetchShareCode(code, 'ke')
+      if (hasValidShareData(keData) || !data) data = keData
     }
     if (!data) {
       return res.status(200).json({

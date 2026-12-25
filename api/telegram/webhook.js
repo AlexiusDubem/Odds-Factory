@@ -385,7 +385,8 @@ async function handleToggleAlerts(chatId, fromUser = {}, argText = '') {
 }
 
 async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, fromUser = null } = {}) {
-  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const urlMatch = String(rawCode || '').match(/shareCode=([A-Za-z0-9]{4,10})/i)
+  const code = (urlMatch?.[1] || String(rawCode || '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
   if (!code || code.length < 4 || code.length > 10) {
     await sendTelegramMessage(chatId, 'Send a valid SportyBet booking code, e.g. <code>/audit XGJSW3</code>.')
     return
@@ -397,7 +398,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
     query: { code },
   })
   const shareJson = loadRes.data
-  if (!shareJson || shareJson.error || shareJson.bizCode === 19000) {
+  if (!shareJson || shareJson.error || (shareJson.bizCode !== undefined && shareJson.bizCode !== 10000)) {
     await sendTelegramMessage(
       chatId,
       `Could not load booking code <code>${escapeHtml(code)}</code>. Verify it is active on SportyBet.`
