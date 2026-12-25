@@ -18,6 +18,7 @@ import pino from 'pino'
 import qrcode from 'qrcode-terminal'
 import { Boom } from '@hapi/boom'
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
@@ -99,7 +100,7 @@ async function startGateway() {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })),
     },
-    browser: ['Odds Factory', 'Chrome', '126.0.0'],
+    browser: Browsers.ubuntu('Chrome'),
     printQRInTerminal: !WA_USE_PAIRING_CODE,
     syncFullHistory: false,
     markOnlineOnConnect: false,
@@ -142,7 +143,14 @@ async function startGateway() {
       logger.warn({ statusCode, loggedOut }, 'WhatsApp connection closed')
 
       if (loggedOut) {
-        logger.error('Session logged out. Clear WA_AUTH_DIR and re-link your device.')
+        if (!state.creds.registered) {
+          logger.warn('Unregistered session received 401 — clearing WA_AUTH_DIR for a clean re-link.')
+          try {
+            fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true })
+          } catch {}
+        } else {
+          logger.error('Session logged out. Clear WA_AUTH_DIR and re-link your device.')
+        }
         return
       }
 
