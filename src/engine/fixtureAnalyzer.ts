@@ -137,8 +137,9 @@ export interface TargetOddsAssemblyResult {
 }
 
 /**
- * Checks if a market belongs to any of the user's allowed families or SportyBet categories.
- * HARD POLICY: Only 1X2, Over/Unders, Corners, 1X2 1UP/2UP, Double Chance, and 1H 1X2 are ever allowed.
+/**
+ * Checks if a market belongs to any of the user's allowed football market families.
+ * Never allows unselected markets when explicit families are requested.
  */
 export function isMarketFamilyAllowed(marketFamily: string, marketName: string, allowedFamilies: string[], marketId?: string | number | null, selectionText?: string | null): boolean {
   if (!isAllowedMarket(marketName, marketId, marketFamily, selectionText)) {
@@ -146,17 +147,23 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
   }
   if (allowedFamilies.includes('ALL') || allowedFamilies.includes('all') || allowedFamilies.length === 0) return true
 
-  const famLower = (marketFamily || '').toLowerCase()
-  const nameLower = (marketName || '').toLowerCase()
+  const normalizeFam = (f: string) => {
+    const low = (f || '').toLowerCase().trim()
+    if (low === 'cards_bookings' || low === 'bookings') return 'cards'
+    if (low === 'half' || low === 'intervals_halves') return 'halves'
+    return low
+  }
+
+  const famLower = normalizeFam(marketFamily)
+  const nameLower = `${marketName || ''} ${selectionText || ''}`.toLowerCase()
 
   for (const allowed of allowedFamilies) {
-    const a = allowed.toLowerCase()
+    const a = normalizeFam(allowed)
     if (a === 'all') return true
 
     if (famLower) {
       if (famLower === a) return true
       if (a === 'main' && (famLower === 'match_result' || famLower === 'double_chance' || famLower === 'early_payout')) return true
-      if ((a === 'half' || a === 'intervals_halves') && famLower === 'halves') return true
       continue
     }
 
@@ -164,9 +171,17 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
     if (a === 'match_result' && (nameLower === '1x2' || nameLower.includes('match result')) && !nameLower.includes('half') && !nameLower.includes('1h')) return true
     if (a === 'early_payout' && (nameLower.includes('1up') || nameLower.includes('2up') || nameLower.includes('2-up'))) return true
     if (a === 'double_chance' && nameLower.includes('double chance')) return true
-    if ((a === 'halves' || a === 'half' || a === 'intervals_halves') && (nameLower.includes('1h 1x2') || nameLower.includes('1st half') || nameLower.includes('first half'))) return true
-    if (a === 'goals' && (nameLower.includes('over/under') || nameLower.includes('total goals')) && !nameLower.includes('corner')) return true
+    if (a === 'halves' && (nameLower.includes('1h') || nameLower.includes('2h') || nameLower.includes('1st half') || nameLower.includes('first half') || nameLower.includes('2nd half'))) return true
+    if (a === 'goals' && (nameLower.includes('over/under') || nameLower.includes('total goals')) && !nameLower.includes('corner') && !nameLower.includes('card')) return true
     if (a === 'corners' && nameLower.includes('corner')) return true
+    if (a === 'btts' && (nameLower.includes('btts') || nameLower.includes('gg/ng') || nameLower.includes('both teams to score'))) return true
+    if (a === 'dnb' && (nameLower.includes('draw no bet') || /\bdnb\b/.test(nameLower))) return true
+    if (a === 'handicap' && (nameLower.includes('handicap') || nameLower.includes('spread'))) return true
+    if (a === 'cards' && (nameLower.includes('card') || nameLower.includes('booking'))) return true
+    if (a === 'team_goals' && (nameLower.includes('team total') || nameLower.includes('team goals') || nameLower.includes('home over') || nameLower.includes('away over'))) return true
+    if (a === 'shots' && (nameLower.includes('shot') || nameLower.includes('sot'))) return true
+    if (a === 'combos' && (nameLower.includes('&') || nameLower.includes('combo'))) return true
+    if (a === 'specials' && (nameLower.includes('streak') || nameLower.includes('multigoal') || nameLower.includes('winning margin') || nameLower.includes('clean sheet') || nameLower.includes('win to nil'))) return true
   }
 
   return false
@@ -343,7 +358,7 @@ export function analyzeFixtureIndependently(
     const isTeamGoals = pick.marketFamily === 'team_goals' || (nameLower.includes('over/under') && (nameLower.includes(pick.homeTeam.toLowerCase()) || nameLower.includes(pick.awayTeam.toLowerCase())))
     const isBTTS = pick.marketFamily === 'btts' || mLower.includes('btts') || mLower.includes('gg') || nameLower.includes('gg')
     const isCorners = (pick.marketFamily as string) === 'corners' || nameLower.includes('corner')
-    const isCards = (pick.marketFamily as string) === 'cards_bookings' || nameLower.includes('card')
+    const isCards = (pick.marketFamily as string) === 'cards' || (pick.marketFamily as string) === 'cards_bookings' || nameLower.includes('card') || nameLower.includes('booking')
     const isHighTeamGoals = isTeamGoals && (nameLower.includes('2.5') || outcomeLower.includes('2.5') || nameLower.includes('3.5') || outcomeLower.includes('3.5') || (pick.specifier || '').includes('2.5') || (pick.specifier || '').includes('3.5'))
     const isSafeTeamGoals = isTeamGoals && !isHighTeamGoals && !nameLower.includes('1h') && !nameLower.includes('2h') && !mLower.includes('1st half') && !mLower.includes('2nd half')
     const is1HOrTeamCorners = isCorners && (nameLower.includes('1h') || nameLower.includes('1st half') || nameLower.includes('team corner') || pick.marketId === '177' || pick.marketId === '900300' || pick.marketId === '900301' || pick.marketId === '900302' || pick.marketId === '900303')
@@ -445,29 +460,9 @@ export function analyzeFixtureIndependently(
     })
   }
 
-  // 4. Sort candidates: qualified first, highest score first
+  // 4. Sort candidates: strictly qualified only — NEVER silently lower risk limits
   const qualified = evaluated.filter(e => !e.reasonNotChosen)
   qualified.sort((a, b) => b.score - a.score)
-
-  if (qualified.length === 0) {
-    const nearMiss = [...evaluated]
-      .filter(e => e.pick.odds >= minOdds * 0.9 && e.pick.odds <= maxOdds * 1.08 && !e.pick.optaStats?.trapWarning)
-      .sort((a, b) => b.calcProb - a.calcProb)[0]
-    if (nearMiss && nearMiss.calcProb >= minProb * 0.90) {
-      nearMiss.reasonNotChosen = undefined
-      qualified.push(nearMiss)
-    }
-  }
-
-  if (qualified.length === 0) {
-    const fallback = [...evaluated]
-      .filter(e => e.pick.odds >= minOdds && e.pick.odds <= maxOdds && !e.pick.optaStats?.trapWarning)
-      .sort((a, b) => b.score - a.score)[0]
-    if (fallback && fallback.calcProb >= Math.max(0.45, minProb * 0.85)) {
-      fallback.reasonNotChosen = undefined
-      qualified.push(fallback)
-    }
-  }
 
   if (qualified.length === 0) {
     const alternatives: AlternativeMarket[] = evaluated.slice(0, 5).map(e => ({
@@ -822,5 +817,126 @@ export function assembleTargetOddsTicket(
     targetStatus,
     selectedFixtures: bestCombination,
     explanation,
+  }
+}
+
+export interface RiskLimitSpec {
+  level: 1 | 2 | 3
+  label: string
+  minOdds: number
+  maxOdds: number
+  minProb: number
+}
+
+export interface EmptyFilterDiagnosis {
+  reason: string
+  canWidenLeagues: boolean
+  recommendedRiskLevel: 1 | 2 | 3 | null
+  recommendedRiskLabel: string | null
+  counts: {
+    totalFeedPicks: number
+    matchingFamilyAllLeagues: number
+    matchingFamilyInScope: number
+    qualifiedAtCurrentRisk: number
+  }
+}
+
+/**
+ * Diagnoses honestly why 0 selections qualified for the user's selected markets, league scope, and risk level.
+ * Never mutates filters or silently relaxes thresholds — instead returns actionable suggestions for the UI.
+ */
+export function diagnoseEmptyAccaFilter(params: {
+  allLivePicks: DailySurePick[]
+  selectedMarketFamilies: string[]
+  leagueScopeMode: 'top10' | 'all'
+  selectedCompetitions: string[]
+  currentRisk: RiskLimitSpec
+  allRiskConfigs: RiskLimitSpec[]
+  isCompetitionSelected: (leagueName: string, tournamentId?: string) => boolean
+}): EmptyFilterDiagnosis {
+  const {
+    allLivePicks,
+    selectedMarketFamilies,
+    leagueScopeMode,
+    selectedCompetitions,
+    currentRisk,
+    allRiskConfigs,
+    isCompetitionSelected,
+  } = params
+
+  const familyLabel = selectedMarketFamilies.includes('ALL')
+    ? 'All Markets'
+    : selectedMarketFamilies.map((f) => f.replace(/_/g, ' ')).join(', ')
+
+  const applyTop10 = leagueScopeMode === 'top10' && selectedCompetitions.includes('ALL')
+
+  const matchingFamilyAllLeagues = allLivePicks.filter((p) =>
+    isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market)
+  )
+
+  const matchingFamilyInScope = matchingFamilyAllLeagues.filter((p) => {
+    if (applyTop10 && !p.isTop10League) return false
+    if (!isCompetitionSelected(p.league, p.tournamentId)) return false
+    return true
+  })
+
+  const countQualifiedAtRisk = (picks: DailySurePick[], risk: RiskLimitSpec) => {
+    const byEvent = new Map<string, DailySurePick[]>()
+    for (const p of picks) {
+      if (!byEvent.has(p.eventId)) byEvent.set(p.eventId, [])
+      byEvent.get(p.eventId)!.push(p)
+    }
+    let qualified = 0
+    for (const group of byEvent.values()) {
+      const res = analyzeFixtureIndependently(group, selectedMarketFamilies, risk.minOdds, risk.maxOdds, risk.minProb)
+      if (res.status === 'QUALIFIED') qualified++
+    }
+    return qualified
+  }
+
+  const qualifiedAtCurrentRisk = countQualifiedAtRisk(matchingFamilyInScope, currentRisk)
+  const canWidenLeagues =
+    (applyTop10 || !selectedCompetitions.includes('ALL')) &&
+    matchingFamilyAllLeagues.length > matchingFamilyInScope.length
+
+  let recommendedRiskLevel: 1 | 2 | 3 | null = null
+  let recommendedRiskLabel: string | null = null
+  const scopeForRiskCheck = matchingFamilyInScope.length > 0 ? matchingFamilyInScope : matchingFamilyAllLeagues
+  for (const candidateRisk of allRiskConfigs) {
+    if (candidateRisk.level === currentRisk.level) continue
+    if (countQualifiedAtRisk(scopeForRiskCheck, candidateRisk) > 0) {
+      recommendedRiskLevel = candidateRisk.level
+      recommendedRiskLabel = candidateRisk.label
+      break
+    }
+  }
+
+  let reason = ''
+  if (allLivePicks.length === 0) {
+    reason = 'The live feed currently has no upcoming football matches for this timeframe.'
+  } else if (matchingFamilyAllLeagues.length === 0) {
+    reason = `No upcoming fixtures in this timeframe currently offer ${familyLabel}. No other markets were added.`
+  } else if (matchingFamilyInScope.length === 0 && canWidenLeagues) {
+    const allFixtureCount = new Set(matchingFamilyAllLeagues.map((p) => p.eventId)).size
+    reason = `0 matches in ${applyTop10 ? 'Top 10 Leagues' : 'your selected competitions'} have ${familyLabel} lines right now, while ${allFixtureCount} match${allFixtureCount === 1 ? '' : 'es'} exist across All Leagues.`
+  } else {
+    const inScopeFixtures = new Set(matchingFamilyInScope.map((p) => p.eventId)).size
+    reason = `${inScopeFixtures} match${inScopeFixtures === 1 ? '' : 'es'} offered ${familyLabel}, but none met ${currentRisk.label} risk limits (odds ${currentRisk.minOdds.toFixed(2)}–${currentRisk.maxOdds.toFixed(2)}, win chance ≥ ${Math.round(currentRisk.minProb * 100)}%).`
+    if (recommendedRiskLabel) {
+      reason += ` Switching to ${recommendedRiskLabel} risk unlocks qualifying selections.`
+    }
+  }
+
+  return {
+    reason,
+    canWidenLeagues,
+    recommendedRiskLevel,
+    recommendedRiskLabel,
+    counts: {
+      totalFeedPicks: allLivePicks.length,
+      matchingFamilyAllLeagues: matchingFamilyAllLeagues.length,
+      matchingFamilyInScope: matchingFamilyInScope.length,
+      qualifiedAtCurrentRisk,
+    },
   }
 }

@@ -793,7 +793,36 @@ function selectFeedPicks(picks = []) {
     bestPerFixture.push(...chosen)
   }
   bestPerFixture.sort((a, b) => existingPickRank(b) - existingPickRank(a))
-  return bestPerFixture.slice(0, 1800)
+
+  // Reserve fair slots per present marketFamily before slicing at 1800 so minority families
+  // (e.g. cards, dnb, handicap, btts, halves, corners) are never crowded out by goals/DC.
+  const MAX_FEED_PICKS = 1800
+  const PER_FAMILY_RESERVE = 80
+  const reserved = []
+  const reservedIds = new Set()
+  const familyCounts = new Map()
+
+  for (const pick of bestPerFixture) {
+    const fam = pick.marketFamily || 'specials'
+    const count = familyCounts.get(fam) || 0
+    if (count < PER_FAMILY_RESERVE) {
+      familyCounts.set(fam, count + 1)
+      reserved.push(pick)
+      reservedIds.add(pick.id)
+    }
+  }
+
+  const finalPicks = [...reserved]
+  for (const pick of bestPerFixture) {
+    if (finalPicks.length >= MAX_FEED_PICKS) break
+    if (!reservedIds.has(pick.id)) {
+      finalPicks.push(pick)
+      reservedIds.add(pick.id)
+    }
+  }
+
+  finalPicks.sort((a, b) => existingPickRank(b) - existingPickRank(a))
+  return finalPicks.slice(0, MAX_FEED_PICKS)
 }
 
 function rebuildDiscoveredMarkets(picks = []) {

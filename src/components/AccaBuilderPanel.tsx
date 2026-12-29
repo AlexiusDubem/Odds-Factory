@@ -14,7 +14,9 @@ import {
 import {
   analyzeFixtureIndependently,
   assembleTargetOddsTicket,
+  diagnoseEmptyAccaFilter,
   isMarketFamilyAllowed,
+  type EmptyFilterDiagnosis,
   type FixtureAnalysisResult,
   type TargetOddsAssemblyResult
 } from '../engine/fixtureAnalyzer'
@@ -140,6 +142,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [chosenPicks, setChosenPicks] = useState<DailySurePick[]>([])
   const [analyzedFixtures, setAnalyzedFixtures] = useState<FixtureAnalysisResult[]>([])
   const [assemblyResult, setAssemblyResult] = useState<TargetOddsAssemblyResult | null>(null)
+  const [emptyDiagnosis, setEmptyDiagnosis] = useState<EmptyFilterDiagnosis | null>(null)
   const [expandedRationales, setExpandedRationales] = useState<Record<string, boolean>>({})
   const [challengeResults, setChallengeResults] = useState<Record<string, ChallengeResult>>({})
   const [inspectingPick, setInspectingPick] = useState<DailySurePick | null>(null)
@@ -347,16 +350,6 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       fixtureMap.get(p.eventId)!.push(p)
     }
 
-    // If Top 10 alone didn't have enough games and user is on Max Safety (or empty), widen cleanly
-    if (fixtureMap.size < 4 && top10Only) {
-      for (const p of allLivePicks) {
-        if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
-        if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market)) continue
-        if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
-        fixtureMap.get(p.eventId)!.push(p)
-      }
-    }
-
     const getCompPriority = (p?: DailySurePick) => {
       if (!p) return 0
       const dataBonus = p.optaStats ? 150 : 0
@@ -387,13 +380,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         if (surprisePicks.some(sp => sp.eventId === group[0]?.eventId)) continue
 
         const rankedGroup = [...group]
-          .filter(p => p.odds >= 1.15 && p.odds <= 2.35 && !p.optaStats?.trapWarning)
+          .filter(p => p.odds >= currentRisk.minOdds && p.odds <= currentRisk.maxOdds && (p.probability || 0) >= currentRisk.minProb && !p.optaStats?.trapWarning)
           .sort((a, b) => (b.probability || 0) - (a.probability || 0))
         if (rankedGroup.length === 0) continue
 
         let pickChoice: DailySurePick | undefined
         if (targetFam) {
-          pickChoice = rankedGroup.find(p => isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [targetFam]))
+          pickChoice = rankedGroup.find(p => isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [targetFam], p.marketId, p.market))
         } else {
           // ALL mode: prioritize under-represented smart core families for genuine variety
           pickChoice =
@@ -420,46 +413,97 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         results[pick.id] = challengeSelection(pick, allLivePicks)
       }
       setChallengeResults(results)
+      setEmptyDiagnosis(null)
       setChosenPicks(surprisePicks)
+      setHasGenerated(true)
+    } else {
+      const allRiskSpecs = ([1, 2, 3] as RiskLevel[]).map((lvl) => ({
+        level: lvl,
+        label: RISK_CONFIG[lvl].label,
+        minOdds: RISK_CONFIG[lvl].minOdds,
+        maxOdds: RISK_CONFIG[lvl].maxOdds,
+        minProb: RISK_CONFIG[lvl].minProb,
+      }))
+      setEmptyDiagnosis(
+        diagnoseEmptyAccaFilter({
+          allLivePicks,
+          selectedMarketFamilies,
+          leagueScopeMode,
+          selectedCompetitions,
+          currentRisk: allRiskSpecs[riskLevel - 1],
+          allRiskConfigs: allRiskSpecs,
+          isCompetitionSelected: isMatchInSelectedCompetitions,
+        })
+      )
+      setChosenPicks([])
       setHasGenerated(true)
     }
     setIsAnalyzing(false)
   }
 
   // ── Core Fixture Analysis & Slip Generation ──────────────────────────────
-  const handleRunAnalysisAndGenerate = async () => {
+  const handleRunAnalysisAndGenerate = async (overrides?: {
+    leagueScopeMode?: 'top10' | 'all'
+    selectedCompetitions?: string[]
+    riskLevel?: RiskLevel
+  }) => {
+    const activeScopeMode = overrides?.leagueScopeMode ?? leagueScopeMode
+    const activeComps = overrides?.selectedCompetitions ?? selectedCompetitions
+    const activeRiskLevel = overrides?.riskLevel ?? riskLevel
+    const activeRisk = RISK_CONFIG[activeRiskLevel]
+
+    const isCompAllowed = (leagueName: string, tournamentId?: string) => {
+      if (activeComps.includes('ALL') || activeComps.length === 0) return true
+      const l = (leagueName || '').toLowerCase()
+      for (const sel of activeComps) {
+        if (tournamentId && tournamentId === sel) return true
+        if (l.includes(sel.toLowerCase())) return true
+      }
+      return false
+    }
+
     setIsAnalyzing(true)
     setHasGenerated(false)
+    setEmptyDiagnosis(null)
     setBookingCode(null)
     setBookingError(null)
     setShareUrl(null)
     setAssemblyResult(null)
     setAnalysisProgress({ current: 0, total: 0 })
 
+    const computeDiagnosis = () => {
+      const allRiskSpecs = ([1, 2, 3] as RiskLevel[]).map((lvl) => ({
+        level: lvl,
+        label: RISK_CONFIG[lvl].label,
+        minOdds: RISK_CONFIG[lvl].minOdds,
+        maxOdds: RISK_CONFIG[lvl].maxOdds,
+        minProb: RISK_CONFIG[lvl].minProb,
+      }))
+      return diagnoseEmptyAccaFilter({
+        allLivePicks,
+        selectedMarketFamilies,
+        leagueScopeMode: activeScopeMode,
+        selectedCompetitions: activeComps,
+        currentRisk: allRiskSpecs[activeRiskLevel - 1],
+        allRiskConfigs: allRiskSpecs,
+        isCompetitionSelected: isCompAllowed,
+      })
+    }
+
     try {
-      // Step 1: Filter live Football markets (Top 10 Leagues prioritized by default)
+      // Step 1: Filter live Football markets strictly — NEVER silently widen leagues or add unselected markets
       const fixtureMap = new Map<string, DailySurePick[]>()
-      const applyTop10 = leagueScopeMode === 'top10' && selectedCompetitions.includes('ALL')
+      const applyTop10 = activeScopeMode === 'top10' && activeComps.includes('ALL')
 
       for (const pick of allLivePicks) {
         if (applyTop10 && !pick.isTop10League) continue
-        if (!isMatchInSelectedCompetitions(pick.league, pick.tournamentId)) continue
-        if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies)) continue
+        if (!isCompAllowed(pick.league, pick.tournamentId)) continue
+        if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies, pick.marketId, pick.market)) continue
 
         if (!fixtureMap.has(pick.eventId)) {
           fixtureMap.set(pick.eventId, [])
         }
         fixtureMap.get(pick.eventId)!.push(pick)
-      }
-
-      // If Max Safety (riskLevel === 1) or empty Top 10 cannot satisfy games/odds, expand cleanly to verified global leagues
-      if (applyTop10 && (fixtureMap.size === 0 || (riskLevel === 1 && fixtureMap.size < Math.max(4, useTargetOdds ? 6 : numGames)))) {
-        for (const pick of allLivePicks) {
-          if (!isMatchInSelectedCompetitions(pick.league, pick.tournamentId)) continue
-          if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies)) continue
-          if (!fixtureMap.has(pick.eventId)) fixtureMap.set(pick.eventId, [])
-          fixtureMap.get(pick.eventId)!.push(pick)
-        }
       }
 
       const getCompPriority = (picks: DailySurePick[]) => {
@@ -478,6 +522,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       })
 
       if (fixturePool.length === 0) {
+        setEmptyDiagnosis(computeDiagnosis())
         setChosenPicks([])
         setHasGenerated(true)
         setIsAnalyzing(false)
@@ -489,7 +534,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       // Step 2: Independently analyze each fixture
       const evaluatedFixtures: FixtureAnalysisResult[] = []
       let processedFixtures = 0
-      const risk = currentRisk
+      const risk = activeRisk
 
       for (const marketsForFixture of fixturePool) {
         const analysis = analyzeFixtureIndependently(
@@ -579,10 +624,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               const cand = evBook
                 .filter(p =>
                   !(String(p.market || '').toLowerCase() === 'over 0.5 goals' && String(p.marketId || '') === '18') &&
-                  isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [wantedFam]) &&
-                  p.odds >= Math.max(1.16, risk.minOdds * 0.94) &&
-                  p.odds <= risk.maxOdds * 1.18 &&
-                  (p.probability || 0) >= risk.minProb * 0.90 &&
+                  isMarketFamilyAllowed(p.marketFamily || '', p.marketName, [wantedFam], p.marketId, p.market) &&
+                  p.odds >= risk.minOdds &&
+                  p.odds <= risk.maxOdds &&
+                  (p.probability || 0) >= risk.minProb &&
                   !p.optaStats?.trapWarning
                 )
                 .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
@@ -618,9 +663,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                   (c.marketFamily || 'other') !== fam &&
                   diversePoolFamilies.has(c.marketFamily || 'other') &&
                   (familyCounts[c.marketFamily || 'other'] || 0) < (coreFamilies.has(c.marketFamily || 'other') ? maxCore : maxNiche) &&
-                  c.odds >= Math.max(1.16, risk.minOdds * 0.94) &&
-                  c.odds <= risk.maxOdds * 1.12 &&
-                  (c.probability || 0) >= risk.minProb * 0.92 &&
+                  c.odds >= risk.minOdds &&
+                  c.odds <= risk.maxOdds &&
+                  (c.probability || 0) >= risk.minProb &&
                   !c.optaStats?.trapWarning
                 )
                 .sort((a, b) => (b.probability || 0) - (a.probability || 0))[0]
@@ -675,7 +720,10 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           const analysis = evaluatedFixtures.find((a) => a.fixtureId === p.eventId)
           const freshAlt = (analysis?.qualifiedAlternatives || []).find((alt) => {
             const altKey = `${p.eventId}:${alt.rawPick.marketId}:${alt.rawPick.outcomeId}:${alt.rawPick.specifier || ''}`
-            return !recentPickKeys.has(altKey) && alt.modelProbability >= risk.minProb * 0.96
+            return !recentPickKeys.has(altKey) &&
+              alt.decimalOdds >= risk.minOdds &&
+              alt.decimalOdds <= risk.maxOdds &&
+              alt.modelProbability >= risk.minProb
           })
           if (!freshAlt) return p
           return {
@@ -719,6 +767,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
           challengeVerdicts[pick.id] = challengeSelection(pick, allLivePicks)
         }
         setChallengeResults(challengeVerdicts)
+      }
+
+      if (finalPicks.length === 0) {
+        setEmptyDiagnosis(computeDiagnosis())
+      } else {
+        setEmptyDiagnosis(null)
       }
 
       setChosenPicks(finalPicks)
@@ -1491,7 +1545,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
             <button
               type="button"
-              onClick={handleRunAnalysisAndGenerate}
+              onClick={() => void handleRunAnalysisAndGenerate()}
               disabled={isAnalyzing}
               className="flex-1 sm:flex-initial px-6 py-2.5 rounded-[10px] bg-[#123326] hover:bg-[#1a4735] text-[#dfff46] font-extrabold text-xs sm:text-sm transition-transform active:scale-95 cursor-pointer shadow-xs flex items-center justify-center gap-2"
             >
@@ -1512,7 +1566,56 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       </section>
 
       {/* ── Generated Selections Slip ─────────── */}
-      {hasGenerated && (
+      {hasGenerated && chosenPicks.length === 0 && (
+        <section className="p-5 sm:p-6 rounded-2xl bg-white border border-amber-200 shadow-xs space-y-3 animate-in fade-in duration-200">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+              <UiIcon name="warning" size={18} className="text-amber-600" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-extrabold text-zinc-900 m-0">
+                No qualifying selections found
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 m-0 leading-relaxed">
+                {emptyDiagnosis?.reason || 'No upcoming fixtures met your current market, league, and risk constraints. Unselected markets were not added.'}
+              </p>
+            </div>
+          </div>
+
+          {(emptyDiagnosis?.canWidenLeagues || emptyDiagnosis?.recommendedRiskLevel) && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {emptyDiagnosis.canWidenLeagues && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeagueScopeMode('all')
+                    setSelectedCompetitions(['ALL'])
+                    void handleRunAnalysisAndGenerate({ leagueScopeMode: 'all', selectedCompetitions: ['ALL'] })
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs transition-colors cursor-pointer"
+                >
+                  Widen to All Leagues
+                </button>
+              )}
+              {emptyDiagnosis.recommendedRiskLevel && emptyDiagnosis.recommendedRiskLabel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextRisk = emptyDiagnosis.recommendedRiskLevel!
+                    setRiskLevel(nextRisk)
+                    void handleRunAnalysisAndGenerate({ riskLevel: nextRisk })
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-bold text-xs border border-zinc-200 transition-colors cursor-pointer"
+                >
+                  Switch to {emptyDiagnosis.recommendedRiskLabel} Risk
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {hasGenerated && chosenPicks.length > 0 && (
         <section className="space-y-3 animate-in fade-in duration-200">
           {/* Slip Summary Header Card */}
           <div className="p-4 sm:p-5 rounded-2xl bg-[#183b2d] text-white border border-[#2d5543] shadow-xs space-y-3">
