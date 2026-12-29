@@ -143,6 +143,27 @@ async function handleBookCachedPicks(waId) {
   })
   const booked = res.data
   if (!booked?.shareCode) {
+    if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
+      const failedLabels = booked.failedLegIndices
+        .map((i) => {
+          const leg = session.lastPicks[i]
+          return leg ? `#${i + 1} ${leg.matchLabel} (${leg.market} @${Number(leg.odds).toFixed(2)})` : `#${i + 1}`
+        })
+        .join('; ')
+      const remaining = session.lastPicks.filter((_, i) => !booked.failedLegIndices.includes(i))
+      const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
+      await setSession(waId, {
+        step: 'awaiting_booking_recovery',
+        failedLegIndices: booked.failedLegIndices,
+      })
+      return [
+        `⚠️ *Booking failed on:* ${failedLabels}`,
+        remaining.length > 0
+          ? `No leg was dropped automatically. If removed: *${remaining.length} games* at *@${newOdds}x*.`
+          : 'No leg was dropped automatically.',
+        'Reply *R* to remove the failed leg(s), *S* to replace them, or *0* for Menu.',
+      ].join('\n')
+    }
     return `⚠️ Could not book: ${booked?.error || 'SportyBet rejected selections.'}\n\nReply *0* for Menu.`
   }
 
@@ -288,6 +309,36 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (urlCode || bareCode) {
     await setSession(waId, { step: 'idle', failCount: 0 })
     return handleAuditCode(urlCode || bareCode)
+  }
+
+  if (session.step === 'awaiting_booking_recovery' && Array.isArray(session.failedLegIndices) && session.failedLegIndices.length > 0) {
+    if (/^(r|remove|drop)$/i.test(lower)) {
+      const failedSet = new Set(session.failedLegIndices)
+      const kept = (session.lastPicks || []).filter((_, idx) => !failedSet.has(idx))
+      if (kept.length === 0) {
+        await setSession(waId, { step: 'idle', failedLegIndices: [] })
+        return 'No legs remained after removing the failed leg(s). Reply *0* for Menu.'
+      }
+      const newOdds = Number(kept.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2))
+      await setSession(waId, { step: 'idle', lastPicks: kept, failedLegIndices: [] })
+      const lines = [
+        `✅ *Updated Slip (${kept.length} games · @${newOdds.toFixed(2)}x)*`,
+        ...kept.map((p, i) => `*${i + 1}. ${p.matchLabel}* — ${p.market} @${Number(p.odds).toFixed(2)}`),
+        '',
+        await handleBookCachedPicks(waId),
+      ]
+      return lines.join('\n')
+    }
+    if (/^(s|swap|replace)$/i.test(lower)) {
+      const firstIdx = session.failedLegIndices[0] + 1
+      await setSession(waId, { step: 'idle', failedLegIndices: [] })
+      const res = await runAnalyst(`swap leg ${firstIdx}`, session.lastPicks || [])
+      if (res?.slip?.picks?.length) {
+        await setSession(waId, { step: 'idle', lastPicks: res.slip.picks, failedLegIndices: [] })
+        return formatAnalystSlipResponse(res, '🔄 REPLACED FAILED LEG SLIP', false)
+      }
+      return `${res?.reply || 'Could not replace that leg right now.'}\n\nReply *0* for Menu.`
+    }
   }
 
   if (session.step === 'awaiting_audit_code') {

@@ -99,7 +99,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
   const [hasOptimized, setHasOptimized]   = useState(false)
   const [smartDropResult, setSmartDropResult] = useState<SmartDropResult | null>(null)
   const [aiAnalysis, setAiAnalysis]       = useState<string | null>(null)
-  const [modalError, setModalError]       = useState<{title: string, message: string} | null>(null)
+  const [modalError, setModalError]       = useState<{title: string, message: string, failedLegIndices?: number[]} | null>(null)
   const [localMatchMap, setLocalMatchMap] = useState<Map<string, Match>>(
     new Map(matches.map((m) => [m.id, m]))
   )
@@ -600,8 +600,24 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         setGeneratedCode(shareCode)
         toast('success', 'Code Generated!', `Your optimised booking code is ready: ${shareCode}`)
       } else {
-        // SportyBet rejected — show their actual reason
-        const reason = data.message || `SportyBet error code: ${data.bizCode ?? 'unknown'}`
+        const reason = data.message || data.error || `SportyBet error code: ${data.bizCode ?? 'unknown'}`
+        const failedLegIndices = Array.isArray(data.failedLegIndices) ? data.failedLegIndices : []
+        if (failedLegIndices.length > 0) {
+          const legLines = failedLegIndices
+            .map((i: number) => {
+              const leg = selectedSlip.legs[i]
+              return leg ? `• #${i + 1} ${leg.matchLabel} — ${leg.market} (@${leg.odds.toFixed(2)})` : `• #${i + 1}`
+            })
+            .join('\n')
+          const remaining = selectedSlip.legs.filter((_, i) => !failedLegIndices.includes(i))
+          const newOdds = remaining.reduce((acc, l) => acc * l.odds, 1).toFixed(2)
+          setModalError({
+            title: 'Booking Failed — Rejected Leg(s)',
+            message: `${reason}\n\nNo leg was dropped automatically:\n${legLines}${remaining.length > 0 ? `\n\nIf removed: ${remaining.length} games · New total odds @${newOdds}x` : ''}`,
+            failedLegIndices,
+          })
+          return
+        }
         throw new Error(reason)
       }
     } catch (err: any) {
@@ -1184,7 +1200,28 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               <UiIcon name="warning" size={20} />
             </div>
             <h3 className="text-base font-extrabold text-[#16201c] m-0">{modalError.title}</h3>
-            <p className="text-xs text-[#71807a] leading-snug m-0">{modalError.message}</p>
+            <p className="text-xs text-[#71807a] leading-snug m-0 whitespace-pre-line">{modalError.message}</p>
+            {modalError.failedLegIndices && modalError.failedLegIndices.length > 0 && selectedSlip && (
+              <button
+                type="button"
+                onClick={() => {
+                  const failedSet = new Set(modalError.failedLegIndices!)
+                  const kept = selectedSlip.legs.filter((_, idx) => !failedSet.has(idx))
+                  const updated = {
+                    ...selectedSlip,
+                    legs: kept,
+                    combinedOdds: calcCombinedOdds(kept),
+                    survivalProbability: calcSurvival(kept),
+                  }
+                  onSlipUpdated(updated)
+                  setModalError(null)
+                  toast('info', 'Failed Leg(s) Removed', `Updated slip: ${kept.length} games @${updated.combinedOdds.toFixed(2)}x. Click Generate Code to book.`)
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Remove Failed Leg(s) &amp; Review Slip
+              </button>
+            )}
             <button 
               onClick={() => setModalError(null)}
               className="primary-btn w-full py-2.5 text-xs font-bold justify-center cursor-pointer"

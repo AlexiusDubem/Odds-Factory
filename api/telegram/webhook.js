@@ -573,6 +573,37 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
           },
         }
       }
+    } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
+      const failedLabels = booked.failedLegIndices
+        .map((i) => {
+          const leg = slipPicks[i]
+          return leg ? `#${i + 1} ${escapeHtml(leg.matchLabel)} (${escapeHtml(leg.market)} @${Number(leg.odds).toFixed(2)})` : `#${i + 1}`
+        })
+        .join('; ')
+      const remaining = slipPicks.filter((_, i) => !booked.failedLegIndices.includes(i))
+      const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
+      await patchTelegramSession(chatId, {
+        step: 'awaiting_booking_recovery',
+        lastPicks: slipPicks,
+        failedLegIndices: booked.failedLegIndices,
+      })
+      lines.push(
+        '',
+        `⚠️ <b>Booking failed on:</b> ${failedLabels}`,
+        remaining.length > 0
+          ? `No leg was dropped automatically. If removed: <b>${remaining.length} games</b> at <b>@${newOdds}x</b>.`
+          : 'No leg was dropped automatically.'
+      )
+      markup = {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '🗑️ Remove Failed Leg(s)', callback_data: 'brec:remove' },
+              { text: '🔄 Replace Failed Leg(s)', callback_data: 'brec:replace' },
+            ],
+          ],
+        },
+      }
     } else {
       const retryCacheId = await cacheSelectionsForBooking(bookable)
       markup = {
@@ -729,6 +760,33 @@ export default async function handler(req, res) {
           await handleToggleAlerts(chatId, cqUser)
         } else if (data.startsWith('auditbook:')) {
           await auditAndReportCode(chatId, data.slice('auditbook:'.length), { autoBookSafe: true, fromUser: cqUser })
+        } else if (data === 'brec:remove' || data === 'brec:replace') {
+          const sess = await getTelegramSession(chatId)
+          const picks = Array.isArray(sess.lastPicks) ? sess.lastPicks : []
+          const failed = Array.isArray(sess.failedLegIndices) ? sess.failedLegIndices : []
+          if (picks.length === 0 || failed.length === 0) {
+            await sendTelegramMessage(chatId, 'No pending failed leg found. Build a fresh slip or send /menu.')
+          } else if (data === 'brec:remove') {
+            const failedSet = new Set(failed)
+            const kept = picks.filter((_, idx) => !failedSet.has(idx))
+            await patchTelegramSession(chatId, { step: null, lastPicks: kept, failedLegIndices: [] })
+            if (kept.length === 0) {
+              await sendTelegramMessage(chatId, 'No legs remained after removing the failed leg(s).')
+            } else {
+              const newOdds = Number(kept.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2))
+              const booked = await bookSelectionsList(kept.map(toBookSelection))
+              const summaryLines = [
+                `✅ <b>Updated Slip (${kept.length} games · @${newOdds.toFixed(2)}x)</b>`,
+                ...kept.map((p, idx) => `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b> — ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b>`),
+                booked?.shareCode ? `\n🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>` : `\n⚠️ Booking note: ${escapeHtml(booked?.error || 'Could not book.')}`,
+              ]
+              await sendTelegramMessage(chatId, summaryLines.join('\n'))
+            }
+          } else {
+            const firstIdx = failed[0] + 1
+            await patchTelegramSession(chatId, { step: null, failedLegIndices: [] })
+            await handleChatPrompt(chatId, `swap leg ${firstIdx}`, { autoBook: true, fromUser: cqUser, command: '/swap' })
+          }
         } else if (data.startsWith('bcache:')) {
           await handleBookingFromCache(chatId, data.slice('bcache:'.length), cqUser)
         }

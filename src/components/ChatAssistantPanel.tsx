@@ -94,6 +94,7 @@ interface ChatSlip {
   picks: ChatPick[]
   bookingCode?: string | null
   bookingError?: string | null
+  failedLegIndices?: number[]
   isBooking?: boolean
 }
 
@@ -319,6 +320,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
 
     let code: string | null = null
     let errMsg: string | null = null
+    let failedLegIndices: number[] = []
 
     for (const ep of endpoints) {
       try {
@@ -333,6 +335,9 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
           if (c) {
             code = c
             break
+          }
+          if (Array.isArray(d?.failedLegIndices) && d.failedLegIndices.length > 0) {
+            failedLegIndices = d.failedLegIndices.filter((n: unknown) => typeof n === 'number')
           }
           errMsg = d?.error || d?.message || errMsg
         }
@@ -350,6 +355,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                 ...m.slip,
                 isBooking: false,
                 bookingCode: code,
+                failedLegIndices: code ? [] : failedLegIndices,
                 bookingError: code ? null : errMsg || 'SportyBet rejected one or more selections (a match may have kicked off).',
               },
             }
@@ -584,8 +590,71 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                 )}
 
                 {msg.slip.bookingError && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
-                    {msg.slip.bookingError}
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium space-y-2">
+                    <div>{msg.slip.bookingError}</div>
+                    {Array.isArray(msg.slip.failedLegIndices) && msg.slip.failedLegIndices.length > 0 && (
+                      <div className="space-y-1.5 pt-1 border-t border-rose-200">
+                        <div className="font-bold">Rejected leg(s) (not removed automatically):</div>
+                        {msg.slip.failedLegIndices.map((fi) => {
+                          const leg = msg.slip!.picks[fi]
+                          if (!leg) return null
+                          return (
+                            <div key={leg.id} className="font-mono text-[11px]">
+                              • #{fi + 1} {leg.matchLabel} — {leg.market} (@{leg.odds.toFixed(2)})
+                            </div>
+                          )
+                        })}
+                        {msg.slip.picks.length > msg.slip.failedLegIndices.length && (
+                          <div className="text-[11px]">
+                            If removed: {msg.slip.picks.length - msg.slip.failedLegIndices.length} games · New total odds: @
+                            {msg.slip.picks
+                              .filter((_, i) => !msg.slip!.failedLegIndices!.includes(i))
+                              .reduce((acc, p) => acc * p.odds, 1)
+                              .toFixed(2)}x
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const failedSet = new Set(msg.slip!.failedLegIndices!)
+                              const kept = msg.slip!.picks.filter((_, i) => !failedSet.has(i))
+                              const newOdds = Number(kept.reduce((acc, p) => acc * p.odds, 1).toFixed(2))
+                              setMessages((prev) =>
+                                prev.map((m) =>
+                                  m.id === msg.id && m.slip
+                                    ? {
+                                        ...m,
+                                        slip: {
+                                          ...m.slip,
+                                          picks: kept,
+                                          combinedOdds: newOdds,
+                                          failedLegIndices: [],
+                                          bookingError: null,
+                                          bookingCode: null,
+                                        },
+                                      }
+                                    : m
+                                )
+                              )
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Remove Failed Leg(s)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstIdx = (msg.slip!.failedLegIndices![0] ?? 0) + 1
+                              void callChatApi(`swap leg ${firstIdx}`)
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] text-[11px] font-bold cursor-pointer"
+                          >
+                            Replace Failed Leg
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
