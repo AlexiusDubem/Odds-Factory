@@ -20,6 +20,7 @@ import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { callGemini } from './_lib/gemini-client.js'
 import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
+import { logPicksToLedger } from './_lib/prediction-ledger.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -374,6 +375,9 @@ export default async function handler(req, res) {
         sportAudited: 'Football',
         status: shouldDrop ? 'RISKY' : 'VERIFIED',
         trueProbability: Number(trueProb.toFixed(3)),
+        rawModelProbability: optaEval.rawOfiProb ?? null,
+        marketProbability: Number((1 / odds).toFixed(6)),
+        ofiVersion: opta.ofiProfile?.version || null,
         ev,
         edge,
         volatility: trueProb >= 0.72 ? 0.22 : trueProb >= 0.58 ? 0.45 : 0.75,
@@ -421,6 +425,34 @@ export default async function handler(req, res) {
           }
         }
       }
+    }
+
+    // Persist evaluated pre-kickoff slip legs that carry a kickoff timestamp
+    const ledgerCandidates = evals
+      .map((evItem) => {
+        const legObj = legs.find((x) => x.id === evItem.legId)
+        if (!legObj) return null
+        return {
+          eventId: legObj.eventId || legObj.rawSelection?.eventId || '',
+          homeTeam: legObj.homeTeam || String(legObj.matchLabel || '').split(' vs ')[0]?.trim() || '',
+          awayTeam: legObj.awayTeam || String(legObj.matchLabel || '').split(' vs ')[1]?.trim() || '',
+          league: legObj.league || '',
+          marketId: legObj.marketId || legObj.rawSelection?.marketId || null,
+          outcomeId: legObj.outcomeId || legObj.rawSelection?.outcomeId || null,
+          specifier: legObj.specifier || legObj.rawSelection?.specifier || '',
+          marketName: legObj.marketName || legObj.market || '',
+          market: legObj.market || '',
+          odds: parseFloat(legObj.odds) || 0,
+          probability: typeof evItem.trueProbability === 'number' ? evItem.trueProbability : null,
+          rawModelProbability: evItem.rawModelProbability ?? null,
+          marketProbability: evItem.marketProbability ?? null,
+          ofiVersion: evItem.ofiVersion || null,
+          estimateStartTime: legObj.estimateStartTime || legObj.kickoffAt || null,
+        }
+      })
+      .filter((x) => x && x.eventId && x.estimateStartTime && x.odds > 1)
+    if (ledgerCandidates.length > 0) {
+      await logPicksToLedger(ledgerCandidates, 'eval-legs').catch(() => {})
     }
 
     return res.status(200).json({ success: true, evals })

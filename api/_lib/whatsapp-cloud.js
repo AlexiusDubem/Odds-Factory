@@ -12,6 +12,7 @@ import bookHandler from '../book.js'
 import loadHandler from '../load.js'
 import evalLegsHandler from '../eval-legs.js'
 import { invokeLocalHandler } from './telegram-client.js'
+import { logPicksToLedger } from './prediction-ledger.js'
 
 const GRAPH_VERSION = 'v21.0'
 const DEFAULT_VERIFY_TOKEN = 'odds_factory_wa_verify_2026'
@@ -110,6 +111,8 @@ async function handleTodayPicks(waId) {
     top.push(p)
     if (top.length >= 6) break
   }
+
+  await logPicksToLedger(top, 'whatsapp-picks').catch(() => {})
 
   setSession(waId, { step: 'viewed_picks', lastPicks: top, lastCommand: '1' })
 

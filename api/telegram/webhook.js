@@ -19,6 +19,7 @@ import chatHandler from '../chat.js'
 import { loadAdminApp } from '../_lib/firebase-admin-app.js'
 import { handleTelegramSetup, handleTelegramStats } from '../_lib/telegram-admin.js'
 import { handleWhatsAppWebhook } from '../_lib/whatsapp-cloud.js'
+import { logPicksToLedger } from '../_lib/prediction-ledger.js'
 import {
   answerTelegramCallback,
   assembleSlipNearTarget,
@@ -238,6 +239,8 @@ async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
     )
   })
 
+  await logPicksToLedger(top, 'telegram-picks').catch(() => {})
+
   const cacheId = cacheSelectionsForBooking(top.map(toBookSelection))
   await sendTelegramMessage(chatId, lines.join('\n'), {
     reply_markup: {
@@ -304,6 +307,8 @@ async function handleBuildAndBook(
     chatId,
     assembled.legs.map((l) => l.eventId)
   )
+
+  await logPicksToLedger(assembled.legs, 'telegram-slip').catch(() => {})
 
   const booked = await bookSelectionsList(assembled.legs.map(toBookSelection))
   const lines = [

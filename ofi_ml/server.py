@@ -35,7 +35,7 @@ def _load_bundle() -> Dict[str, Any]:
     if _BUNDLE is not None:
         return _BUNDLE
     if not CHAMPION_PKL.exists():
-        run_training(sync_first=True)
+        retrain_champion_if_improved(promote=True)
     with open(CHAMPION_PKL, "rb") as f:
         _BUNDLE = pickle.load(f)
     return _BUNDLE

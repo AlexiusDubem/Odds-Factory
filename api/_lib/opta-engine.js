@@ -1468,6 +1468,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   const fairImplied = Math.max(0.05, Math.min(0.95, impliedProb * 0.945))
   if (!opta || !opta.probs) {
     return {
+      rawOfiProb: null,
       optaProb: fairImplied,
       blendedProb: fairImplied,
       edge: 0,
@@ -1829,6 +1830,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
 
   if (optaProb === null || isNaN(optaProb)) {
     return {
+      rawOfiProb: null,
       optaProb: fairImplied,
       blendedProb: fairImplied,
       edge: 0,
@@ -1842,6 +1844,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
 
   // Blend trained Python OFI ML calibrated probability when matching core markets
   const ofiProbs = opta?.ofiProfile?.probs
+  let rawOfiProb = null
   if (ofiProbs) {
     let ofiProb = null
     if (mId === '1') {
@@ -1866,6 +1869,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
       ofiProb = ofiProbs.htOver05
     }
     if (ofiProb != null && !isNaN(ofiProb)) {
+      rawOfiProb = Number(Math.max(0.01, Math.min(0.99, ofiProb)).toFixed(6))
       const ofiWeight = opta?.ofiProfile?.knownHome || opta?.ofiProfile?.knownAway ? 0.38 : 0.22
       optaProb = (1 - ofiWeight) * optaProb + ofiWeight * Math.max(0.05, Math.min(0.95, ofiProb))
     }
@@ -1962,6 +1966,7 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   const edge = Number((blendedProb - fairImplied).toFixed(4))
 
   return {
+    rawOfiProb,
     optaProb: Number(blendedProb.toFixed(4)),
     blendedProb: Number(blendedProb.toFixed(4)),
     edge,
@@ -2519,6 +2524,8 @@ export function scoreSportyOutcomeWithOpta(
     specifier: specifier || '',
     odds: Number(odds.toFixed(2)),
     probability: Number(prob.toFixed(3)),
+    rawModelProbability: optaEval.rawOfiProb ?? null,
+    marketProbability: Number((1 / odds).toFixed(6)),
     ev: Number((prob * odds - 1).toFixed(3)),
     confidenceScore: Math.round(prob * 100),
     confidenceTier: riskTier,

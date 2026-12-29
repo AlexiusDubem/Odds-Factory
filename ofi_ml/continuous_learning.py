@@ -1,20 +1,30 @@
 """
-OFI Continuous Learning Engine — Post-Match Outcome Analysis & Champion Validation.
+OFI Continuous Learning Engine — Post-Match Outcome Analysis & Safe Champion Gate.
 
 Logs predictions vs settled outcomes, assigns structured error taxonomy, updates the
-historical warehouse safely, and only promotes newly trained candidate models when
-out-of-sample holdout Brier Score improves over the current champion.
+historical warehouse safely, and promotes newly trained candidate models ONLY when
+evaluated on the exact same unseen later-match holdout set as the current champion
+and strictly improving without any calibration regression.
 """
 
 from __future__ import annotations
 
-import json
-import sqlite3
+import pickle
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
-from .data_loader import DB_PATH, init_db
-from .train import CHAMPION_PKL, run_training
+from .data_loader import DB_PATH, init_db, load_matches_chronological
+from .train import (
+    CANDIDATES_DIR,
+    CHAMPION_PKL,
+    NODE_EXPORT_PATH,
+    build_chronological_dataset,
+    evaluate_bundle_on_dataset,
+    promote_candidate,
+    resolve_chronological_split,
+    run_training,
+)
 
 
 def classify_prediction_error(
@@ -143,19 +153,219 @@ def record_settled_outcomes(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def retrain_champion_if_improved(min_brier_gain: float = -0.002) -> Dict[str, Any]:
-    """Run batch retraining and report comparison vs previous champion."""
-    conn = init_db(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    prev = conn.execute("SELECT * FROM model_registry WHERE is_champion = 1 LIMIT 1").fetchone()
-    prev_brier = float(prev["brier_1x2"]) if prev else 999.0
-    conn.close()
+def check_champion_test_overlap(
+    champion_bundle: Dict[str, Any],
+    test_start_date: str,
+) -> Dict[str, Any]:
+    """
+    Verify that the current champion did not train on any match in the holdout
+    test set (`match_date >= test_start_date`).
+    """
+    train_end = champion_bundle.get("train_end_date") or (champion_bundle.get("metrics") or {}).get("train_end_date")
+    if train_end:
+        train_end_str = str(train_end)[:10]
+        overlaps = train_end_str >= str(test_start_date)[:10]
+        return {
+            "cutoff_recorded": True,
+            "champion_train_end_date": train_end_str,
+            "trained_on_test_set": overlaps,
+            "note": (
+                f"Champion trained through {train_end_str}, which overlaps test set starting {test_start_date}."
+                if overlaps
+                else f"Champion trained through {train_end_str}, strictly before test set starting {test_start_date}."
+            ),
+        }
 
-    new_metrics = run_training(sync_first=False)
-    improved = (prev_brier - float(new_metrics["brier_1x2"])) >= min_brier_gain
+    # Legacy champion bundle without explicit train_end_date
+    trained_at = str(champion_bundle.get("trained_at") or "")[:10]
+    possible_overlap = bool(trained_at and trained_at >= str(test_start_date)[:10])
+    return {
+        "cutoff_recorded": False,
+        "champion_train_end_date": None,
+        "champion_trained_at": trained_at or None,
+        "trained_on_test_set": possible_overlap,
+        "note": (
+            f"Legacy champion ({champion_bundle.get('version', 'unknown')}) has no recorded train_end_date "
+            f"and was trained on {trained_at}, so test matches starting {test_start_date} may have been seen during training."
+            if possible_overlap
+            else f"Legacy champion ({champion_bundle.get('version', 'unknown')}) was trained on {trained_at}, strictly before test set starting {test_start_date}."
+        ),
+    }
+
+
+def should_promote_candidate(
+    champion_eval: Dict[str, Any],
+    candidate_eval: Dict[str, Any],
+    eps: float = 1e-12,
+) -> Tuple[bool, str]:
+    """
+    Strict promotion gate (zero regression tolerance):
+    - Log loss is no worse:  candidate_logloss <= champion_logloss
+    - Brier is no worse:     candidate_brier   <= champion_brier
+    - At least one improves: candidate_logloss < champion_logloss OR candidate_brier < champion_brier
+    - Calibration is no worse: candidate_ece   <= champion_ece
+    """
+    c_ll = float(champion_eval["logloss_1x2"])
+    n_ll = float(candidate_eval["logloss_1x2"])
+    c_br = float(champion_eval["brier_1x2"])
+    n_br = float(candidate_eval["brier_1x2"])
+    c_ece = float(champion_eval["ece_1x2"])
+    n_ece = float(candidate_eval["ece_1x2"])
+
+    if n_ll > c_ll + eps:
+        return False, f"Rejected: logloss_1x2 worsened ({n_ll:.5f} > {c_ll:.5f})."
+    if n_br > c_br + eps:
+        return False, f"Rejected: brier_1x2 worsened ({n_br:.5f} > {c_br:.5f})."
+    if n_ece > c_ece + eps:
+        return False, f"Rejected: calibration ece_1x2 worsened ({n_ece:.5f} > {c_ece:.5f})."
+
+    ll_improved = n_ll < c_ll - eps
+    br_improved = n_br < c_br - eps
+    if not (ll_improved or br_improved):
+        return False, (
+            f"Rejected: neither logloss_1x2 ({n_ll:.5f} vs {c_ll:.5f}) "
+            f"nor brier_1x2 ({n_br:.5f} vs {c_br:.5f}) improved."
+        )
+
+    return True, (
+        f"Approved: logloss_1x2 {c_ll:.5f} -> {n_ll:.5f}, "
+        f"brier_1x2 {c_br:.5f} -> {n_br:.5f}, "
+        f"ece_1x2 {c_ece:.5f} -> {n_ece:.5f}."
+    )
+
+
+def retrain_champion_if_improved(
+    test_start_date: Optional[str] = None,
+    version: Optional[str] = None,
+    promote: bool = True,
+    db_path: Path = DB_PATH,
+    champion_pkl_path: Path = CHAMPION_PKL,
+    node_export_path: Path = NODE_EXPORT_PATH,
+    candidates_dir: Path = CANDIDATES_DIR,
+    min_samples: int = 300,
+) -> Dict[str, Any]:
+    """
+    Train a candidate into `candidates_dir/<version>/`, evaluate both the existing
+    champion and the new candidate on the exact same unseen later-match holdout
+    set, and promote ONLY if the strict gate passes (and `promote=True`).
+
+    Any exception during training or evaluation leaves the existing champion
+    (`.pkl`, `.json`, and `model_registry.is_champion`) untouched.
+    """
+    matches = load_matches_chronological(db_path=db_path)
+    X, labels, match_dates, _ = build_chronological_dataset(matches)
+    if len(X) < min_samples:
+        raise RuntimeError(f"Insufficient samples for retrain gate: {len(X)}")
+
+    (
+        _train_mask,
+        test_mask,
+        train_start_date,
+        train_end_date,
+        resolved_test_start,
+        test_end_date,
+    ) = resolve_chronological_split(match_dates, test_start_date=test_start_date)
+
+    X_test = X[test_mask]
+    labels_test = {k: v[test_mask] for k, v in labels.items()}
+
+    # Train candidate ONLY into candidate folder (never touches champion)
+    cand_info = run_training(
+        sync_first=False,
+        version=version,
+        test_start_date=resolved_test_start,
+        db_path=db_path,
+        candidates_dir=candidates_dir,
+        min_samples=min_samples,
+    )
+    candidate_dir = Path(cand_info["candidate_dir"])
+    with open(candidate_dir / "candidate.pkl", "rb") as f:
+        candidate_bundle = pickle.load(f)
+
+    candidate_eval = evaluate_bundle_on_dataset(candidate_bundle, X_test, labels_test)
+
+    champ_path = Path(champion_pkl_path)
+    if not champ_path.exists():
+        promoted = False
+        reason = "No existing champion found."
+        if promote:
+            promote_candidate(
+                candidate_dir=candidate_dir,
+                db_path=db_path,
+                champion_pkl_path=champ_path,
+                node_export_path=node_export_path,
+            )
+            promoted = True
+            reason = "No existing champion found; promoted initial candidate."
+        return {
+            "retrained": True,
+            "promoted": promoted,
+            "reason": reason,
+            "candidate_dir": str(candidate_dir),
+            "split": {
+                "train_start_date": train_start_date,
+                "train_end_date": train_end_date,
+                "test_start_date": resolved_test_start,
+                "test_end_date": test_end_date,
+                "holdout_samples": int(len(X_test)),
+            },
+            "champion_overlap": None,
+            "champion_eval": None,
+            "candidate_eval": candidate_eval,
+            "new_metrics": cand_info,
+        }
+
+    with open(champ_path, "rb") as f:
+        champion_bundle = pickle.load(f)
+
+    overlap_check = check_champion_test_overlap(champion_bundle, resolved_test_start)
+    champion_eval = evaluate_bundle_on_dataset(champion_bundle, X_test, labels_test)
+
+    if overlap_check["trained_on_test_set"]:
+        return {
+            "retrained": True,
+            "promoted": False,
+            "reason": f"Blocked promotion: {overlap_check['note']}",
+            "candidate_dir": str(candidate_dir),
+            "split": {
+                "train_start_date": train_start_date,
+                "train_end_date": train_end_date,
+                "test_start_date": resolved_test_start,
+                "test_end_date": test_end_date,
+                "holdout_samples": int(len(X_test)),
+            },
+            "champion_overlap": overlap_check,
+            "champion_eval": champion_eval,
+            "candidate_eval": candidate_eval,
+            "new_metrics": cand_info,
+        }
+
+    gate_passed, reason = should_promote_candidate(champion_eval, candidate_eval)
+    promoted = False
+    if gate_passed and promote:
+        promote_candidate(
+            candidate_dir=candidate_dir,
+            db_path=db_path,
+            champion_pkl_path=champ_path,
+            node_export_path=node_export_path,
+        )
+        promoted = True
+
     return {
         "retrained": True,
-        "previous_brier_1x2": prev_brier if prev else None,
-        "new_metrics": new_metrics,
-        "promoted": improved or not CHAMPION_PKL.exists(),
+        "promoted": promoted,
+        "gate_passed": gate_passed,
+        "reason": reason,
+        "candidate_dir": str(candidate_dir),
+        "split": {
+            "train_start_date": train_start_date,
+            "train_end_date": train_end_date,
+            "test_start_date": resolved_test_start,
+            "test_end_date": test_end_date,
+            "holdout_samples": int(len(X_test)),
+        },
+        "champion_overlap": overlap_check,
+        "champion_eval": champion_eval,
+        "candidate_eval": candidate_eval,
+        "new_metrics": cand_info,
     }

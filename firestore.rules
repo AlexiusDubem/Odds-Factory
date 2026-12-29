@@ -131,5 +131,17 @@ service cloud.firestore {
     match /telegram_subscribers/{chatId} {
       allow read, write, delete: if isAdmin();
     }
+
+    // Immutable pre-kickoff prediction ledger (written by server Admin SDK via create() only)
+    match /ofi_predictions/{predictionKey} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Separate prediction settlements (written by server Admin SDK)
+    match /ofi_prediction_settlements/{predictionKey} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
   }
 }

@@ -18,6 +18,7 @@ import {
 } from './_lib/opta-engine.js'
 import { predictFixtureWithOFI } from './_lib/ofi-runtime.js'
 import { scrapePreMatchStatsFromWeb } from './_lib/web-stats-scraper.js'
+import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import {
   CORE_SPORTYBET_MARKET_IDS,
   EXPANDED_SCAN_MARKET_IDS,
@@ -308,6 +309,9 @@ export default async function handler(req, res) {
 
   const cached = responseCache.get(cacheKey)
   if (!force && cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
+    if (Array.isArray(cached.payload?.picks) && cached.payload.picks.length > 0) {
+      await logPicksToLedger(cached.payload.picks, 'today-sure-picks-cached').catch(() => {})
+    }
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300')
     return res.status(200).json({ ...cached.payload, cached: true })
   }
@@ -705,6 +709,8 @@ export default async function handler(req, res) {
 
     if (rankedPicks.length > 0) {
       responseCache.set(cacheKey, { ts: Date.now(), payload })
+      // Persist every shown pre-kickoff pick & price to Firestore ledger (immutable, awaited)
+      await logPicksToLedger(rankedPicks, 'today-sure-picks').catch(() => {})
     }
 
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300')

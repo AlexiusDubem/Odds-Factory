@@ -16,6 +16,7 @@ import picksHandler from './today-sure-picks.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
+import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import {
   buildFixtureOptaProfile,
   evaluateMarketWithOpta,
@@ -833,6 +834,8 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     }
   })
 
+  await logPicksToLedger(formattedLegs, 'chat-build').catch(() => {})
+
   return {
     success: true,
     mode: 'build_ticket',
@@ -982,6 +985,7 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
         homeFormStr: profile.homeFormStr,
         awayFormStr: profile.awayFormStr,
         optaProb: evalRes.optaProb,
+        rawOfiProb: evalRes.rawOfiProb ?? null,
         edge: evalRes.edge,
         trapWarning: evalRes.trapWarning,
       }
@@ -999,6 +1003,10 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       league: matchedEv.league,
       sport: 'football',
       kickoff: 'Upcoming',
+      estimateStartTime: matchedEv.estimateStartTime || fullEvData.estimateStartTime || null,
+      ofiVersion: profile?.ofiProfile?.version || null,
+      rawModelProbability: optaStats?.rawOfiProb ?? null,
+      marketProbability: Number((1 / matchedLine.odds).toFixed(6)),
       market: matchedLine.label,
       marketName: matchedLine.marketName,
       marketFamily: 'other',
@@ -1030,6 +1038,8 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
   const combinedOdds = Number(resolvedPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
   const survivalProb = Number((resolvedPicks.reduce((a, p) => a * p.probability, 1) * 100).toFixed(1))
   const riskyCount = resolvedPicks.filter((p) => p.isRisky).length
+
+  await logPicksToLedger(resolvedPicks, 'chat-parse').catch(() => {})
 
   return {
     success: true,
@@ -1157,6 +1167,8 @@ async function runEditSlip(intent, userMessage, currentPicks = []) {
 
   const combinedOdds = Number(workingLegs.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
   const survivalProb = Number((workingLegs.reduce((a, p) => a * (p.probability || 0.62), 1) * 100).toFixed(1))
+
+  await logPicksToLedger(workingLegs, 'chat-edit').catch(() => {})
 
   return {
     success: true,

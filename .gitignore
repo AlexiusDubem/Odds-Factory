@@ -35,6 +35,8 @@ ofi_ml/data/*.db
 ofi_ml/data/*.csv
 ofi_ml/data/raw/
 ofi_ml/artifacts/*.pkl
+ofi_ml/artifacts/candidates/
+ofi_ml/backups/
 .netlify
 
 # WhatsApp Baileys Gateway (never commit sessions or gateway node_modules)
