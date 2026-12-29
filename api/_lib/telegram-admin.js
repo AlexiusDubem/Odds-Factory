@@ -11,10 +11,10 @@ const ADMIN_EMAIL = 'alexiusdubem7@gmail.com'
 const BOT_COMMANDS = [
   { command: 'start', description: 'Launch Odds Factory Bets AI menu' },
   { command: 'picks', description: 'Top OFI picks across today or weekend slates' },
-  { command: 'safe', description: 'Ultra-safe banker slip (2 odds)' },
+  { command: 'safe', description: 'Lower-odds conservative slip (2 odds)' },
   { command: 'rollover', description: 'Build & rotate daily Rollover slip + SportyBet code' },
   { command: 'book', description: 'Book by natural language (e.g. /book 10 odds corners, 1x2)' },
-  { command: 'audit', description: 'Audit a SportyBet code & get a safer version' },
+  { command: 'audit', description: 'Audit a SportyBet code & view lower-odds alternatives' },
   { command: 'ask', description: 'Ask AI Analyst or paste matches to audit/book' },
   { command: 'alerts', description: 'Toggle automatic Telegram daily pick & push alerts' },
   { command: 'help', description: 'Show all commands and smart prompt examples' },

@@ -315,7 +315,9 @@ export function EliteSinglesExplorer({
 
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-[11px] text-zinc-500 font-mono">
-                    Edge: +{Math.max(1, Math.round(((group.bestPick.probability || 0.75) - (1 / group.bestPick.odds)) * 100))}%
+                    {typeof group.bestPick.probability === 'number'
+                      ? `Model ${Math.round(group.bestPick.probability * 100)}% · Book ${Math.round((1 / group.bestPick.odds) * 100)}%`
+                      : `Book ${Math.round((1 / group.bestPick.odds) * 100)}%`}
                   </span>
                   <button
                     type="button"

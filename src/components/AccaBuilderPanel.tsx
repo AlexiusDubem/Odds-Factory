@@ -1723,8 +1723,8 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                           <span>Form: <strong>{opta.homeFormStr}</strong> vs <strong>{opta.awayFormStr}</strong></span>
                         )}
                         {typeof opta.edge === 'number' && (
-                          <span className={opta.edge >= 0 ? 'text-emerald-700 font-bold' : 'text-zinc-500'}>
-                            Edge: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
+                          <span className="text-zinc-500">
+                            Model−Book: {opta.edge >= 0 ? '+' : ''}{(opta.edge * 100).toFixed(1)}%
                           </span>
                         )}
                       </div>

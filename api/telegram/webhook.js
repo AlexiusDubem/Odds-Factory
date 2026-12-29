@@ -42,7 +42,7 @@ const START_KEYBOARD = {
   inline_keyboard: [
     [
       { text: "🎯 Today's Picks", callback_data: 'cmd:picks:today' },
-      { text: '🛡️ Safe Banker', callback_data: 'ask:safe' },
+      { text: '🛡️ Lower-Odds', callback_data: 'ask:safe' },
     ],
     [
       { text: '📈 Daily Rollover', callback_data: 'ask:rollover' },
@@ -312,7 +312,7 @@ async function handleBuildAndBook(
 
   const booked = await bookSelectionsList(assembled.legs.map(toBookSelection))
   const lines = [
-    `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Safe Banker' ? '🛡️' : '⚡'} ${escapeHtml(modeLabel.toUpperCase())} SLIP</b>`,
+    `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Lower-Odds' ? '🛡️' : '⚡'} ${escapeHtml(modeLabel.toUpperCase())} SLIP</b>`,
     `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit: <b>${assembled.survivalPct}%</b>`,
     '━━━━━━━━━━━━━━━━━━━━',
   ]
@@ -336,7 +336,7 @@ async function handleBuildAndBook(
     const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
     buttons.push([{ text: `Open ${booked.shareCode} on SportyBet ↗`, url: openUrl }])
   }
-  const nextCb = modeLabel === 'Safe Banker' ? `safenext:${target}` : `rollnext:${target}`
+  const nextCb = modeLabel === 'Lower-Odds' ? `safenext:${target}` : `rollnext:${target}`
   buttons.push([{ text: '🔄 Fresh Different Matches', callback_data: nextCb }])
 
   await sendTelegramMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: buttons } })
@@ -455,7 +455,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
     if (booked?.shareCode) {
       await sendTelegramMessage(
         chatId,
-        `<b>🛡️ Safe Audited Version Ready</b>\nKept/upgraded <b>${safeSelections.length}/${legs.length}</b> legs (${upgradedCount} swapped).\n\n🎟️ <b>New SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
+        `<b>🛡️ Filtered Audited Version Ready</b>\nKept/swapped <b>${safeSelections.length}/${legs.length}</b> legs (${upgradedCount} swapped).\n\n🎟️ <b>New SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
         booked.shareURL
           ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
           : {}
@@ -505,7 +505,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
 
   const keyboard = []
   if (riskyCount > 0 && legs.length - riskyCount + swappableCount > 0) {
-    keyboard.push([{ text: '🛡️ Book Audited Safe Version', callback_data: `auditbook:${code}` }])
+    keyboard.push([{ text: '🛡️ Book Filtered Version', callback_data: `auditbook:${code}` }])
   }
   await sendTelegramMessage(chatId, lines.join('\n'), keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
   await recordBotTelemetry({ chatId, fromUser, command: '/audit', detail: code, legsCount: legs.length, combinedOdds })
@@ -661,7 +661,7 @@ export default async function handler(req, res) {
           await handleHelp(chatId, cqUser, '/menu')
         } else if (data === 'ask:safe') {
           setPendingAction(chatId, 'awaiting_safe_odds')
-          await sendTelegramMessage(chatId, '🛡️ <b>Safe Banker</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
+          await sendTelegramMessage(chatId, '🛡️ <b>Lower-Odds Slip</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
         } else if (data === 'ask:rollover') {
           setPendingAction(chatId, 'awaiting_rollover_odds')
           await sendTelegramMessage(chatId, '📈 <b>Daily Rollover</b>\n\nReply with your target Rollover odds <i>(e.g. <code>2</code>, <code>3</code>, <code>4</code>, or any number)</i>:')
@@ -679,7 +679,7 @@ export default async function handler(req, res) {
         } else if (data.startsWith('cmd:safe:') || data.startsWith('safenext:')) {
           const val = parseFloat(data.split(':')[1]) || 1.8
           await handleBuildAndBook(chatId, val, {
-            modeLabel: 'Safe Banker',
+            modeLabel: 'Lower-Odds',
             minProb: 0.72,
             rolloverSafe: true,
             rotateFresh: true,
@@ -737,10 +737,10 @@ export default async function handler(req, res) {
       const target = parseTelegramOdds(argText)
       if (!target) {
         setPendingAction(chatId, 'awaiting_safe_odds')
-        await sendTelegramMessage(chatId, '🛡️ <b>Safe Banker</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
+        await sendTelegramMessage(chatId, '🛡️ <b>Lower-Odds Slip</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
       } else {
         setPendingAction(chatId, null)
-        await handleBuildAndBook(chatId, target, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
+        await handleBuildAndBook(chatId, target, { modeLabel: 'Lower-Odds', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
       }
     } else if (rawCmd === '/rollover') {
       const target = parseTelegramOdds(argText)
@@ -790,7 +790,7 @@ export default async function handler(req, res) {
         if (pending === 'awaiting_safe_odds') {
           const val = parseTelegramOdds(text)
           if (val) {
-            await handleBuildAndBook(chatId, val, { modeLabel: 'Safe Banker', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
+            await handleBuildAndBook(chatId, val, { modeLabel: 'Conservative Picks', minProb: 0.72, rolloverSafe: true, fromUser, command: '/safe' })
           } else {
             await handleChatPrompt(chatId, `safe ${text}`, { autoBook: true, fromUser, command: '/safe' })
           }

@@ -60,7 +60,7 @@ export function buildMainMenu(pushName = '') {
     '',
     'Reply with a number:',
     '*1.* 🎯 Today\'s Top Picks',
-    '*2.* 🛡️ Safe Banker _(choose your odds)_',
+    '*2.* 🛡️ Lower-Odds Slip _(choose your odds)_',
     '*3.* 📈 Daily Rollover _(choose your odds)_',
     '*4.* ⚡ Build Custom Slip _(any odds & markets)_',
     '*5.* 🔍 Audit a SportyBet Code',
@@ -315,7 +315,7 @@ async function handleAuditCode(jid, rawCode) {
       `   ▸ ${leg.market} *@${leg.odds.toFixed(2)}*${probText}`
     )
     if (leg.closestSwap?.market) {
-      lines.push(`   💡 Safer swap: *${leg.closestSwap.market}* (@${Number(leg.closestSwap.odds).toFixed(2)})`)
+      lines.push(`   💡 Lower-odds option: *${leg.closestSwap.market}* (@${Number(leg.closestSwap.odds).toFixed(2)})`)
     }
   })
 
@@ -326,8 +326,8 @@ async function handleAuditCode(jid, rawCode) {
       : '✅ All legs look solid against OFI stats.',
     '',
     '*What next?*',
-    ...(safeCount > 0 && safeCount < legs.length ? ['• Reply *K* to remove risky/white legs, keep only ✅ safe legs & book'] : ['• Reply *B* to book these legs']),
-    ...(swapCount > 0 ? ['• Reply *S* to apply safer swaps & book'] : []),
+    ...(safeCount > 0 && safeCount < legs.length ? ['• Reply *K* to remove flagged/unrated legs & book remaining'] : ['• Reply *B* to book these legs']),
+    ...(swapCount > 0 ? ['• Reply *S* to apply lower-odds swaps & book'] : []),
     '• Or tell me how to edit it _(e.g. "edit to 200 odds, Home or Away")_',
     '• Reply *0* for Menu.'
   )
@@ -344,7 +344,7 @@ async function handleKeepSafeAndBook(jid) {
   const safeOnly = source.filter((l) => !l.isRisky && l.status !== 'NO_DATA')
   const finalLegs = safeOnly.length > 0 ? safeOnly : source.filter((l) => !l.isRisky)
   if (finalLegs.length === 0) {
-    return '⚠️ No safe (✅) legs remained after filtering. Try *S* to apply safer swaps or ask AI Analyst to rebuild.'
+    return '⚠️ No unflagged (✅) legs remained after filtering. Try *S* to apply lower-odds swaps or ask AI Analyst to rebuild.'
   }
 
   const combinedOdds = Number(finalLegs.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
@@ -361,7 +361,7 @@ async function handleKeepSafeAndBook(jid) {
   setSession(jid, { step: 'idle', lastPicks: finalLegs, lastAuditedLegs: finalLegs })
 
   const lines = [
-    `*✅ CLEANED SAFE SLIP* (${finalLegs.length} legs · *@${combinedOdds}x*)`,
+    `*✅ FILTERED SLIP* (${finalLegs.length} legs · *@${combinedOdds}x*)`,
     '━━━━━━━━━━━━━━━',
   ]
   finalLegs.forEach((p, idx) => {
@@ -414,7 +414,7 @@ async function handleSwapAndBook(jid) {
   setSession(jid, { step: 'idle', lastPicks: swappedLegs, lastAuditedLegs: swappedLegs })
 
   const lines = [
-    `*💡 SAFER SWAPPED SLIP* (${swappedLegs.length} legs · *@${combinedOdds}x*)`,
+    `*💡 SWAPPED SLIP* (${swappedLegs.length} legs · *@${combinedOdds}x*)`,
     '━━━━━━━━━━━━━━━',
   ]
   swappedLegs.forEach((p, idx) => {
@@ -551,9 +551,9 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   if (session.step === 'awaiting_safe_odds') {
     const oddsVal = parseOddsInput(text)
     if (oddsVal) {
-      return runAndRememberSlip(jid, `Give me ${oddsVal} odds safe today`, `🛡️ SAFE BANKER (${oddsVal} ODDS)`)
+      return runAndRememberSlip(jid, `Give me ${oddsVal} odds conservative today`, `🛡️ LOWER-ODDS (${oddsVal} ODDS)`)
     }
-    return runAndRememberSlip(jid, `safe ${text}`, '🛡️ SAFE BANKER')
+    return runAndRememberSlip(jid, `conservative ${text}`, '🛡️ LOWER-ODDS SLIP')
   }
 
   if (session.step === 'awaiting_rollover_odds') {
@@ -604,7 +604,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   }
   if (text === '2') {
     setSession(jid, { step: 'awaiting_safe_odds', lastCommand: '2' })
-    return '🛡️ *Safe Banker*\n\nHow many odds do you want? _(e.g. *2*, *3*, *4*, *5*, or any number)_\n\n_Reply *0* for Menu._'
+    return '🛡️ *Lower-Odds Slip*\n\nHow many odds do you want? _(e.g. *2*, *3*, *4*, *5*, or any number)_\n\n_Reply *0* for Menu._'
   }
   if (text === '3') {
     setSession(jid, { step: 'awaiting_rollover_odds', lastCommand: '3' })

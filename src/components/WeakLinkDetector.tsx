@@ -47,7 +47,7 @@ export function WeakLinkDetector({ smartDropResult, onApplyDrops, onCancel }: Pr
                   <span className="font-mono text-[#71807a] text-[11px]">
                     {drop.hasOptaData === false
                       ? 'Odds-only risk estimate'
-                      : `Edge: ${drop.ev >= 0 ? `+${Math.round(drop.ev * 100)}%` : `${Math.round(drop.ev * 100)}%`}`}
+                      : `Model−Book: ${drop.ev >= 0 ? `+${Math.round(drop.ev * 100)}%` : `${Math.round(drop.ev * 100)}%`}`}
                   </span>
                 </div>
                 {drop.trapWarning && (

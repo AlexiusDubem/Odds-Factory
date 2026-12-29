@@ -148,19 +148,22 @@ export const DashboardPanel = ({ }: Props) => {
       {/* ── 3 Compact KPI Tiles ───────────────────────────────────────────── */}
       <section className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
         <MetricTile
-          label="Avg Hit Rate"
+          label="Avg Est. Survival"
           value={avgHealth !== null ? `${avgHealth}%` : '—'}
         />
         <MetricTile
-          label="Avg Edge"
+          label="Avg Model−Book Diff"
           tone="emerald"
           value={
-            slips.length > 0
+            slips.length > 0 && allSavedLegs.length > 0
               ? (() => {
-                  const positiveEV = allSavedLegs.filter(l => l.ev && l.ev > 0)
-                  if (positiveEV.length === 0) return '—'
-                  const avg = positiveEV.reduce((a, l) => a + (l.ev || 0), 0) / positiveEV.length
-                  return `+${(avg * 100).toFixed(1)}%`
+                  const rated = allSavedLegs.filter((l) => typeof l.probability === 'number' && l.odds > 1)
+                  if (rated.length === 0) return '—'
+                  const avg = rated.reduce((a, l) => {
+                    const p = l.probability > 1 ? l.probability / 100 : l.probability
+                    return a + (p - 1 / l.odds)
+                  }, 0) / rated.length
+                  return `${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}%`
                 })()
               : '—'
           }
@@ -230,13 +233,13 @@ export const DashboardPanel = ({ }: Props) => {
                       </div>
                       <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-[#52615b] pt-0.5">
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Win Chance: <b>{Math.round(prob * 100)}%</b>
+                          Model Est.: <b>{Math.round(prob * 100)}%</b>
                         </span>
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Bookie Odds Say: <b>{Math.round(impliedProb * 100)}%</b>
+                          Book Implied: <b>{Math.round(impliedProb * 100)}%</b>
                         </span>
-                        <span className="bg-[#e9f7e4] text-[#15966a] px-1.5 py-0.5 rounded font-bold">
-                          Edge: {edge >= 0 ? `+${(edge * 100).toFixed(1)}%` : `${(edge * 100).toFixed(1)}%`}
+                        <span className="bg-[#f0f4f1] text-[#3d5248] px-1.5 py-0.5 rounded font-semibold">
+                          Diff: {edge >= 0 ? `+${(edge * 100).toFixed(1)}%` : `${(edge * 100).toFixed(1)}%`}
                         </span>
                       </div>
                     </div>
@@ -252,7 +255,7 @@ export const DashboardPanel = ({ }: Props) => {
                             : 'bg-[#f0f4f1] text-[#3d5248]'
                         }`}
                       >
-                        {isSafeBanker ? 'HIGH PROBABILITY' : 'VALUE PLAY'}
+                        {isSafeBanker ? 'LOWER ODDS' : 'STANDARD'}
                       </span>
                     </div>
                   </article>

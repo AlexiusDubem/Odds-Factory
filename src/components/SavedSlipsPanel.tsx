@@ -526,7 +526,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                                     </span>
                                   )}
                                   <span className="text-zinc-400 font-mono text-[10px]">
-                                    {evText.replace('EV', 'Edge')}
+                                    {evText.replace('EV', 'Model Diff')}
                                   </span>
                                 </div>
                               </div>

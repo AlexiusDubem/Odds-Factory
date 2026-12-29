@@ -457,7 +457,7 @@ function heuristicParseIntent(message = '', hasCurrentPicks = false) {
     exactMarketPhrase,
     leagueFilters,
     top10Only: /top\s*10|major\s*leagues?/i.test(lower),
-    riskProfile: lower.includes('safe') || lower.includes('banker') || lower.includes('rollover') || lower.includes('low risk')
+    riskProfile: lower.includes('safe') || lower.includes('banker') || lower.includes('rollover') || lower.includes('low risk') || lower.includes('conservative') || lower.includes('lower-odds')
       ? 'safe'
       : lower.includes('risky') || lower.includes('boom') || lower.includes('high risk') || (parsedTargetOdds && parsedTargetOdds >= 30)
         ? 'booming'
@@ -642,7 +642,7 @@ async function runBuildTicket(intent, userMessage) {
     }
     if (widerMap.size > byEvent.size) {
       byEvent = widerMap
-      autoExtendedNote = `Extended to the ${widerDur === '3days' ? '72-hour' : '7-day'} live slate to maximize qualifying ${exactPhrase || 'high-value'} matches toward your ${targetOdds ? `${targetOdds}x ` : ''}target.`
+      autoExtendedNote = `Extended to the ${widerDur === '3days' ? '72-hour' : '7-day'} live slate to maximize qualifying ${exactPhrase || 'eligible'} matches toward your ${targetOdds ? `${targetOdds}x ` : ''}target.`
     }
   }
 
@@ -1308,7 +1308,7 @@ ODDS FACTORY KNOWLEDGE BASE (STRICT RULES — NEVER CONTRADICT):
 - WHAT WE DO:
   1. Scan live upcoming FOOTBALL matches on SportyBet worldwide (up to 5,000 games across both major & small/unknown leagues).
   2. Analyze fixtures using OFI (Odds Factory Intelligence) ML probabilities, team form, xG, injuries, and news.
-  3. Build custom football slips for any target odds (e.g. Safe Banker, Daily Rollover, 100+ odds accumulators) across ALL SportyBet football markets (1X2, Double Chance, Over/Under, GG/BTTS, Corners, 1H/2H, Handicaps, Bookings/Cards, Combos, Goal Streaks, Team Totals, 1UP/2UP, etc.).
+  3. Build custom football slips for any target odds (e.g. Lower-Odds Conservative, Daily Rollover, 100+ odds accumulators) across ALL SportyBet football markets (1X2, Double Chance, Over/Under, GG/BTTS, Corners, 1H/2H, Handicaps, Bookings/Cards, Combos, Goal Streaks, Team Totals, 1UP/2UP, etc.).
   4. Generate real SportyBet booking codes (shareCode) and audit existing SportyBet booking codes.
 - WHAT WE DO NOT DO (MUST POLITELY DECLINE — NEVER SAY "NO PROBLEM"):
   1. Bookmakers: We ONLY generate and audit **SportyBet** booking codes. We do NOT support Bet9ja, 1xBet, BetKing, MSport, or other bookmaker codes. If a user asks for a Bet9ja (or other bookmaker) code, clearly tell them Odds Factory only supports SportyBet codes, and offer to build/analyze the games with a SportyBet code instead.

@@ -112,9 +112,9 @@ export default async function handler(req, res) {
             ofi ? `OFI Expected Goals: ${ofi.expectedHomeGoals}–${ofi.expectedAwayGoals}` : 'OFI Baseline Evaluation',
             ...(newsCtx?.bullets || []),
           ],
-          riskFlags: ['No market clears minimum OFI evidence & edge floor'],
+          riskFlags: ['No market clears minimum OFI probability floor'],
           dataAgeMinutes: 1,
-          reason: 'No available market clears OFI probability & value floors cleanly.',
+          reason: 'No available market clears OFI probability floors cleanly.',
         },
       })
     }
@@ -144,7 +144,7 @@ export default async function handler(req, res) {
       ],
       riskFlags: newsCtx?.injuries?.length ? [`News watch: ${newsCtx.injuries[0]}`] : [],
       dataAgeMinutes: 1,
-      reason: `OFI assigns ${Math.round(best.prob * 100)}% win chance to ${best.selection} @${best.odds.toFixed(2)} (edge ${best.edge >= 0 ? '+' : ''}${(best.edge * 100).toFixed(1)}%).${newsCtx?.bullets?.[0] ? ` Context: ${newsCtx.bullets[0]}` : ''}`,
+      reason: `OFI estimates ${Math.round(best.prob * 100)}% for ${best.selection} @${best.odds.toFixed(2)} (model−book diff ${best.edge >= 0 ? '+' : ''}${(best.edge * 100).toFixed(1)}%).${newsCtx?.bullets?.[0] ? ` Context: ${newsCtx.bullets[0]}` : ''}`,
     }
 
     // Optional Gemini JSON-to-Human Translator (ONLY translates OFI output, never changes selection/probs)

@@ -45,7 +45,7 @@ function buildMainMenu(pushName = '') {
     '',
     'Reply with a number:',
     '*1.* 🎯 Today\'s Top Picks',
-    '*2.* 🛡️ Safe Banker (2 Odds)',
+    '*2.* 🛡️ Lower-Odds Slip (2 Odds)',
     '*3.* 📈 Daily Rollover (2 Odds)',
     '*4.* ⚡ Quick Acca (5 Odds)',
     '*5.* 🔍 Audit a SportyBet Code',
@@ -255,7 +255,7 @@ async function handleAuditCode(rawCode) {
       `   ▸ ${leg.market} *@${leg.odds.toFixed(2)}*${probText}`
     )
     if (ev?.closestSwap?.market) {
-      lines.push(`   💡 Safer swap: *${ev.closestSwap.market}* (@${Number(ev.closestSwap.odds).toFixed(2)})`)
+      lines.push(`   💡 Lower-odds option: *${ev.closestSwap.market}* (@${Number(ev.closestSwap.odds).toFixed(2)})`)
     }
   })
 
@@ -315,7 +315,7 @@ async function routeLeoMessage(waId, rawText, pushName = '') {
 
   if (/^(n|next)$/i.test(lower) && ['2', '3', '4'].includes(session.lastCommand)) {
     const cmd = session.lastCommand
-    if (cmd === '2') return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds safe today'), '🛡️ SAFE BANKER (2 ODDS)')
+    if (cmd === '2') return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds conservative today'), '🛡️ LOWER-ODDS SLIP (2 ODDS)')
     if (cmd === '3') return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds safe rollover today'), '📈 DAILY ROLLOVER (2 ODDS)')
     if (cmd === '4') return formatAnalystSlipResponse(await runAnalyst('Give me 5 odds today'), '⚡ QUICK ACCA (5 ODDS)')
   }
@@ -323,7 +323,7 @@ async function routeLeoMessage(waId, rawText, pushName = '') {
   if (text === '1') return handleTodayPicks(waId)
   if (text === '2') {
     setSession(waId, { step: 'idle', lastCommand: '2' })
-    return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds safe today'), '🛡️ SAFE BANKER (2 ODDS)')
+    return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds conservative today'), '🛡️ LOWER-ODDS SLIP (2 ODDS)')
   }
   if (text === '3') {
     setSession(waId, { step: 'idle', lastCommand: '3' })

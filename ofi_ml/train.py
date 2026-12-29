@@ -600,6 +600,8 @@ def promote_candidate(
     db_path: Path = DB_PATH,
     champion_pkl_path: Path = CHAMPION_PKL,
     node_export_path: Path = NODE_EXPORT_PATH,
+    promotion_type: str = "gate",
+    promotion_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Atomically promote a validated candidate directory to champion.
@@ -618,6 +620,10 @@ def promote_candidate(
 
     metrics = json.loads(c_metrics_path.read_text(encoding="utf-8"))
     version = str(metrics["version"])
+    metrics["promotion_type"] = promotion_type
+    metrics["promoted_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if promotion_reason:
+        metrics["promotion_reason"] = promotion_reason
 
     _atomic_copy(c_pkl, Path(champion_pkl_path))
     _atomic_copy(c_node, Path(node_export_path))
@@ -651,6 +657,8 @@ def promote_candidate(
     return {
         "promoted": True,
         "version": version,
+        "promotion_type": promotion_type,
+        "promotion_reason": promotion_reason,
         "champion_pkl": str(champion_pkl_path),
         "node_weights": str(node_export_path),
     }

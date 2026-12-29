@@ -98,7 +98,7 @@ const RISK_PROFILES: Record<
   { label: string; minProb: number; minOdds: number; maxOdds: number; maxLegs: number; desc: string }
 > = {
   conservative: {
-    label: 'Safe',
+    label: 'Conservative',
     minProb: 0.74,
     minOdds: 1.15,
     maxOdds: 1.52,

@@ -354,7 +354,7 @@ export function evaluateMarket(
   // 4. Expected Value & Edge Checks
   if (edge >= thresholds.minEdge) {
     thresholdsPassed.push('positive_edge')
-    evidence.push(`Estimated model edge of +${(edge * 100).toFixed(1)}% above bookmaker implied probability.`)
+    evidence.push(`Model vs market probability gap: +${(edge * 100).toFixed(1)}% (model has not beaten market odds out-of-sample).`)
   } else {
     thresholdsFailed.push('insufficient_edge')
   }

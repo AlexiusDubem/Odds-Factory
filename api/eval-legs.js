@@ -364,9 +364,9 @@ export default async function handler(req, res) {
 
       let rationale = `${proof}${formSuffix}${injurySuffix}${newsSuffix}`
       if (optaEval.trapWarning) {
-        rationale = `⚠️ Risky Leg: ${optaEval.trapWarning} ${proof}${formSuffix}${suggestedAlternative ? ` Closest safe swap: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
+        rationale = `⚠️ Risky Leg: ${optaEval.trapWarning} ${proof}${formSuffix}${suggestedAlternative ? ` Lower-odds alternative: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
       } else if (shouldDrop) {
-        rationale = `⚠️ Low Hit Chance (${Math.round(trueProb * 100)}% vs @${odds.toFixed(2)}). ${proof}${formSuffix}${suggestedAlternative ? ` Closest safe swap: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
+        rationale = `⚠️ Higher-Variance Leg (${Math.round(trueProb * 100)}% model est. vs @${odds.toFixed(2)}). ${proof}${formSuffix}${suggestedAlternative ? ` Lower-odds alternative: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
       }
 
       return {

@@ -2045,7 +2045,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
     if (isTeamCorner) {
       if (opta.hasRealCornerStats && opta.homeCornersPerGame && opta.awayCornersPerGame) {
         const teamC = isAwayMkt ? opta.awayCornersPerGame : opta.homeCornersPerGame
-        parts.push(`Team Corner Edge: ${backed}${backedDetail} wins ${teamC} corners/game against ${opp} (${oppDef} GA/g), directly supporting ${outcomeDesc}.`)
+        parts.push(`Team Corner Profile: ${backed}${backedDetail} wins ${teamC} corners/game against ${opp} (${oppDef} GA/g), relevant to ${outcomeDesc}.`)
       } else {
         parts.push(`Team Corner Pressure: ${backed}${backedDetail} averages ${backedAtk} goals/game against ${opp} (${oppDef} GA/g), driving sustained wide attacks to clear ${outcomeDesc}.`)
       }
@@ -2077,7 +2077,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
     const atk = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
     const oppDef = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
     parts.push(
-      `Early Lead Edge: ${backed}${backedRank}${det} scores ${atk} GF/g against a defense conceding ${oppDef} GA/g. Scoring first settles 1UP under Early Payout rules.`
+      `Early Lead Profile: ${backed}${backedRank}${det} scores ${atk} GF/g against a defense conceding ${oppDef} GA/g. Scoring first settles 1UP under Early Payout rules.`
     )
   } else if (mLower.includes('2up')) {
     const backed = picksAway ? awayTeam : homeTeam
@@ -2086,7 +2086,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
     const favXg = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
     const oppXga = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
     parts.push(
-      `Clear Attack Edge: ${backed}${backedRank}${det} averages ${favXg} goals/match while opponents allow ${oppXga}/match. Any 2-goal lead pays out 2UP immediately.`
+      `Attack Profile: ${backed}${backedRank}${det} averages ${favXg} goals/match while opponents allow ${oppXga}/match. Any 2-goal lead pays out 2UP immediately.`
     )
   } else if (mLower.includes('double chance') || (!mLower.includes('1x2') && (mLower.includes('1x') || mLower.includes('x2'))) || oLower.includes('or draw')) {
     const side = picksAway ? `${awayTeam}${aRank}${aDetailTag}` : `${homeTeam}${hRank}${hDetailTag}`
@@ -2144,7 +2144,7 @@ export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam
     const backed = picksAway ? `${awayTeam}${aRank}${aDetailTag}` : picksHome ? `${homeTeam}${hRank}${hDetailTag}` : `${homeTeam} vs ${awayTeam}`
     const upsetNote = odds && odds >= 2.20 ? ' Upset backed by superior rank, goal differential, and recent form:' : ''
     parts.push(
-      `Matchup Edge:${upsetNote} ${backed} supported by ${homeTeam}${hRank} (${opta.homeXgPerGame} GF, ${opta.homeXgaPerGame} GA${hFormTag}) vs ${awayTeam}${aRank} (${opta.awayXgPerGame} GF, ${opta.awayXgaPerGame} GA${aFormTag}).`
+      `Matchup Profile:${upsetNote} ${backed} (${homeTeam}${hRank} ${opta.homeXgPerGame} GF, ${opta.homeXgaPerGame} GA${hFormTag} vs ${awayTeam}${aRank} ${opta.awayXgPerGame} GF, ${opta.awayXgaPerGame} GA${aFormTag}).`
     )
   }
 

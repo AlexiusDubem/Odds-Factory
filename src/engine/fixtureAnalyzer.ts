@@ -25,7 +25,7 @@ export function buildFootballPunditRationale(
 
   if (mLower.includes('asian over') || (pick.specifier && (pick.specifier === 'total=2' || pick.specifier === 'total=3'))) {
     const tot = pick.specifier?.replace('total=', '') || (mLower.includes('3') ? '3.0' : '2.0')
-    return `High-tempo fixture with clinical attacking units; Asian Over ${tot} offers high edge with a full stake refund if exactly ${tot} goals are scored.`
+    return `High-tempo fixture with attacking profiles; Asian Over ${tot} includes a full stake refund if exactly ${tot} goals are scored.`
   }
   if ((pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')) {
     return `${pick.market} provides tactical cushion based on squad depth and structural dominance in this matchup.`
@@ -356,7 +356,7 @@ export function analyzeFixtureIndependently(
       disqualification = disqualification || 'Micro-odds full-time Over 0.5 Goals excluded for higher-value football markets.'
     }
     if (!disqualification && hasOpta && edge < -0.025) {
-      disqualification = 'Negative OFI model edge below safety floor.'
+      disqualification = 'Model probability is below market-implied probability threshold.'
     }
 
     // Base score: Calibrated Probability + Edge + EV
