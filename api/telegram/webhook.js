@@ -21,6 +21,15 @@ import { handleTelegramSetup, handleTelegramStats } from '../_lib/telegram-admin
 import { handleWhatsAppWebhook } from '../_lib/whatsapp-cloud.js'
 import { logPicksToLedger } from '../_lib/prediction-ledger.js'
 import {
+  WEB_ROUTES,
+  buildOpenWebAppMessage,
+  buildSmootherExperienceMessage,
+  buildTelegramMainKeyboard,
+  buildTelegramMenuHtml,
+  getDetailedTaskLink,
+  isUserFrustrated,
+} from '../_lib/bot-ux.js'
+import {
   answerTelegramCallback,
   assembleSlipNearTarget,
   cacheSelectionsForBooking,
@@ -38,29 +47,22 @@ import {
 
 const SITE_URL = process.env.URL || 'https://oddsfactorybetsai.vercel.app'
 
-const START_KEYBOARD = {
-  inline_keyboard: [
-    [
-      { text: "🎯 Today's Picks", callback_data: 'cmd:picks:today' },
-      { text: '🛡️ Lower-Odds', callback_data: 'ask:safe' },
-    ],
-    [
-      { text: '📈 Daily Rollover', callback_data: 'ask:rollover' },
-      { text: '⚡ Custom Slip', callback_data: 'ask:custom' },
-    ],
-    [
-      { text: '🔍 Audit Code', callback_data: 'ask:audit' },
-      { text: '🤖 AI Analyst', callback_data: 'ask:ai' },
-    ],
-    [
-      { text: '🔔 Alerts', callback_data: 'cmd:alerts:toggle' },
-      { text: '🌐 Open App', url: SITE_URL },
-    ],
-  ],
-}
+const START_KEYBOARD = buildTelegramMainKeyboard()
 
 const pendingActions = new Map()
+const chatFailCounts = new Map()
 const PENDING_TTL_MS = 15 * 60 * 1000
+
+function bumpChatFail(chatId) {
+  const key = String(chatId)
+  const next = (chatFailCounts.get(key) || 0) + 1
+  chatFailCounts.set(key, next)
+  return next
+}
+
+function resetChatFail(chatId) {
+  chatFailCounts.delete(String(chatId))
+}
 
 function setPendingAction(chatId, step) {
   const key = String(chatId)
@@ -185,17 +187,9 @@ async function bookSelectionsList(selections = []) {
 
 async function handleHelp(chatId, fromUser = null, command = '/start') {
   setPendingAction(chatId, null)
-  const msg = [
-    '<b>⚡ ODDS FACTORY · OFI ENGINE</b>',
-    '<code>1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2</code>',
-    '━━━━━━━━━━━━━━━━━━━━',
-    'Choose an option below, or just type:',
-    '• Any target odds (e.g. <code>10</code>, <code>25</code>, <code>100</code>)',
-    '• Any request (e.g. <code>15 odds corners &amp; 1X2</code>)',
-    '• Any SportyBet code (e.g. <code>X60VQ9</code>) to audit',
-    '',
-    '<i>Commands: /picks · /safe · /rollover · /book · /audit · /ask · /alerts</i>',
-  ].join('\n')
+  resetChatFail(chatId)
+  const firstName = fromUser?.first_name || ''
+  const msg = buildTelegramMenuHtml(firstName)
   await sendTelegramMessage(chatId, msg, { reply_markup: START_KEYBOARD })
   await recordBotTelemetry({ chatId, fromUser, command })
 }
@@ -339,6 +333,11 @@ async function handleBuildAndBook(
   const nextCb = modeLabel === 'Lower-Odds' ? `safenext:${target}` : `rollnext:${target}`
   buttons.push([{ text: '🔄 Fresh Different Matches', callback_data: nextCb }])
 
+  if (command === '/rollover' || /rollover/i.test(modeLabel)) {
+    lines.push('', `Track your daily rollover here: ${WEB_ROUTES.rollover}`)
+  }
+
+  resetChatFail(chatId)
   await sendTelegramMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: buttons } })
   await recordBotTelemetry({
     chatId,
@@ -524,13 +523,26 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
     body: { message: clean },
   })
   const data = chatRes.data || {}
-  if (!data.success) {
-    await sendTelegramMessage(chatId, `Analyst hit an error: ${escapeHtml(data.error || 'Please try again.')}`)
-    return
+  const isFailure = !data.success || data.targetReached === false || data.mode === 'unsupported_sport' || (data.mode === 'build_ticket' && !data.slip) || (data.mode === 'parse_slip' && !data.slip)
+  if (isFailure) {
+    const fails = bumpChatFail(chatId)
+    if (fails >= 2) {
+      resetChatFail(chatId)
+      await sendTelegramMessage(chatId, escapeHtml(buildSmootherExperienceMessage(clean, command)), { reply_markup: START_KEYBOARD })
+      return
+    }
+    if (!data.success) {
+      await sendTelegramMessage(chatId, `Analyst hit an error: ${escapeHtml(data.error || 'Please try again.')}`)
+      return
+    }
+  } else {
+    resetChatFail(chatId)
   }
 
   const lines = [escapeHtml(data.reply || 'Done.')]
   const slipPicks = Array.isArray(data.slip?.picks) ? data.slip.picks : []
+  const isRolloverAsk = command === '/rollover' || /\brollover\b/i.test(clean)
+  const detailedLink = getDetailedTaskLink(clean)
 
   if (slipPicks.length > 0) {
     lines.push('', `<b>${escapeHtml(data.slip.title || 'Generated Slip')}</b>`)
@@ -574,6 +586,12 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
         inline_keyboard: [[{ text: `🎟️ Book ${bookable.length} Picks on SportyBet`, callback_data: `bcache:${cacheSelectionsForBooking(bookable)}` }]],
       },
     }
+  }
+
+  if (isRolloverAsk) {
+    lines.push('', `Track your daily rollover here: ${WEB_ROUTES.rollover}`)
+  } else if (detailedLink) {
+    lines.push('', `${escapeHtml(detailedLink.label)}: ${detailedLink.url}`)
   }
 
   await sendTelegramMessage(chatId, lines.join('\n'), markup)
@@ -664,10 +682,10 @@ export default async function handler(req, res) {
           await sendTelegramMessage(chatId, '🛡️ <b>Lower-Odds Slip</b>\n\nHow many odds do you want? <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>, or any number)</i>')
         } else if (data === 'ask:rollover') {
           setPendingAction(chatId, 'awaiting_rollover_odds')
-          await sendTelegramMessage(chatId, '📈 <b>Daily Rollover</b>\n\nReply with your target Rollover odds <i>(e.g. <code>2</code>, <code>3</code>, <code>4</code>, or any number)</i>:')
+          await sendTelegramMessage(chatId, `📈 <b>Daily Rollover</b>\n\nReply with your target Rollover odds <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>)</i>:\nTrack on the web: ${WEB_ROUTES.rollover}`)
         } else if (data === 'ask:custom') {
           setPendingAction(chatId, 'awaiting_custom_slip')
-          await sendTelegramMessage(chatId, '⚡ <b>Build Custom Slip</b>\n\nTell me your odds &amp; markets:\n• <code>10 odds today</code>\n• <code>25 odds over 1.5 &amp; double chance</code>\n• <code>5 odds only 1H 1X2</code>')
+          await sendTelegramMessage(chatId, '⚡ <b>Build a Slip</b>\n\nTell me your odds &amp; markets (e.g. <code>5 odds over 1.5</code> or <code>10 odds corners &amp; 1X2</code>):')
         } else if (data === 'ask:audit') {
           setPendingAction(chatId, 'awaiting_audit_code')
           await sendTelegramMessage(chatId, '🔍 <b>Audit a SportyBet Code</b>\n\nReply with your booking code (e.g. <code>X60VQ9</code>) or share link:')
@@ -728,8 +746,27 @@ export default async function handler(req, res) {
     const rawCmd = parts[0].split('@')[0].toLowerCase()
     const argText = text.slice(parts[0].length).trim()
 
-    if (rawCmd === '/start' || rawCmd === '/help' || rawCmd === '/menu') {
+    if (rawCmd === '/start' || rawCmd === '/help' || rawCmd === '/menu' || /^(0|menu|hi|hello|hey)$/i.test(text)) {
       await handleHelp(chatId, fromUser, rawCmd)
+    } else if (isUserFrustrated(text)) {
+      setPendingAction(chatId, null)
+      resetChatFail(chatId)
+      await sendTelegramMessage(chatId, escapeHtml(buildSmootherExperienceMessage(text, '')), { reply_markup: START_KEYBOARD })
+    } else if (text === '1') {
+      setPendingAction(chatId, null)
+      await handlePicks(chatId, 'today', fromUser)
+    } else if (text === '2') {
+      setPendingAction(chatId, 'awaiting_custom_slip')
+      await sendTelegramMessage(chatId, '⚡ <b>Build a Slip</b>\n\nTell me your odds &amp; markets (e.g. <code>5 odds over 1.5</code> or <code>10 odds corners &amp; 1X2</code>):')
+    } else if (text === '3') {
+      setPendingAction(chatId, 'awaiting_rollover_odds')
+      await sendTelegramMessage(chatId, `📈 <b>Daily Rollover</b>\n\nReply with your target Rollover odds <i>(e.g. <code>2</code>, <code>3</code>, <code>5</code>)</i>:\nTrack on the web: ${WEB_ROUTES.rollover}`)
+    } else if (text === '4') {
+      setPendingAction(chatId, 'awaiting_audit_code')
+      await sendTelegramMessage(chatId, '🔍 <b>Check or Edit a Code</b>\n\nReply with your SportyBet booking code (e.g. <code>X60VQ9</code>) or share link:')
+    } else if (text === '5') {
+      setPendingAction(chatId, null)
+      await sendTelegramMessage(chatId, escapeHtml(buildOpenWebAppMessage()), { reply_markup: START_KEYBOARD })
     } else if (rawCmd === '/picks') {
       setPendingAction(chatId, null)
       await handlePicks(chatId, argText.toLowerCase() || 'today', fromUser)

@@ -58,6 +58,31 @@ function OddsFactoryWorkspace() {
 
   const isAdmin = Boolean(user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL)
 
+  // Preserve intended deep-link route across login (including /build, /rollover, /audit, /history)
+  const DEEP_LINK_STORAGE_KEY = 'odds_factory_post_login_route'
+  useEffect(() => {
+    if (loading) return
+    if (!user) {
+      const target = `${location.pathname}${location.search || ''}`
+      if (target && target !== '/' && target !== '/login') {
+        try {
+          sessionStorage.setItem(DEEP_LINK_STORAGE_KEY, target)
+        } catch {}
+      }
+    } else {
+      try {
+        const saved = sessionStorage.getItem(DEEP_LINK_STORAGE_KEY)
+        if (saved) {
+          sessionStorage.removeItem(DEEP_LINK_STORAGE_KEY)
+          const current = `${location.pathname}${location.search || ''}`
+          if (saved !== current && (current === '/' || current === '/dashboard')) {
+            navigate(saved, { replace: true })
+          }
+        }
+      } catch {}
+    }
+  }, [loading, user, location.pathname, location.search, navigate])
+
   const handleSendToAudit = (newSlip: Slip) => {
     setSlips((prev) => [newSlip, ...prev.filter((s) => s.id !== newSlip.id)])
     navigate('/audit')
@@ -446,6 +471,7 @@ function OddsFactoryWorkspace() {
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPanel />} />
+            <Route path="/build" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
             <Route path="/builder" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
             <Route path="/rollover" element={<RolloverPanel onSendToAudit={handleSendToAudit} />} />
             <Route path="/chat" element={<ChatAssistantPanel onSendToAudit={handleSendToAudit} />} />
@@ -476,6 +502,7 @@ function OddsFactoryWorkspace() {
               path="/control"
               element={isAdmin ? <ControlPanel /> : <Navigate to="/dashboard" replace />}
             />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </main>
       </div>

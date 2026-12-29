@@ -20,6 +20,14 @@ import {
   fetchTodayPicks,
   loadBookingCode,
 } from './vercel-client.js'
+import {
+  WEB_ROUTES,
+  buildMainMenuText,
+  buildOpenWebAppMessage,
+  buildSmootherExperienceMessage,
+  getDetailedTaskLink,
+  isUserFrustrated,
+} from '../../../api/_lib/bot-ux.js'
 
 const SESSION_TTL_MS = 25 * 60 * 1000
 const userSessions = new Map()
@@ -39,6 +47,7 @@ function getSession(jid) {
     lastPrompt: null,
     lastHeading: null,
     usedEventIds: [],
+    failCount: 0,
     updatedAt: now,
   }
   userSessions.set(jid, fresh)
@@ -53,22 +62,7 @@ function setSession(jid, patch) {
 }
 
 export function buildMainMenu(pushName = '') {
-  const hello = pushName ? `Hi *${pushName}*, welcome to *Odds Factory* 👋` : 'Welcome to *Odds Factory* 👋'
-  return [
-    hello,
-    '_All SportyBet Football Markets · Big & Small Leagues_',
-    '',
-    'Reply with a number:',
-    '*1.* 🎯 Today\'s Top Picks',
-    '*2.* 🛡️ Lower-Odds Slip _(choose your odds)_',
-    '*3.* 📈 Daily Rollover _(choose your odds)_',
-    '*4.* ⚡ Build Custom Slip _(any odds & markets)_',
-    '*5.* 🔍 Audit a SportyBet Code',
-    '*6.* 🤖 AI Analyst _(Menu & Custom Requests)_',
-    '*0.* 📋 Main Menu',
-    '',
-    '_Shortcuts: Send any odds directly (e.g. *10*, *50 odds corners & GG*) or paste a SportyBet code (*X60VQ9*)._',
-  ].join('\n')
+  return buildMainMenuText(pushName)
 }
 
 function formatAnalystSlipResponse(data, heading, showNextHint = true) {
@@ -462,16 +456,32 @@ async function attachBookingCodeToSlip(data) {
   return data
 }
 
-async function runAndRememberSlip(jid, prompt, heading) {
+async function runAndRememberSlip(jid, prompt, heading, options = {}) {
+  const isRollover = Boolean(options?.isRollover)
   const res = await askVercelAnalyst(prompt)
-  await attachBookingCodeToSlip(res)
-  setSession(jid, {
-    step: 'idle',
-    lastPicks: res?.slip?.picks || [],
-    lastAuditedLegs: [],
-    lastPrompt: prompt,
-    lastHeading: heading,
-  })
+  if (res?.slip?.picks?.length) {
+    await attachBookingCodeToSlip(res)
+    setSession(jid, {
+      step: 'idle',
+      lastPicks: res.slip.picks,
+      lastAuditedLegs: [],
+      lastPrompt: prompt,
+      lastHeading: heading,
+      failCount: 0,
+    })
+    let formatted = formatAnalystSlipResponse(res, heading, true)
+    if (isRollover) {
+      formatted += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
+    }
+    return formatted
+  }
+  const cur = getSession(jid)
+  const nextFails = (cur.failCount || 0) + 1
+  if (nextFails >= 2) {
+    setSession(jid, { step: 'idle', failCount: 0 })
+    return buildSmootherExperienceMessage(prompt, isRollover ? 'rollover' : 'build')
+  }
+  setSession(jid, { step: 'idle', failCount: nextFails })
   return formatAnalystSlipResponse(res, heading, true)
 }
 
@@ -493,8 +503,14 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
 
   // 0. Greetings / Menu reset
   if (/^(hi+|hello+|hey+|yo+|sup|good\s*(?:morning|afternoon|evening)|menu|start|help|leo|0)[!.,\s]*$/i.test(lower)) {
-    setSession(jid, { step: 'idle', lastCommand: '0' })
+    setSession(jid, { step: 'idle', lastCommand: '0', failCount: 0 })
     return buildMainMenu(pushName)
+  }
+
+  // Frustration detection -> apologise briefly, offer matching web link, and still offer to help in chat
+  if (isUserFrustrated(text)) {
+    setSession(jid, { step: 'idle', failCount: 0 })
+    return buildSmootherExperienceMessage(text, session.lastCommand || '')
   }
 
   // Natural-language Audit Code (e.g. "audit X60VQ9", "check code X60VQ9")
@@ -549,20 +565,12 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   }
 
   // Stateful follow-ups
-  if (session.step === 'awaiting_safe_odds') {
-    const oddsVal = parseOddsInput(text)
-    if (oddsVal) {
-      return runAndRememberSlip(jid, `Give me ${oddsVal} odds conservative today`, `🛡️ LOWER-ODDS (${oddsVal} ODDS)`)
-    }
-    return runAndRememberSlip(jid, `conservative ${text}`, '🛡️ LOWER-ODDS SLIP')
-  }
-
   if (session.step === 'awaiting_rollover_odds') {
     const oddsVal = parseOddsInput(text)
     if (oddsVal) {
-      return runAndRememberSlip(jid, `Give me ${oddsVal} odds safe rollover today`, `📈 ROLLOVER (${oddsVal} ODDS)`)
+      return runAndRememberSlip(jid, `Give me ${oddsVal} odds safe rollover today`, `📈 ROLLOVER (${oddsVal} ODDS)`, { isRollover: true })
     }
-    return runAndRememberSlip(jid, `rollover ${text}`, '📈 ROLLOVER SLIP')
+    return runAndRememberSlip(jid, `rollover ${text}`, '📈 ROLLOVER SLIP', { isRollover: true })
   }
 
   if (session.step === 'awaiting_custom_slip') {
@@ -573,19 +581,18 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
 
   if (session.step === 'awaiting_audit_code') {
     setSession(jid, { step: 'idle' })
-    return handleAuditCode(jid, text)
-  }
-
-  if (session.step === 'awaiting_ai_analyst') {
-    setSession(jid, { step: 'idle' })
-    const ctxPicks = session.lastAuditedLegs?.length ? session.lastAuditedLegs : (session.lastPicks || [])
-    const res = await askVercelAnalyst(text, [], ctxPicks)
-    if (res?.slip?.picks?.length) {
-      await attachBookingCodeToSlip(res)
-      setSession(jid, { lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
-      return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
+    const auditOut = await handleAuditCode(jid, text)
+    if (/could not load|no football legs/i.test(auditOut)) {
+      const nextFails = (getSession(jid).failCount || 0) + 1
+      if (nextFails >= 2) {
+        setSession(jid, { failCount: 0 })
+        return buildSmootherExperienceMessage(text, 'audit')
+      }
+      setSession(jid, { failCount: nextFails })
+    } else {
+      setSession(jid, { failCount: 0 })
     }
-    return `${res?.reply || 'No response right now.'}\n\n_Reply *0* for Menu._`
+    return auditOut
   }
 
   // Book cached picks from Option 1 OR any recently generated slip (B / Book / C / Code / Generate code)
@@ -596,54 +603,51 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
 
   // Rotate / Next fresh slip
   if (/^(n|next)$/i.test(lower) && session.lastPrompt) {
-    return runAndRememberSlip(jid, session.lastPrompt, session.lastHeading || '⚡ FRESH SLIP')
+    return runAndRememberSlip(jid, session.lastPrompt, session.lastHeading || '⚡ FRESH SLIP', {
+      isRollover: /rollover/i.test(session.lastPrompt),
+    })
   }
 
-  // UBA LEO Numbered Menu Options
+  // 5-Option Menu
   if (text === '1') {
+    setSession(jid, { step: 'idle', lastCommand: '1', failCount: 0 })
     return handleTodayPicks(jid)
   }
   if (text === '2') {
-    setSession(jid, { step: 'awaiting_safe_odds', lastCommand: '2' })
-    return '🛡️ *Lower-Odds Slip*\n\nHow many odds do you want? _(e.g. *2*, *3*, *4*, *5*, or any number)_\n\n_Reply *0* for Menu._'
+    setSession(jid, { step: 'awaiting_custom_slip', lastCommand: '2' })
+    return [
+      '⚡ *Build a Slip*',
+      '',
+      'Tell me your target odds & markets (e.g. *"5 odds over 1.5"*, *"10 odds corners & 1X2"*, or just *"15"*).',
+      '',
+      '_Reply *0* or *menu* to return._',
+    ].join('\n')
   }
   if (text === '3') {
     setSession(jid, { step: 'awaiting_rollover_odds', lastCommand: '3' })
-    return '📈 *Daily Rollover*\n\nEnter your Rollover target odds _(e.g. *2*, *3*, *5*, or any number)_:\n\n_Reply *0* for Menu._'
+    return [
+      '📈 *Daily Rollover*',
+      '',
+      'Enter your Rollover target odds _(e.g. *2*, *3*, *5*)_:',
+      `Track your rollover on the web: ${WEB_ROUTES.rollover}`,
+      '',
+      '_Reply *0* or *menu* to return._',
+    ].join('\n')
   }
   if (text === '4') {
-    setSession(jid, { step: 'awaiting_custom_slip', lastCommand: '4' })
+    setSession(jid, { step: 'awaiting_audit_code', lastCommand: '4' })
     return [
-      '⚡ *Build Custom Slip*',
+      '🔍 *Check or Edit a Code*',
       '',
-      'Tell me your exact odds & conditions:',
-      '• *"10 odds today"*',
-      '• *"25 odds GG, over 1.5 & double chance"*',
-      '• *"100 odds corners, 1X2, 1UP Turkish League"*',
-      '• *"5 odds 1st half corners or bookings"*',
+      'Reply with your SportyBet booking code (e.g. *X60VQ9*) or share link.',
+      'You can also send a code with an edit instruction (e.g. *"X60VQ9 remove leg 2"*).',
       '',
-      '_Reply *0* for Menu._',
+      '_Reply *0* or *menu* to return._',
     ].join('\n')
   }
   if (text === '5') {
-    setSession(jid, { step: 'awaiting_audit_code', lastCommand: '5' })
-    return '🔍 *Audit a SportyBet Code*\n\nReply with your booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* for Menu._'
-  }
-  if (text === '6') {
-    setSession(jid, { step: 'awaiting_ai_analyst', lastCommand: '6' })
-    return [
-      '🤖 *AI ANALYST MENU*',
-      '_Powered by OFI Live Stats & SportyBet Full-Slate Scanner_',
-      '━━━━━━━━━━━━━━━',
-      'Ask in plain English for anything below:',
-      '',
-      '• *Any League / Club:* _"10 odds Turkish League"_ or _"Arsenal & Real Madrid"_',
-      '• *Any SportyBet Market:* _"5 odds 1st half corners"_, _"20 odds GG & Over 2.5"_, _"goal streak"_, _"bookings"_',
-      '• *Paste Matches to Audit:* _"Arsenal vs Chelsea Over 1.5, Madrid 1X"_',
-      '• *Football Questions:* Ask form, injuries, or strategy _(SportyBet codes only)_',
-      '',
-      '_Reply *0* for Main Menu._',
-    ].join('\n')
+    setSession(jid, { step: 'idle', lastCommand: '5', failCount: 0 })
+    return buildOpenWebAppMessage()
   }
 
   // Direct number shortcut when idle (e.g. user sends "15" or "100")
@@ -655,10 +659,38 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   // Direct natural-language request / pasted matches / slip edit -> AI Analyst
   const ctxPicks = session.lastAuditedLegs?.length ? session.lastAuditedLegs : (session.lastPicks || [])
   const res = await askVercelAnalyst(text, [], ctxPicks)
+  const detailedLink = getDetailedTaskLink(text)
+  const isRolloverAsk = /\brollover\b/i.test(text)
+
   if (res?.slip?.picks?.length) {
     await attachBookingCodeToSlip(res)
-    setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
-    return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
+    setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP', failCount: 0 })
+    let out = formatAnalystSlipResponse(res, isRolloverAsk ? '📈 DAILY ROLLOVER' : '🤖 AI ANALYST SLIP', true)
+    if (isRolloverAsk) {
+      out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
+    } else if (detailedLink) {
+      out += `\n\n${detailedLink.label}: ${detailedLink.url}`
+    }
+    return out
   }
-  return `${res?.reply || 'Ask me for any odds, markets, or paste a SportyBet code!'}\n\n_Reply *0* for Menu._`
+
+  const isFailure = !res?.success || res?.targetReached === false || res?.mode === 'unsupported_sport' || (res?.mode === 'parse_slip' && !res?.slip) || (res?.mode === 'build_ticket' && !res?.slip)
+  if (isFailure) {
+    const nextFails = (session.failCount || 0) + 1
+    if (nextFails >= 2) {
+      setSession(jid, { step: 'idle', failCount: 0 })
+      return buildSmootherExperienceMessage(text, session.lastCommand || '')
+    }
+    setSession(jid, { step: 'idle', failCount: nextFails })
+  } else {
+    setSession(jid, { step: 'idle', failCount: 0 })
+  }
+
+  const baseReply = res?.reply || 'Ask me for any football odds, markets, or paste a SportyBet code!'
+  const linkLine = isRolloverAsk
+    ? `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
+    : detailedLink
+      ? `\n\n${detailedLink.label}: ${detailedLink.url}`
+      : ''
+  return `${baseReply}${linkLine}\n\n_Reply *0* or *menu* for options._`
 }

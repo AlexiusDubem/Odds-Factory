@@ -13,6 +13,14 @@ import loadHandler from '../load.js'
 import evalLegsHandler from '../eval-legs.js'
 import { invokeLocalHandler } from './telegram-client.js'
 import { logPicksToLedger } from './prediction-ledger.js'
+import {
+  WEB_ROUTES,
+  buildMainMenuText,
+  buildOpenWebAppMessage,
+  buildSmootherExperienceMessage,
+  getDetailedTaskLink,
+  isUserFrustrated,
+} from './bot-ux.js'
 
 const GRAPH_VERSION = 'v21.0'
 const DEFAULT_VERIFY_TOKEN = 'odds_factory_wa_verify_2026'
@@ -25,7 +33,7 @@ function getSession(waId) {
   if (existing && now - existing.updatedAt < SESSION_TTL_MS) {
     return existing
   }
-  const fresh = { step: 'idle', lastPicks: [], lastCommand: null, updatedAt: now }
+  const fresh = { step: 'idle', lastPicks: [], lastCommand: null, failCount: 0, updatedAt: now }
   userSessions.set(waId, fresh)
   return fresh
 }
@@ -38,22 +46,7 @@ function setSession(waId, patch) {
 }
 
 function buildMainMenu(pushName = '') {
-  const hello = pushName ? `Hi *${pushName}*, welcome to *Odds Factory* 👋` : 'Welcome to *Odds Factory* 👋'
-  return [
-    hello,
-    '_6 Core Markets: 1X2 · Over/Unders · Corners · 1UP/2UP · DC · 1H 1X2_',
-    '',
-    'Reply with a number:',
-    '*1.* 🎯 Today\'s Top Picks',
-    '*2.* 🛡️ Lower-Odds Slip (2 Odds)',
-    '*3.* 📈 Daily Rollover (2 Odds)',
-    '*4.* ⚡ Quick Acca (5 Odds)',
-    '*5.* 🔍 Audit a SportyBet Code',
-    '*6.* 🤖 Custom Slip / AI Analyst',
-    '*0.* 📋 Main Menu',
-    '',
-    '_Or paste any SportyBet code (e.g. X60VQ9) directly._',
-  ].join('\n')
+  return buildMainMenuText(pushName)
 }
 
 function formatAnalystSlipResponse(data, heading, showNextHint = true) {
@@ -278,7 +271,7 @@ async function runAnalyst(message, currentPicks = []) {
   return res.data
 }
 
-async function routeLeoMessage(waId, rawText, pushName = '') {
+export async function routeLeoMessage(waId, rawText, pushName = '') {
   const text = String(rawText || '').trim()
   if (!text) return null
 
@@ -286,26 +279,67 @@ async function routeLeoMessage(waId, rawText, pushName = '') {
   const session = getSession(waId)
 
   if (/^(hi|hello|hey|menu|start|help|leo|0)$/i.test(lower)) {
-    setSession(waId, { step: 'idle', lastCommand: '0' })
+    setSession(waId, { step: 'idle', lastCommand: '0', failCount: 0 })
     return buildMainMenu(pushName)
+  }
+
+  if (isUserFrustrated(text)) {
+    setSession(waId, { step: 'idle', failCount: 0 })
+    return buildSmootherExperienceMessage(text, session.lastCommand || '')
   }
 
   const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
   const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
   if (urlCode || bareCode) {
-    setSession(waId, { step: 'idle' })
+    setSession(waId, { step: 'idle', failCount: 0 })
     return handleAuditCode(urlCode || bareCode)
   }
 
   if (session.step === 'awaiting_audit_code') {
     setSession(waId, { step: 'idle' })
-    return handleAuditCode(text)
+    const out = await handleAuditCode(text)
+    if (/could not load|no football legs/i.test(out)) {
+      const nextFails = (session.failCount || 0) + 1
+      if (nextFails >= 2) {
+        setSession(waId, { failCount: 0 })
+        return buildSmootherExperienceMessage(text, 'audit')
+      }
+      setSession(waId, { failCount: nextFails })
+    } else {
+      setSession(waId, { failCount: 0 })
+    }
+    return out
   }
 
-  if (session.step === 'awaiting_custom_prompt') {
+  if (session.step === 'awaiting_build_prompt') {
     const res = await runAnalyst(text, session.lastPicks || [])
-    setSession(waId, { step: 'idle', lastCommand: '6', ...(res?.slip?.picks?.length ? { lastPicks: res.slip.picks } : {}) })
-    return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
+    if (res?.slip?.picks?.length) {
+      setSession(waId, { step: 'idle', lastCommand: '2', lastPicks: res.slip.picks, failCount: 0 })
+      return formatAnalystSlipResponse(res, '⚡ CUSTOM SLIP', false)
+    }
+    const nextFails = (session.failCount || 0) + 1
+    if (nextFails >= 2) {
+      setSession(waId, { step: 'idle', failCount: 0 })
+      return buildSmootherExperienceMessage(text, 'build')
+    }
+    setSession(waId, { step: 'idle', failCount: nextFails })
+    return formatAnalystSlipResponse(res, '⚡ CUSTOM SLIP', false)
+  }
+
+  if (session.step === 'awaiting_rollover_odds') {
+    const prompt = /^\d+(?:\.\d+)?$/.test(text) ? `Give me ${text} odds safe rollover today` : `rollover ${text}`
+    const res = await runAnalyst(prompt, session.lastPicks || [])
+    if (res?.slip?.picks?.length) {
+      setSession(waId, { step: 'idle', lastCommand: '3', lastPicks: res.slip.picks, failCount: 0 })
+      return `${formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER', true)}\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
+    }
+    const nextFails = (session.failCount || 0) + 1
+    if (nextFails >= 2) {
+      setSession(waId, { step: 'idle', failCount: 0 })
+      return buildSmootherExperienceMessage(text, 'rollover')
+    }
+    setSession(waId, { step: 'idle', failCount: nextFails })
+    return `${formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER', false)}\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
   }
 
   if (/^(b|book)$/i.test(lower) && session.step === 'viewed_picks') {
@@ -313,38 +347,61 @@ async function routeLeoMessage(waId, rawText, pushName = '') {
     return handleBookCachedPicks(waId)
   }
 
-  if (/^(n|next)$/i.test(lower) && ['2', '3', '4'].includes(session.lastCommand)) {
-    const cmd = session.lastCommand
-    if (cmd === '2') return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds conservative today'), '🛡️ LOWER-ODDS SLIP (2 ODDS)')
-    if (cmd === '3') return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds safe rollover today'), '📈 DAILY ROLLOVER (2 ODDS)')
-    if (cmd === '4') return formatAnalystSlipResponse(await runAnalyst('Give me 5 odds today'), '⚡ QUICK ACCA (5 ODDS)')
+  if (/^(n|next)$/i.test(lower) && session.lastCommand === '3') {
+    const res = await runAnalyst('Give me 2 odds safe rollover today', session.lastPicks || [])
+    return `${formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER (2 ODDS)')}\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
   }
 
-  if (text === '1') return handleTodayPicks(waId)
+  // 5-Option Menu
+  if (text === '1') {
+    setSession(waId, { step: 'idle', lastCommand: '1', failCount: 0 })
+    return handleTodayPicks(waId)
+  }
   if (text === '2') {
-    setSession(waId, { step: 'idle', lastCommand: '2' })
-    return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds conservative today'), '🛡️ LOWER-ODDS SLIP (2 ODDS)')
+    setSession(waId, { step: 'awaiting_build_prompt', lastCommand: '2' })
+    return '⚡ *Build a Slip*\n\nTell me your odds & markets (e.g. *"5 odds over 1.5"*, *"10 odds corners & 1X2"*).\n\n_Reply *0* or *menu* to return._'
   }
   if (text === '3') {
-    setSession(waId, { step: 'idle', lastCommand: '3' })
-    return formatAnalystSlipResponse(await runAnalyst('Give me 2 odds safe rollover today'), '📈 DAILY ROLLOVER (2 ODDS)')
+    setSession(waId, { step: 'awaiting_rollover_odds', lastCommand: '3' })
+    return `📈 *Daily Rollover*\n\nEnter your Rollover target odds _(e.g. *2*, *3*, *5*)_:\nTrack your rollover on the web: ${WEB_ROUTES.rollover}\n\n_Reply *0* or *menu* to return._`
   }
   if (text === '4') {
-    setSession(waId, { step: 'idle', lastCommand: '4' })
-    return formatAnalystSlipResponse(await runAnalyst('Give me 5 odds today'), '⚡ QUICK ACCA (5 ODDS)')
+    setSession(waId, { step: 'awaiting_audit_code', lastCommand: '4' })
+    return '🔍 *Check or Edit a Code*\n\nReply with your SportyBet booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* or *menu* to return._'
   }
   if (text === '5') {
-    setSession(waId, { step: 'awaiting_audit_code', lastCommand: '5' })
-    return '🔍 *Audit a SportyBet Code*\n\nReply with your booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* to cancel._'
-  }
-  if (text === '6') {
-    setSession(waId, { step: 'awaiting_custom_prompt', lastCommand: '6' })
-    return '🤖 *AI Analyst*\n\nTell me what you want (e.g. *"10 odds corners & 1X2"*, *"5 odds 1H 1X2"*) or paste matches to audit.\n\n_Reply *0* to cancel._'
+    setSession(waId, { step: 'idle', lastCommand: '5', failCount: 0 })
+    return buildOpenWebAppMessage()
   }
 
   const res = await runAnalyst(text, session.lastPicks || [])
-  setSession(waId, { step: 'idle', lastCommand: '6', ...(res?.slip?.picks?.length ? { lastPicks: res.slip.picks } : {}) })
-  return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
+  const detailedLink = getDetailedTaskLink(text)
+  const isRolloverAsk = /\brollover\b/i.test(text)
+
+  if (res?.slip?.picks?.length) {
+    setSession(waId, { step: 'idle', lastPicks: res.slip.picks, failCount: 0 })
+    let out = formatAnalystSlipResponse(res, isRolloverAsk ? '📈 DAILY ROLLOVER' : '🤖 AI ANALYST SLIP', false)
+    if (isRolloverAsk) out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
+    else if (detailedLink) out += `\n\n${detailedLink.label}: ${detailedLink.url}`
+    return out
+  }
+
+  const isFailure = !res?.success || res?.targetReached === false || res?.mode === 'unsupported_sport' || (res?.mode === 'parse_slip' && !res?.slip) || (res?.mode === 'build_ticket' && !res?.slip)
+  if (isFailure) {
+    const nextFails = (session.failCount || 0) + 1
+    if (nextFails >= 2) {
+      setSession(waId, { step: 'idle', failCount: 0 })
+      return buildSmootherExperienceMessage(text, session.lastCommand || '')
+    }
+    setSession(waId, { step: 'idle', failCount: nextFails })
+  } else {
+    setSession(waId, { step: 'idle', failCount: 0 })
+  }
+
+  let out = formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
+  if (isRolloverAsk) out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
+  else if (detailedLink) out += `\n\n${detailedLink.label}: ${detailedLink.url}`
+  return out
 }
 
 async function sendWhatsAppCloudMessage(phoneNumberId, to, bodyText) {
