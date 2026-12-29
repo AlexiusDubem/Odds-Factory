@@ -1,0 +1,28 @@
+{
+  "run_at": "2026-12-29T23:21:44Z",
+  "status": "ok",
+  "warehouse": {
+    "total_matches": 98956,
+    "leagues_count": 38,
+    "min_date": "2012-03-02",
+    "max_date": "2026-12-28"
+  },
+  "sync_stats": {
+    "skipped_download": true
+  },
+  "live_profiles": {
+    "output_path": "C:\\Users\\User\\Desktop\\Odds Factory\\api\\_lib\\ofi_live_profiles.json",
+    "clubs_count": 987,
+    "leagues_count": 38,
+    "newest_match_date": "2026-12-28"
+  },
+  "settled_accuracy": {
+    "available": false,
+    "reason": "FIREBASE_SERVICE_ACCOUNT not configured",
+    "settled_count": 0,
+    "won": 0,
+    "lost": 0,
+    "void": 0,
+    "hit_rate": null
+  }
+}

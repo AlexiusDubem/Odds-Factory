@@ -1016,7 +1016,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       mode: 'single_acca',
       legs,
       combinedOdds,
-      survivalProbability,
+      survivalProbability: survivalProbability ?? 0,
       createdAt: new Date().toISOString(),
       stakePercent: 10,
       stakeAmount: stake,
