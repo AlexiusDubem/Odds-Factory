@@ -18,6 +18,7 @@ import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import { computeSlipWinChancePct, formatPickProbabilityLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
+import { validateLlmNumberGrounding } from './_lib/probability-engine.js'
 import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
@@ -611,8 +612,20 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     const probPct = typeof p.probability === 'number' && Number.isFinite(p.probability) ? Math.round(p.probability * 100) : null
     const isRisky = (probPct !== null && probPct < 55) || p.odds >= 2.15 || Boolean(p.optaStats?.trapWarning)
     const gemReason = gem?.reasons?.[p.id]
+    const allowedNums = [
+      p.odds,
+      p.probability,
+      p.rawModelProbability,
+      p.marketProbability,
+      p.optaStats?.homeXgPerGame,
+      p.optaStats?.awayXgPerGame,
+      p.optaStats?.projectedTotalXg,
+    ].filter((v) => typeof v === 'number' && Number.isFinite(v))
+    const groundingCheck = typeof gemReason === 'string'
+      ? validateLlmNumberGrounding(gemReason, allowedNums)
+      : { valid: false }
     const ratingLabel = formatPickProbabilityLabel(p)
-    const cleanReason = (typeof gemReason === 'string' && gemReason.length > 12 && !/opta/i.test(gemReason))
+    const cleanReason = (typeof gemReason === 'string' && gemReason.length > 12 && !/opta/i.test(gemReason) && groundingCheck.valid)
       ? gemReason
       : (p.modelRationale || `${p.matchLabel}: ${ratingLabel}.`)
     return {
