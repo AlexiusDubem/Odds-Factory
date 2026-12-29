@@ -13,6 +13,7 @@ import loadHandler from '../load.js'
 import evalLegsHandler from '../eval-legs.js'
 import { invokeLocalHandler } from './telegram-client.js'
 import { logPicksToLedger } from './prediction-ledger.js'
+import { getBotSession, saveBotSession } from './bot-state-store.js'
 import {
   WEB_ROUTES,
   buildMainMenuText,
@@ -25,23 +26,17 @@ import {
 const GRAPH_VERSION = 'v21.0'
 const DEFAULT_VERIFY_TOKEN = 'odds_factory_wa_verify_2026'
 const SESSION_TTL_MS = 20 * 60 * 1000
-const userSessions = new Map()
 
-function getSession(waId) {
-  const now = Date.now()
-  const existing = userSessions.get(waId)
-  if (existing && now - existing.updatedAt < SESSION_TTL_MS) {
-    return existing
-  }
-  const fresh = { step: 'idle', lastPicks: [], lastCommand: null, failCount: 0, updatedAt: now }
-  userSessions.set(waId, fresh)
-  return fresh
+async function getSession(waId) {
+  const stored = await getBotSession('wa_cloud', waId)
+  if (stored && typeof stored === 'object') return stored
+  return { step: 'idle', lastPicks: [], lastCommand: null, failCount: 0, updatedAt: Date.now() }
 }
 
-function setSession(waId, patch) {
-  const cur = getSession(waId)
+async function setSession(waId, patch) {
+  const cur = await getSession(waId)
   const next = { ...cur, ...patch, updatedAt: Date.now() }
-  userSessions.set(waId, next)
+  await saveBotSession('wa_cloud', waId, next, { ttlMs: SESSION_TTL_MS })
   return next
 }
 
@@ -107,7 +102,7 @@ async function handleTodayPicks(waId) {
 
   await logPicksToLedger(top, 'whatsapp-picks').catch(() => {})
 
-  setSession(waId, { step: 'viewed_picks', lastPicks: top, lastCommand: '1' })
+  await setSession(waId, { step: 'viewed_picks', lastPicks: top, lastCommand: '1' })
 
   const lines = [
     `*🎯 TODAY'S TOP PICKS* (${picks.length} lines)`,
@@ -128,7 +123,7 @@ async function handleTodayPicks(waId) {
 }
 
 async function handleBookCachedPicks(waId) {
-  const session = getSession(waId)
+  const session = await getSession(waId)
   if (!session.lastPicks || session.lastPicks.length === 0) {
     return 'No picks cached yet. Reply *1* for Today\'s Picks or *0* for Menu.'
   }
@@ -276,37 +271,37 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (!text) return null
 
   const lower = text.toLowerCase()
-  const session = getSession(waId)
+  const session = await getSession(waId)
 
   if (/^(hi|hello|hey|menu|start|help|leo|0)$/i.test(lower)) {
-    setSession(waId, { step: 'idle', lastCommand: '0', failCount: 0 })
+    await setSession(waId, { step: 'idle', lastCommand: '0', failCount: 0 })
     return buildMainMenu(pushName)
   }
 
   if (isUserFrustrated(text)) {
-    setSession(waId, { step: 'idle', failCount: 0 })
+    await setSession(waId, { step: 'idle', failCount: 0 })
     return buildSmootherExperienceMessage(text, session.lastCommand || '')
   }
 
   const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
   const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
   if (urlCode || bareCode) {
-    setSession(waId, { step: 'idle', failCount: 0 })
+    await setSession(waId, { step: 'idle', failCount: 0 })
     return handleAuditCode(urlCode || bareCode)
   }
 
   if (session.step === 'awaiting_audit_code') {
-    setSession(waId, { step: 'idle' })
+    await setSession(waId, { step: 'idle' })
     const out = await handleAuditCode(text)
     if (/could not load|no football legs/i.test(out)) {
       const nextFails = (session.failCount || 0) + 1
       if (nextFails >= 2) {
-        setSession(waId, { failCount: 0 })
+        await setSession(waId, { failCount: 0 })
         return buildSmootherExperienceMessage(text, 'audit')
       }
-      setSession(waId, { failCount: nextFails })
+      await setSession(waId, { failCount: nextFails })
     } else {
-      setSession(waId, { failCount: 0 })
+      await setSession(waId, { failCount: 0 })
     }
     return out
   }
@@ -314,15 +309,15 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (session.step === 'awaiting_build_prompt') {
     const res = await runAnalyst(text, session.lastPicks || [])
     if (res?.slip?.picks?.length) {
-      setSession(waId, { step: 'idle', lastCommand: '2', lastPicks: res.slip.picks, failCount: 0 })
+      await setSession(waId, { step: 'idle', lastCommand: '2', lastPicks: res.slip.picks, failCount: 0 })
       return formatAnalystSlipResponse(res, '⚡ CUSTOM SLIP', false)
     }
     const nextFails = (session.failCount || 0) + 1
     if (nextFails >= 2) {
-      setSession(waId, { step: 'idle', failCount: 0 })
+      await setSession(waId, { step: 'idle', failCount: 0 })
       return buildSmootherExperienceMessage(text, 'build')
     }
-    setSession(waId, { step: 'idle', failCount: nextFails })
+    await setSession(waId, { step: 'idle', failCount: nextFails })
     return formatAnalystSlipResponse(res, '⚡ CUSTOM SLIP', false)
   }
 
@@ -330,20 +325,20 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
     const prompt = /^\d+(?:\.\d+)?$/.test(text) ? `Give me ${text} odds safe rollover today` : `rollover ${text}`
     const res = await runAnalyst(prompt, session.lastPicks || [])
     if (res?.slip?.picks?.length) {
-      setSession(waId, { step: 'idle', lastCommand: '3', lastPicks: res.slip.picks, failCount: 0 })
+      await setSession(waId, { step: 'idle', lastCommand: '3', lastPicks: res.slip.picks, failCount: 0 })
       return `${formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER', true)}\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
     }
     const nextFails = (session.failCount || 0) + 1
     if (nextFails >= 2) {
-      setSession(waId, { step: 'idle', failCount: 0 })
+      await setSession(waId, { step: 'idle', failCount: 0 })
       return buildSmootherExperienceMessage(text, 'rollover')
     }
-    setSession(waId, { step: 'idle', failCount: nextFails })
+    await setSession(waId, { step: 'idle', failCount: nextFails })
     return `${formatAnalystSlipResponse(res, '📈 DAILY ROLLOVER', false)}\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
   }
 
   if (/^(b|book)$/i.test(lower) && session.step === 'viewed_picks') {
-    setSession(waId, { step: 'idle' })
+    await setSession(waId, { step: 'idle' })
     return handleBookCachedPicks(waId)
   }
 
@@ -354,23 +349,23 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
 
   // 5-Option Menu
   if (text === '1') {
-    setSession(waId, { step: 'idle', lastCommand: '1', failCount: 0 })
+    await setSession(waId, { step: 'idle', lastCommand: '1', failCount: 0 })
     return handleTodayPicks(waId)
   }
   if (text === '2') {
-    setSession(waId, { step: 'awaiting_build_prompt', lastCommand: '2' })
+    await setSession(waId, { step: 'awaiting_build_prompt', lastCommand: '2' })
     return '⚡ *Build a Slip*\n\nTell me your odds & markets (e.g. *"5 odds over 1.5"*, *"10 odds corners & 1X2"*).\n\n_Reply *0* or *menu* to return._'
   }
   if (text === '3') {
-    setSession(waId, { step: 'awaiting_rollover_odds', lastCommand: '3' })
+    await setSession(waId, { step: 'awaiting_rollover_odds', lastCommand: '3' })
     return `📈 *Daily Rollover*\n\nEnter your Rollover target odds _(e.g. *2*, *3*, *5*)_:\nTrack your rollover on the web: ${WEB_ROUTES.rollover}\n\n_Reply *0* or *menu* to return._`
   }
   if (text === '4') {
-    setSession(waId, { step: 'awaiting_audit_code', lastCommand: '4' })
+    await setSession(waId, { step: 'awaiting_audit_code', lastCommand: '4' })
     return '🔍 *Check or Edit a Code*\n\nReply with your SportyBet booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* or *menu* to return._'
   }
   if (text === '5') {
-    setSession(waId, { step: 'idle', lastCommand: '5', failCount: 0 })
+    await setSession(waId, { step: 'idle', lastCommand: '5', failCount: 0 })
     return buildOpenWebAppMessage()
   }
 
@@ -379,7 +374,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   const isRolloverAsk = /\brollover\b/i.test(text)
 
   if (res?.slip?.picks?.length) {
-    setSession(waId, { step: 'idle', lastPicks: res.slip.picks, failCount: 0 })
+    await setSession(waId, { step: 'idle', lastPicks: res.slip.picks, failCount: 0 })
     let out = formatAnalystSlipResponse(res, isRolloverAsk ? '📈 DAILY ROLLOVER' : '🤖 AI ANALYST SLIP', false)
     if (isRolloverAsk) out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
     else if (detailedLink) out += `\n\n${detailedLink.label}: ${detailedLink.url}`
@@ -390,12 +385,12 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (isFailure) {
     const nextFails = (session.failCount || 0) + 1
     if (nextFails >= 2) {
-      setSession(waId, { step: 'idle', failCount: 0 })
+      await setSession(waId, { step: 'idle', failCount: 0 })
       return buildSmootherExperienceMessage(text, session.lastCommand || '')
     }
-    setSession(waId, { step: 'idle', failCount: nextFails })
+    await setSession(waId, { step: 'idle', failCount: nextFails })
   } else {
-    setSession(waId, { step: 'idle', failCount: 0 })
+    await setSession(waId, { step: 'idle', failCount: 0 })
   }
 
   let out = formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)

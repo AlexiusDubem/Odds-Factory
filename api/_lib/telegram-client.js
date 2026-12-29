@@ -5,6 +5,7 @@
 
 import { loadAdminApp } from './firebase-admin-app.js'
 import { isAllowedSportyMarketId } from './allowed-markets.js'
+import { loadBookingCache, saveBookingCache } from './bot-state-store.js'
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org'
 const BOOK_CACHE_TTL_MS = 15 * 60 * 1000
@@ -135,28 +136,12 @@ export function truncateTelegram(text = '', maxLen = 3900) {
   return `${s.slice(0, maxLen - 24)}\n\n<i>…truncated for Telegram</i>`
 }
 
-export function cacheSelectionsForBooking(selections = []) {
-  const now = Date.now()
-  for (const [k, v] of bookCache.entries()) {
-    if (now - v.ts > BOOK_CACHE_TTL_MS) bookCache.delete(k)
-  }
-  if (bookCache.size >= 120) {
-    const oldestKey = bookCache.keys().next().value
-    if (oldestKey) bookCache.delete(oldestKey)
-  }
-  const id = Math.random().toString(36).slice(2, 8)
-  bookCache.set(id, { ts: now, selections })
-  return id
+export async function cacheSelectionsForBooking(selections = []) {
+  return saveBookingCache(selections, { ttlMs: BOOK_CACHE_TTL_MS })
 }
 
-export function getCachedSelections(id = '') {
-  const entry = bookCache.get(String(id || ''))
-  if (!entry) return null
-  if (Date.now() - entry.ts > BOOK_CACHE_TTL_MS) {
-    bookCache.delete(id)
-    return null
-  }
-  return entry.selections
+export async function getCachedSelections(id = '') {
+  return loadBookingCache(id)
 }
 
 export async function invokeLocalHandler(handlerFn, { method = 'GET', query = {}, body = {}, headers = {} } = {}) {
