@@ -1855,6 +1855,13 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
       if (oLower.includes('home or draw') || oLower === '1x') ofiProb = ofiProbs.dc1X
       else if (oLower.includes('draw or away') || oLower === 'x2') ofiProb = ofiProbs.dcX2
       else if (oLower.includes('home or away') || oLower === '12') ofiProb = ofiProbs.dc12
+    } else if (mId === '11') {
+      const denom = (ofiProbs.homeWin || 0) + (ofiProbs.awayWin || 0)
+      if (denom > 0) {
+        ofiProb = (oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase()))
+          ? ofiProbs.homeWin / denom
+          : ofiProbs.awayWin / denom
+      }
     } else if (mId === '18') {
       const isUnder = oLower.includes('under') || oLower === 'u'
       let overOfi = null
@@ -1965,10 +1972,17 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   )
   const edge = Number((blendedProb - fairImplied).toFixed(4))
 
+  const isDnb = mId === '11'
+  const drawRefundProb = isDnb
+    ? Number(Math.max(0, Math.min(1, ofiProbs?.draw ?? p.draw ?? 0)).toFixed(4))
+    : null
+
   return {
     rawOfiProb,
     optaProb: Number(blendedProb.toFixed(4)),
     blendedProb: Number(blendedProb.toFixed(4)),
+    drawRefundProb,
+    settlementRule: isDnb ? 'Draw = Refund (stake returned)' : null,
     edge,
     hasOptaEdge: !underdogBlocked && edge >= -0.025 && blendedProb >= 0.52,
     underdogBlocked,
@@ -2501,8 +2515,8 @@ export function scoreSportyOutcomeWithOpta(
     formattedPickLabel = `${team} ${kind} ${oDesc}`
   } else if (mIdStr === '16' || mIdStr === '14' || mIdStr === '11' || mIdStr === '12' || mIdStr === '13') {
     modelType = 'handicap_play'
-    badgeLabel = mIdStr === '11' ? 'Draw No Bet' : mIdStr === '16' ? 'Asian Handicap' : 'Handicap'
-    formattedPickLabel = mIdStr === '11' ? `${oDesc} (DNB)` : `${mDesc}: ${oDesc}`
+    badgeLabel = mIdStr === '11' ? 'Draw No Bet (Draw = Refund)' : mIdStr === '16' ? 'Asian Handicap' : 'Handicap'
+    formattedPickLabel = mIdStr === '11' ? `${oDesc} (DNB · Draw = Refund)` : `${mDesc}: ${oDesc}`
   } else if (mIdStr === '47') {
     modelType = 'value_play'
     badgeLabel = 'HT / FT'
