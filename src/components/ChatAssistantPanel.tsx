@@ -177,45 +177,49 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
     setInput('')
     setIsSending(true)
 
-    const endpoints = import.meta.env.PROD
-      ? ['/api/chat']
-      : ['/api/local/chat', '/api/chat', 'http://localhost:3001/chat']
+    try {
+      const endpoints = import.meta.env.PROD
+        ? ['/api/chat']
+        : ['/api/local/chat', '/api/chat', 'http://localhost:3001/chat']
 
-    let data: any = null
-    for (const ep of endpoints) {
-      try {
-        const res = await fetch(ep, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: trimmed,
-            history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
-            currentPicks: latestSlipPicks,
-          }),
-        })
-        if (res.ok) {
-          const json = await res.json()
-          if (json && json.success) {
-            data = json
-            break
+      let data: any = null
+      for (const ep of endpoints) {
+        try {
+          const res = await fetch(ep, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: trimmed,
+              history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+              currentPicks: latestSlipPicks,
+            }),
+            signal: AbortSignal.timeout(45000),
+          })
+          if (res.ok) {
+            const json = await res.json()
+            if (json && json.success) {
+              data = json
+              break
+            }
           }
+        } catch {
+          // try next
         }
-      } catch {
-        // try next
       }
-    }
 
-    const botMsg: ChatMessage = {
-      id: `a-${Date.now()}`,
-      role: 'assistant',
-      mode: data?.mode || 'qa',
-      text:
-        data?.reply ||
-        'Could not reach the Odds Factory chat service right now. Please try again in a moment.',
-      slip: data?.slip || null,
+      const botMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        mode: data?.mode || 'qa',
+        text:
+          data?.reply ||
+          'Could not reach the Odds Factory chat service right now (request timed out or network error). Please try again.',
+        slip: data?.slip || null,
+      }
+      setMessages((prev) => [...prev, botMsg])
+    } finally {
+      setIsSending(false)
     }
-    setMessages((prev) => [...prev, botMsg])
-    setIsSending(false)
   }
 
   const handleRemovePick = (msgId: string, pickId: string) => {

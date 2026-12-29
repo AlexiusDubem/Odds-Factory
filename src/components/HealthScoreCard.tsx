@@ -51,9 +51,9 @@ export function HealthScoreCard({ health }: Props) {
         </div>
 
         <div className="p-2.5 rounded-xl bg-[#fbfcf9] border border-[#e4e9e3]">
-          <span className="text-[10px] font-mono uppercase text-[#84918a] block">Data Back</span>
+          <span className="text-[10px] font-mono uppercase text-[#84918a] block">Data Coverage</span>
           <b className="text-sm font-mono font-extrabold text-emerald-700 mt-0.5 block">
-            {health.confidenceScore}%
+            {health.dataCoveragePct ?? health.confidenceScore}%
           </b>
         </div>
 

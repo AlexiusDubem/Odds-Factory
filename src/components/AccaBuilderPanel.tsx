@@ -156,6 +156,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [failedBookingLegIndices, setFailedBookingLegIndices] = useState<number[]>([])
   const [shareUrl, setShareUrl] = useState<string | null>(null)
   const [showCodeModal, setShowCodeModal] = useState(false)
+  const [showHighRiskWarning, setShowHighRiskWarning] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
   const [copiedSummary, setCopiedSummary] = useState(false)
 
@@ -859,7 +860,21 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setShareUrl(null)
   }
 
-  // ── SportyBet Booking Code API ────────────────────────────────────────────
+  // ── SportyBet Booking Code API (with High-Risk Confirmation Warning) ──────
+  const isHighRiskSlip =
+    combinedOdds >= 15 ||
+    chosenPicks.length >= 8 ||
+    (survivalProbability !== null && survivalProbability < 15)
+
+  const handleRequestBookCode = () => {
+    if (chosenPicks.length === 0) return
+    if (isHighRiskSlip) {
+      setShowHighRiskWarning(true)
+      return
+    }
+    void handleGenerateRealBookingCode()
+  }
+
   const handleGenerateRealBookingCode = async () => {
     if (chosenPicks.length === 0) return
     setIsBooking(true)
@@ -1653,7 +1668,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
                 <button
                   type="button"
-                  onClick={handleGenerateRealBookingCode}
+                  onClick={handleRequestBookCode}
                   disabled={isBooking || chosenPicks.length === 0}
                   className="px-4 py-1.5 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
@@ -1923,6 +1938,55 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             </div>
           </div>
         </section>
+      )}
+
+      {/* ── High-Risk Slip Confirmation Warning Modal ─────────────────────── */}
+      {showHighRiskWarning && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={() => setShowHighRiskWarning(false)}
+        >
+          <div
+            className="max-w-md w-full p-5 space-y-4 bg-white border border-amber-300 rounded-2xl shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <UiIcon name="warning" size={18} />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-zinc-900 m-0">High-Risk Accumulator Warning</h3>
+                <p className="text-xs text-zinc-600 m-0 leading-relaxed">
+                  This slip has <b>{chosenPicks.length} legs</b> at <b>@{combinedOdds.toFixed(2)}x</b> combined odds.
+                  Estimated chance that <b>all legs win</b>:{' '}
+                  <b>{survivalProbability !== null ? `${survivalProbability}%` : 'not rated'}</b>.
+                  Every leg must win for the slip to pay out.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowHighRiskWarning(false)}
+                className="px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold text-xs cursor-pointer"
+              >
+                Cancel &amp; Trim Legs
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHighRiskWarning(false)
+                  void handleGenerateRealBookingCode()
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs cursor-pointer"
+              >
+                Book Anyway
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ── SportyBet Booking Code Modal ──────────────────────────────────── */}

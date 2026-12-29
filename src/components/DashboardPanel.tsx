@@ -125,7 +125,7 @@ export const DashboardPanel = ({ }: Props) => {
       {/* ── Quick Action Workspace Strip ─────────────────────────────────── */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
         {[
-          { to: '/builder', icon: 'picks' as const, title: 'Model Picks', desc: 'Build slips from 6 allowed markets' },
+          { to: '/build', icon: 'picks' as const, title: 'Model Picks', desc: 'Build slips across all 14 football markets' },
           { to: '/rollover', icon: 'rollover' as const, title: 'Daily Rollover', desc: 'Compounding picks with direct SportyBet open' },
           { to: '/audit', icon: 'audit' as const, title: 'Audit Slip', desc: 'Check any code with OFI + live news scraper' },
         ].map((item) => (

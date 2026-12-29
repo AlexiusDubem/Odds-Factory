@@ -1505,15 +1505,32 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               <span>Building Day {rolloverState.currentDay}…</span>
             </div>
           ) : feedMessage ? (
-            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2.5">
               <p className="m-0 font-semibold">{feedMessage}</p>
-              <button
-                type="button"
-                onClick={() => setShowSetupForm(true)}
-                className="px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold text-[11px] cursor-pointer"
-              >
-                Adjust Filters
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {rolloverState && !rolloverState.config.preferredMarkets.includes('ALL') && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextCfg = { ...rolloverState.config, preferredMarkets: ['ALL'] }
+                      const nextState = { ...rolloverState, config: nextCfg }
+                      setPreferredMarkets(['ALL'])
+                      await persistState(nextState)
+                      await fetchTodayRolloverPicks(nextCfg, nextState)
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#183b2d] text-[#dfff46] font-bold text-[11px] cursor-pointer"
+                  >
+                    Widen to All Markets &amp; Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowSetupForm(true)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  Adjust Filters
+                </button>
+              </div>
             </div>
           ) : (
             <>

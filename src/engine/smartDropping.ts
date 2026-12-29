@@ -28,6 +28,7 @@ export interface SlipHealth {
   riskScore: number
   stabilityScore: number
   confidenceScore: number
+  dataCoveragePct?: number
   valueScore: number
   overallScore: number
 }
@@ -41,31 +42,40 @@ export function normalizeProbability(prob: number | undefined | null, fallback =
 // ─── Health calculator ──────────────────────────────────────────────────────
 
 export function calculateSlipHealth(legs: SlipLeg[], combinedOdds: number): SlipHealth {
-  if (legs.length === 0) return { riskScore: 0, stabilityScore: 0, confidenceScore: 0, valueScore: 0, overallScore: 0 }
+  if (legs.length === 0) return { riskScore: 0, stabilityScore: 0, confidenceScore: 0, dataCoveragePct: 0, valueScore: 0, overallScore: 0 }
 
-  const combinedProb = legs.reduce((acc, leg) => acc * normalizeProbability(leg.probability, 0.65), 1)
+  const ratedLegs = legs.filter((l) => typeof l.probability === 'number' && Number.isFinite(l.probability) && l.probability > 0)
+  const combinedProb = ratedLegs.length === legs.length
+    ? legs.reduce((acc, leg) => acc * normalizeProbability(leg.probability, 0.5), 1)
+    : legs.reduce((acc, leg) => acc * (leg.odds > 1 ? 1 / leg.odds : 0.5), 1)
 
   let risk = (1 - combinedProb) * 100
   if (combinedOdds > 50) risk = Math.min(99, risk + 5)
 
-  const avgTier    = legs.reduce((acc, leg) => acc + (leg.tier || 2), 0) / legs.length
-  const confidence = (avgTier / 3) * 100
+  // Real data coverage: percentage of legs backed by OFI/match data
+  const backedCount = legs.filter((l) => Boolean(l.hasOptaData)).length
+  const dataCoveragePct = Math.round((backedCount / legs.length) * 100)
+  const confidence = dataCoveragePct
 
-  const avgEv = legs.reduce((acc, leg) => {
-    const prob = leg.probability || 0.5
-    const singleLegOdds = Math.min(leg.odds || 2.0, 15.0)
-    return acc + ((prob * singleLegOdds) - 1)
-  }, 0) / legs.length
+  const backedLegs = legs.filter((l) => Boolean(l.hasOptaData) && typeof l.probability === 'number' && l.odds > 1)
+  const avgEv = backedLegs.length > 0
+    ? backedLegs.reduce((acc, leg) => {
+        const prob = normalizeProbability(leg.probability, 0.5)
+        const singleLegOdds = Math.min(leg.odds || 2.0, 15.0)
+        return acc + ((prob * singleLegOdds) - 1)
+      }, 0) / backedLegs.length
+    : 0
 
   const value = Math.max(0, Math.min(100, 50 + (avgEv * 100)))
-  const stability = Math.max(0, 100 - (legs.length * 5) + (confidence * 0.2))
+  const stability = Math.max(0, Math.min(100, 100 - (legs.length * 5) + (confidence * 0.2)))
 
   return {
-    riskScore:      Math.round(risk),
+    riskScore: Math.round(risk),
     stabilityScore: Math.round(stability),
-    confidenceScore: Math.round(confidence),
-    valueScore:     Math.round(value),
-    overallScore:   Math.round((stability * 0.4) + (confidence * 0.3) + (value * 0.3) - (risk > 90 ? 10 : 0))
+    confidenceScore: dataCoveragePct,
+    dataCoveragePct,
+    valueScore: Math.round(value),
+    overallScore: Math.max(0, Math.min(100, Math.round((stability * 0.4) + (confidence * 0.3) + (value * 0.3) - (risk > 90 ? 10 : 0)))),
   }
 }
 
