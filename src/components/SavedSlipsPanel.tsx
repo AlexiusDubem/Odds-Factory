@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { collection, query, orderBy, onSnapshot, doc, deleteDoc, writeBatch } from 'firebase/firestore'
+import { onAuthStateChanged } from 'firebase/auth'
 import { db, auth } from '../config/firebase'
 import type { Slip } from '../types'
 import { UiIcon } from './ui/PremiumPrimitives'
+import { deduplicateSlips, formatSlipDate } from '../utils/slipHistory'
 
 export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => void }) {
   const [savedSlips, setSavedSlips] = useState<Slip[]>([])
@@ -18,31 +20,50 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
   const longPressTriggeredRef = useRef(false)
 
   useEffect(() => {
-    if (!auth.currentUser) {
-      setLoading(false)
-      return
+    let unsubSlips: (() => void) | null = null
+
+    const subscribeForUser = (uid: string) => {
+      if (unsubSlips) {
+        unsubSlips()
+        unsubSlips = null
+      }
+      const slipsRef = collection(db, 'users', uid, 'slips')
+      const q = query(slipsRef, orderBy('createdAt', 'desc'))
+
+      unsubSlips = onSnapshot(
+        q,
+        (snapshot) => {
+          const slipsData: Slip[] = []
+          snapshot.forEach((d) => {
+            slipsData.push({ id: d.id, ...d.data() } as Slip)
+          })
+          setSavedSlips(deduplicateSlips(slipsData))
+          setLoading(false)
+        },
+        (error) => {
+          console.error('Error fetching slips:', error)
+          setLoading(false)
+        }
+      )
     }
 
-    const slipsRef = collection(db, 'users', auth.currentUser.uid, 'slips')
-    const q = query(slipsRef, orderBy('createdAt', 'desc'))
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const slipsData: Slip[] = []
-        snapshot.forEach((d) => {
-          slipsData.push({ id: d.id, ...d.data() } as Slip)
-        })
-        setSavedSlips(slipsData)
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+      if (!currentUser) {
+        if (unsubSlips) {
+          unsubSlips()
+          unsubSlips = null
+        }
+        setSavedSlips([])
         setLoading(false)
-      },
-      (error) => {
-        console.error('Error fetching slips:', error)
-        setLoading(false)
+        return
       }
-    )
+      subscribeForUser(currentUser.uid)
+    })
 
-    return () => unsubscribe()
+    return () => {
+      unsubAuth()
+      if (unsubSlips) unsubSlips()
+    }
   }, [])
 
   const toggleExpand = (slipId: string) => {
@@ -146,21 +167,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
     }).catch(() => {})
   }
 
-  const formatDate = (isoString?: string) => {
-    if (!isoString) return 'Recent'
-    try {
-      const d = new Date(isoString)
-      return d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    } catch {
-      return isoString
-    }
-  }
+  const formatDate = (raw?: unknown) => formatSlipDate(raw)
 
   const getModeBadge = (mode?: string) => {
     switch (mode) {

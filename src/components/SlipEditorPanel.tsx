@@ -12,7 +12,8 @@ import { WeakLinkDetector } from './WeakLinkDetector'
 import type { EditResult } from '../engine/slipEditor'
 import { analyzeSmartDrops, calculateSlipHealth, evaluateLegsWithOpta, type SmartDropResult } from '../engine/smartDropping'
 import { auth, db } from '../config/firebase'
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
+import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore'
+import { buildSlipDocId, buildSlipFingerprint } from '../utils/slipHistory'
 import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -468,14 +469,21 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
       if (auth.currentUser) {
         try {
           const slipsRef = collection(db, 'users', auth.currentUser.uid, 'slips')
-          await addDoc(slipsRef, {
-            name: auditedSlip.name,
-            combinedOdds: auditedSlip.combinedOdds,
-            survivalProbability: auditedSlip.survivalProbability,
-            legs: finalLegs,
-            status: 'active',
-            createdAt: serverTimestamp()
-          })
+          const slipDocId = buildSlipDocId({ name: auditedSlip.name, combinedOdds: auditedSlip.combinedOdds, legs: finalLegs })
+          await setDoc(
+            doc(slipsRef, slipDocId),
+            {
+              name: auditedSlip.name,
+              combinedOdds: auditedSlip.combinedOdds,
+              survivalProbability: auditedSlip.survivalProbability,
+              legs: finalLegs,
+              fingerprint: buildSlipFingerprint({ name: auditedSlip.name, combinedOdds: auditedSlip.combinedOdds, legs: finalLegs }),
+              status: 'active',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          )
 
           const globalMatchesRef = collection(db, 'processed_matches')
           for (const leg of finalLegs) {
@@ -514,14 +522,21 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     setIsSaving(true)
     try {
       const slipsRef = collection(db, 'users', auth.currentUser.uid, 'slips')
-      await addDoc(slipsRef, {
-        name: selectedSlip.name,
-        combinedOdds: selectedSlip.combinedOdds,
-        survivalProbability: selectedSlip.survivalProbability,
-        legs: selectedSlip.legs,
-        createdAt: serverTimestamp(),
-        status: 'active'
-      })
+      const slipDocId = buildSlipDocId(selectedSlip)
+      await setDoc(
+        doc(slipsRef, slipDocId),
+        {
+          name: selectedSlip.name,
+          combinedOdds: selectedSlip.combinedOdds,
+          survivalProbability: selectedSlip.survivalProbability,
+          legs: selectedSlip.legs,
+          fingerprint: buildSlipFingerprint(selectedSlip),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          status: 'active',
+        },
+        { merge: true }
+      )
       toast('success', 'Slip Saved!', 'Check My Slips to view it anytime.')
     } catch (err: any) {
       console.error('Save error:', err)
