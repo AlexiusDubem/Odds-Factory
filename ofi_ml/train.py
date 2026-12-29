@@ -334,7 +334,9 @@ def predict_from_bundle(
         match_date=match_date,
         home_elo_adv=home_elo_adv,
     )
-    vec = np.asarray([vec_list], dtype=np.float64)
+    n_expected = int(getattr(bundle["scaler"], "n_features_in_", len(vec_list)))
+    vec_trimmed = vec_list[:n_expected]
+    vec = np.asarray([vec_trimmed], dtype=np.float64)
     vec_s = bundle["scaler"].transform(vec)
     is_lr_only = bundle.get("model_type") == "logistic_only" or bundle.get("gb_1x2") is None
 

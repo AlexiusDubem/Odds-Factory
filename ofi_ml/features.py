@@ -39,6 +39,8 @@ FEATURE_NAMES = [
     "away_form_pts",     # rolling points/game (0..3)
     "league_avg_goals",  # competition average goals/game
     "rest_diff",         # clamped rest advantage (days)
+    "venue_elo_diff",    # (home_venue_elo + home_adv - away_venue_elo) / 400
+    "gd_elo_diff",       # (home_gd_elo + home_adv - away_gd_elo) / 400
 ]
 
 HOME_ELO_ADV = 55.0
@@ -116,6 +118,14 @@ def build_feature_vector_from_profiles(
     a_rest = compute_rest_days(ac.get("last_date"), match_date)
     rest_diff = max(-6.0, min(6.0, h_rest - a_rest))
 
+    h_venue_elo = float(hc["elo_home"]) if hc.get("elo_home") is not None else h_elo
+    a_venue_elo = float(ac["elo_away"]) if ac.get("elo_away") is not None else a_elo
+    venue_elo_diff = (h_venue_elo + home_elo_adv - a_venue_elo) / 400.0
+
+    h_gd_elo = float(hc["elo_gd"]) if hc.get("elo_gd") is not None else h_elo
+    a_gd_elo = float(ac["elo_gd"]) if ac.get("elo_gd") is not None else a_elo
+    gd_elo_diff = (h_gd_elo + home_elo_adv - a_gd_elo) / 400.0
+
     vec = [
         elo_diff,
         elo_sum,
@@ -135,6 +145,8 @@ def build_feature_vector_from_profiles(
         a_pts,
         lg,
         rest_diff,
+        venue_elo_diff,
+        gd_elo_diff,
     ]
 
     meta = {
@@ -162,6 +174,9 @@ class ChronologicalStateTracker:
         self.k_factor = k_factor
         self.home_elo_adv = home_elo_adv
         self.elo: Dict[str, float] = defaultdict(lambda: 1500.0)
+        self.elo_home: Dict[str, float] = defaultdict(lambda: 1500.0)
+        self.elo_away: Dict[str, float] = defaultdict(lambda: 1500.0)
+        self.elo_gd: Dict[str, float] = defaultdict(lambda: 1500.0)
         self.team_display: Dict[str, str] = {}
         self.team_country: Dict[str, str] = {}
         self.matches_played: Dict[str, int] = defaultdict(int)
@@ -189,6 +204,9 @@ class ChronologicalStateTracker:
     def _team_profile_snapshot(self, team_key: str, default_pts: float) -> Dict[str, Any]:
         return {
             "elo": self.elo[team_key],
+            "elo_home": self.elo_home[team_key],
+            "elo_away": self.elo_away[team_key],
+            "elo_gd": self.elo_gd[team_key],
             "n": self.matches_played[team_key],
             "n_roll": len(self.gf_hist[team_key]),
             "gf": self._mean(self.gf_hist[team_key], 0.0) if self.gf_hist[team_key] else None,
@@ -256,6 +274,23 @@ class ChronologicalStateTracker:
         self.elo[hk] = max(1100.0, min(2250.0, h_elo + delta))
         self.elo[ak] = max(1100.0, min(2250.0, a_elo - delta))
 
+        # Venue-split Elo (home-only vs away-only rating)
+        hv_elo = self.elo_home[hk]
+        av_elo = self.elo_away[ak]
+        exp_v = 1.0 / (1.0 + math.pow(10.0, -(hv_elo + self.home_elo_adv - av_elo) / 400.0))
+        delta_v = 20.0 * (actual_h - exp_v)
+        self.elo_home[hk] = max(1100.0, min(2250.0, hv_elo + delta_v))
+        self.elo_away[ak] = max(1100.0, min(2250.0, av_elo - delta_v))
+
+        # Goal-difference weighted Elo
+        hgd_elo = self.elo_gd[hk]
+        agd_elo = self.elo_gd[ak]
+        exp_gd = 1.0 / (1.0 + math.pow(10.0, -(hgd_elo + self.home_elo_adv - agd_elo) / 400.0))
+        gd_mult = math.log(abs(fthg - ftag) + 1.0) + 1.0
+        delta_gd = 24.0 * gd_mult * (actual_h - exp_gd)
+        self.elo_gd[hk] = max(1100.0, min(2250.0, hgd_elo + delta_gd))
+        self.elo_gd[ak] = max(1100.0, min(2250.0, agd_elo - delta_gd))
+
         self.matches_played[hk] += 1
         self.matches_played[ak] += 1
         self.gf_hist[hk].append(float(fthg))
@@ -295,6 +330,9 @@ class ChronologicalStateTracker:
                 "name": self.team_display.get(k, k),
                 "country": self.team_country.get(k, ""),
                 "elo": round(self.elo[k], 3),
+                "elo_home": round(self.elo_home[k], 3),
+                "elo_away": round(self.elo_away[k], 3),
+                "elo_gd": round(self.elo_gd[k], 3),
                 "n": int(n),
                 "n_roll": int(len(self.gf_hist[k])),
                 "gf": round(self._mean(self.gf_hist[k], 1.3), 6),

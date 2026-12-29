@@ -1,0 +1,52 @@
+{
+  "evaluated_at": "2026-12-30T00:15:00Z",
+  "split": {
+    "train_end_exclusive": "2024-07-01",
+    "val_start": "2024-07-01",
+    "val_end": "2025-10-17",
+    "train_matches": 68505,
+    "val_matches": 15760,
+    "note": "Strictly on older validation data (<= 2025-10-17) so post-cutoff holdout remains untouched."
+  },
+  "baseline": {
+    "name": "logistic_only_18_features",
+    "logloss": 1.02897,
+    "brier": 0.61745,
+    "ece": 0.01302
+  },
+  "experiments": [
+    {
+      "name": "dixon_coles_score_matrix",
+      "logloss": 1.23891,
+      "brier": 0.75854,
+      "ece": 0.20270,
+      "delta_logloss": 0.20994,
+      "delta_brier": 0.14110,
+      "delta_ece": 0.18967,
+      "adopted": false,
+      "reason": "Significantly worse log loss, Brier, and calibration than baseline."
+    },
+    {
+      "name": "team_ratings_venue_and_gd_elo",
+      "logloss": 1.02871,
+      "brier": 0.61731,
+      "ece": 0.00946,
+      "delta_logloss": -0.00026,
+      "delta_brier": -0.00014,
+      "delta_ece": -0.00356,
+      "adopted": true,
+      "reason": "Improved all three metrics (log loss, Brier, and calibration ECE) with zero closing-odds leakage; added with Python/Node parity."
+    },
+    {
+      "name": "rolling_shots_and_sot",
+      "logloss": 1.02698,
+      "brier": 0.61585,
+      "ece": 0.01738,
+      "delta_logloss": -0.00199,
+      "delta_brier": -0.00159,
+      "delta_ece": 0.00436,
+      "adopted": false,
+      "reason": "Worsened calibration ECE (+0.00436); rejected under strict calibration gate."
+    }
+  ]
+}

@@ -165,6 +165,14 @@ export function buildFeatureVectorFromProfiles(hc = null, ac = null, lgGoals = 2
   const aRest = computeRestDays(a.last_date, matchDate)
   const restDiff = Math.max(-6.0, Math.min(6.0, hRest - aRest))
 
+  const hVenueElo = h.elo_home != null ? Number(h.elo_home) : hElo
+  const aVenueElo = a.elo_away != null ? Number(a.elo_away) : aElo
+  const venueEloDiff = (hVenueElo + homeEloAdv - aVenueElo) / 400.0
+
+  const hGdElo = h.elo_gd != null ? Number(h.elo_gd) : hElo
+  const aGdElo = a.elo_gd != null ? Number(a.elo_gd) : aElo
+  const gdEloDiff = (hGdElo + homeEloAdv - aGdElo) / 400.0
+
   const vec = [
     eloDiff,
     eloSum,
@@ -184,6 +192,8 @@ export function buildFeatureVectorFromProfiles(hc = null, ac = null, lgGoals = 2
     aPts,
     lg,
     restDiff,
+    venueEloDiff,
+    gdEloDiff,
   ]
 
   return {
@@ -265,7 +275,9 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
 
   const mean = weights.scaler.mean || []
   const scale = weights.scaler.scale || []
-  const scaled = vec.map((v, i) => (v - (mean[i] || 0)) / (scale[i] || 1))
+  const nFeatures = mean.length || vec.length
+  const vecUsed = vec.slice(0, nFeatures)
+  const scaled = vecUsed.map((v, i) => (v - (mean[i] || 0)) / (scale[i] || 1))
 
   const m1x2 = weights.models.res_1x2
   const logits1x2 = m1x2.weights.map((row, idx) => dot(row, scaled) + (m1x2.bias[idx] || 0))
@@ -294,7 +306,7 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
     expectedTotalGoals: Number((meta.expHomeGoals + meta.expAwayGoals).toFixed(2)),
     projectedCorners: Number((meta.homeCorners + meta.awayCorners).toFixed(1)),
     projectedCards: Number((meta.homeCards + meta.awayCards).toFixed(1)),
-    features: vec,
+    features: vecUsed,
     probs: {
       homeWin: Number(pH.toFixed(6)),
       draw: Number(pD.toFixed(6)),
