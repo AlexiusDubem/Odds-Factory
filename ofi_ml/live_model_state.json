@@ -1,0 +1,12 @@
+{
+  "version": "ofi-v2.lr-only.cand-20251017",
+  "model_type": "logistic_only",
+  "train_end_date": "2025-10-17",
+  "feature_count": 18,
+  "promoted_at": "2026-12-29T16:02:37Z",
+  "promotion_type": "manual",
+  "promotion_reason": "model parity, not better performance",
+  "weights_path": "api/_lib/ofi_model_weights.json",
+  "profiles_path": "api/_lib/ofi_live_profiles.json",
+  "rollback_command": "git checkout HEAD~1 -- api/_lib/ofi_model_weights.json api/_lib/ofi_live_profiles.json ofi_ml/live_model_state.json && git commit -m \"revert(ml): rollback OFI model weights\" && git push origin main"
+}
