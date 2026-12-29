@@ -39,7 +39,7 @@ export async function analyzeWithOFIAndScraper(homeTeam = '', awayTeam = '', lea
   const allowFirecrawl = options.allowFirecrawl !== false
 
   const [ofi, webScrape, firecrawl] = await Promise.all([
-    Promise.resolve(predictFixtureWithOFI(h, a, league, options.stats || {})),
+    Promise.resolve(predictFixtureWithOFI(h, a, league, { matchDate: options.matchDate || '' })),
     scrapePreMatchStatsFromWeb(h, a, league, { timeoutMs, allowFirecrawl: false }).catch(() => ({
       hasScrapedData: false,
       source: 'none',

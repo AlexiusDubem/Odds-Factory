@@ -23,19 +23,26 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
 from sklearn.preprocessing import StandardScaler
 
 from .data_loader import DB_PATH, init_db, load_matches_chronological, sync_historical_warehouse
-from .features import FEATURE_NAMES, ChronologicalStateTracker
+from .features import (
+    FEATURE_NAMES,
+    HOME_ELO_ADV,
+    ChronologicalStateTracker,
+    build_feature_vector_from_profiles,
+    normalize_team,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 ARTIFACTS_DIR = BASE_DIR / "artifacts"
 CANDIDATES_DIR = ARTIFACTS_DIR / "candidates"
 CHAMPION_PKL = ARTIFACTS_DIR / "ofi_champion.pkl"
 NODE_EXPORT_PATH = BASE_DIR.parent / "api" / "_lib" / "ofi_model_weights.json"
+LIVE_PROFILES_PATH = BASE_DIR.parent / "api" / "_lib" / "ofi_live_profiles.json"
+MODEL_TYPE = "logistic_only"
 
 
 def compute_binary_ece(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 10) -> float:
@@ -221,6 +228,26 @@ def resolve_chronological_split(
     )
 
 
+def _predict_1x2_probs(bundle: Dict[str, Any], X: np.ndarray, X_scaled: np.ndarray) -> np.ndarray:
+    """Predict 1X2 probabilities using the bundle's exact architecture (logistic_only or legacy ensemble)."""
+    p_lr = bundle["lr_1x2"].predict_proba(X_scaled)
+    if bundle.get("model_type") == "logistic_only" or bundle.get("gb_1x2") is None:
+        probs = np.clip(p_lr, 1e-6, 1.0 - 1e-6)
+    else:
+        p_gb = bundle["gb_1x2"].predict_proba(X)
+        probs = np.clip(0.45 * p_lr + 0.55 * p_gb, 0.01, 0.98)
+    probs /= probs.sum(axis=1, keepdims=True)
+    return probs
+
+
+def _predict_binary_probs(head: Dict[str, Any], X: np.ndarray, X_scaled: np.ndarray, is_logistic_only: bool) -> np.ndarray:
+    p_lr = head["lr"].predict_proba(X_scaled)[:, 1]
+    if is_logistic_only or head.get("gb") is None:
+        return np.clip(p_lr, 1e-6, 1.0 - 1e-6)
+    p_gb = head["gb"].predict_proba(X)[:, 1]
+    return np.clip(0.45 * p_lr + 0.55 * p_gb, 0.01, 0.99)
+
+
 def evaluate_bundle_on_dataset(
     bundle: Dict[str, Any],
     X_test: np.ndarray,
@@ -232,11 +259,9 @@ def evaluate_bundle_on_dataset(
 
     scaler = bundle["scaler"]
     X_te_s = scaler.transform(X_test)
+    is_lr_only = bundle.get("model_type") == "logistic_only" or bundle.get("gb_1x2") is None
 
-    p_lr_1x2 = bundle["lr_1x2"].predict_proba(X_te_s)
-    p_gb_1x2 = bundle["gb_1x2"].predict_proba(X_test)
-    p1x2 = np.clip(0.45 * p_lr_1x2 + 0.55 * p_gb_1x2, 0.01, 0.98)
-    p1x2 /= p1x2.sum(axis=1, keepdims=True)
+    p1x2 = _predict_1x2_probs(bundle, X_test, X_te_s)
 
     y1x2 = labels_test["res_1x2"]
     acc_1x2 = float(accuracy_score(y1x2, np.argmax(p1x2, axis=1)))
@@ -259,12 +284,7 @@ def evaluate_bundle_on_dataset(
             continue
         head = heads[name]
         y_bin = labels_test[name]
-        p_bin = np.clip(
-            0.45 * head["lr"].predict_proba(X_te_s)[:, 1]
-            + 0.55 * head["gb"].predict_proba(X_test)[:, 1],
-            0.01,
-            0.99,
-        )
+        p_bin = _predict_binary_probs(head, X_test, X_te_s, is_lr_only)
         out[f"brier_{name}"] = round(float(brier_score_loss(y_bin, p_bin)), 5)
         out[f"logloss_{name}"] = round(float(log_loss(y_bin, p_bin, labels=[0, 1])), 5)
         out[f"ece_{name}"] = round(compute_binary_ece(y_bin, p_bin), 5)
@@ -274,17 +294,87 @@ def evaluate_bundle_on_dataset(
         if np.any(ht_mask):
             head = heads["ht_o05"]
             y_ht = labels_test["ht_o05"][ht_mask]
-            p_ht = np.clip(
-                0.45 * head["lr"].predict_proba(X_te_s[ht_mask])[:, 1]
-                + 0.55 * head["gb"].predict_proba(X_test[ht_mask])[:, 1],
-                0.01,
-                0.99,
-            )
+            p_ht = _predict_binary_probs(head, X_test[ht_mask], X_te_s[ht_mask], is_lr_only)
             out["brier_ht_o05"] = round(float(brier_score_loss(y_ht, p_ht)), 5)
             out["logloss_ht_o05"] = round(float(log_loss(y_ht, p_ht, labels=[0, 1])), 5)
             out["ece_ht_o05"] = round(compute_binary_ece(y_ht, p_ht), 5)
 
     return out
+
+
+def predict_from_bundle(
+    bundle: Dict[str, Any],
+    home_team: str,
+    away_team: str,
+    league_key: str = "GLOBAL",
+    match_date: str = "",
+    clubs_override: Optional[Dict[str, Any]] = None,
+    leagues_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Single Python inference function mirroring `api/_lib/ofi-runtime.js` exactly.
+    Uses `build_feature_vector_from_profiles` with identical rolling goals,
+    shrinkage, and rest days.
+    """
+    clubs = clubs_override if clubs_override is not None else bundle.get("tracker_clubs", {})
+    priors = leagues_override if leagues_override is not None else bundle.get("league_priors", {})
+
+    hk = normalize_team(home_team)
+    ak = normalize_team(away_team)
+    hc = clubs.get(hk)
+    ac = clubs.get(ak)
+    lk = str(league_key or "GLOBAL").strip()
+    lg_goals = float((priors.get(lk) or {}).get("avg_goals", 2.62))
+    home_elo_adv = float(bundle.get("home_elo_adv", HOME_ELO_ADV))
+
+    vec_list, meta = build_feature_vector_from_profiles(
+        hc=hc,
+        ac=ac,
+        lg_goals=lg_goals,
+        match_date=match_date,
+        home_elo_adv=home_elo_adv,
+    )
+    vec = np.asarray([vec_list], dtype=np.float64)
+    vec_s = bundle["scaler"].transform(vec)
+    is_lr_only = bundle.get("model_type") == "logistic_only" or bundle.get("gb_1x2") is None
+
+    p1x2 = _predict_1x2_probs(bundle, vec, vec_s)[0]
+    p_h, p_d, p_a = float(p1x2[0]), float(p1x2[1]), float(p1x2[2])
+
+    probs: Dict[str, Optional[float]] = {
+        "home_win": round(p_h, 6),
+        "draw": round(p_d, 6),
+        "away_win": round(p_a, 6),
+        "dc_1x": round(p_h + p_d, 6),
+        "dc_x2": round(p_d + p_a, 6),
+        "dc_12": round(p_h + p_a, 6),
+    }
+
+    for head_name, head in bundle.get("heads", {}).items():
+        p_val = float(_predict_binary_probs(head, vec, vec_s, is_lr_only)[0])
+        probs[head_name] = round(p_val, 6)
+
+    return {
+        "engine": "OFI",
+        "model_type": bundle.get("model_type", "legacy_ensemble"),
+        "version": bundle["version"],
+        "home_team": home_team,
+        "away_team": away_team,
+        "league": league_key,
+        "match_date": match_date,
+        "home_elo": meta["home_elo"],
+        "away_elo": meta["away_elo"],
+        "expected_goals_home": round(meta["exp_home_goals"], 2),
+        "expected_goals_away": round(meta["exp_away_goals"], 2),
+        "expected_total_goals": round(meta["exp_home_goals"] + meta["exp_away_goals"], 2),
+        "projected_corners": round(meta["home_corners"] + meta["away_corners"], 1),
+        "projected_cards": round(meta["home_cards"] + meta["away_cards"], 1),
+        "known_home": bool(hc),
+        "known_away": bool(ac),
+        "known_clubs_matched": bool(hc and ac),
+        "features": vec_list,
+        "probabilities": probs,
+    }
 
 
 def _train_binary_head(
@@ -300,27 +390,16 @@ def _train_binary_head(
     lr = LogisticRegression(C=0.45, max_iter=600)
     lr.fit(X_tr_s, y_train)
 
-    gb = HistGradientBoostingClassifier(
-        max_iter=140,
-        max_depth=4,
-        learning_rate=0.05,
-        min_samples_leaf=45,
-        random_state=42,
-    )
-    gb.fit(X_train, y_train)
-
-    p_lr = lr.predict_proba(X_te_s)[:, 1]
-    p_gb = gb.predict_proba(X_test)[:, 1]
-    p_ens = np.clip(0.45 * p_lr + 0.55 * p_gb, 0.01, 0.99)
+    p_lr = np.clip(lr.predict_proba(X_te_s)[:, 1], 1e-6, 1.0 - 1e-6)
 
     return {
         "lr": lr,
-        "gb": gb,
+        "gb": None,
         "weights": [round(float(w), 6) for w in lr.coef_[0]],
         "bias": round(float(lr.intercept_[0]), 6),
-        "brier": round(float(brier_score_loss(y_test, p_ens)), 5),
-        "logloss": round(float(log_loss(y_test, p_ens, labels=[0, 1])), 5),
-        "ece": round(compute_binary_ece(y_test, p_ens), 5),
+        "brier": round(float(brier_score_loss(y_test, p_lr)), 5),
+        "logloss": round(float(log_loss(y_test, p_lr, labels=[0, 1])), 5),
+        "ece": round(compute_binary_ece(y_test, p_lr), 5),
     }
 
 
@@ -375,18 +454,10 @@ def run_training(
     scaler.fit(X_train)
     X_tr_s = scaler.transform(X_train)
 
-    # 1) Multi-class 1X2 Outcome head
+    # 1) Multi-class 1X2 Outcome head (LogisticRegression — identical in Python & Node)
     y1x2_tr = labels["res_1x2"][train_mask]
     lr_1x2 = LogisticRegression(C=0.5, max_iter=700)
     lr_1x2.fit(X_tr_s, y1x2_tr)
-    gb_1x2 = HistGradientBoostingClassifier(
-        max_iter=160,
-        max_depth=4,
-        learning_rate=0.05,
-        min_samples_leaf=50,
-        random_state=42,
-    )
-    gb_1x2.fit(X_train, y1x2_tr)
 
     # 2) Binary Goal & BTTS specialist heads
     heads: Dict[str, Any] = {}
@@ -414,8 +485,13 @@ def run_training(
     trained_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     model_version = version or f"ofi-v1.{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
 
+    exported_clubs = tracker.export_club_profiles(min_matches=4)
+    exported_leagues = tracker.export_league_priors()
+
     candidate_bundle: Dict[str, Any] = {
         "version": model_version,
+        "model_type": MODEL_TYPE,
+        "home_elo_adv": HOME_ELO_ADV,
         "trained_at": trained_at,
         "train_start_date": train_start_date,
         "train_end_date": train_end_date,
@@ -424,10 +500,10 @@ def run_training(
         "feature_names": FEATURE_NAMES,
         "scaler": scaler,
         "lr_1x2": lr_1x2,
-        "gb_1x2": gb_1x2,
-        "heads": {k: {"lr": v["lr"], "gb": v["gb"]} for k, v in heads.items()},
-        "tracker_clubs": tracker.export_club_profiles(min_matches=4),
-        "league_priors": tracker.export_league_priors(),
+        "gb_1x2": None,
+        "heads": {k: {"lr": v["lr"], "gb": None} for k, v in heads.items()},
+        "tracker_clubs": exported_clubs,
+        "league_priors": exported_leagues,
     }
 
     eval_metrics = evaluate_bundle_on_dataset(candidate_bundle, X_test, labels_test)
@@ -457,6 +533,8 @@ def run_training(
 
     node_export = {
         "version": model_version,
+        "model_type": MODEL_TYPE,
+        "home_elo_adv": HOME_ELO_ADV,
         "trained_at": trained_at,
         "train_start_date": train_start_date,
         "train_end_date": train_end_date,
@@ -478,8 +556,8 @@ def run_training(
                 for k, v in heads.items()
             },
         },
-        "leagues": tracker.export_league_priors(),
-        "clubs": tracker.export_club_profiles(min_matches=5),
+        "leagues": exported_leagues,
+        "clubs": exported_clubs,
     }
     _atomic_write_text(candidate_node_path, json.dumps(node_export, separators=(",", ":")))
     _atomic_write_text(candidate_metrics_path, json.dumps(metrics, indent=2))

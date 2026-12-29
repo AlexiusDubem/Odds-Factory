@@ -1,9 +1,13 @@
 """
 OFI Feature Engineering — Strict Pre-Match Chronological State Engine.
 
-Computes Elo ratings, rolling home/away offensive & defensive strength, corner/card
-tempos, and league priors strictly BEFORE each match kickoff so zero future
-outcome leakage ever enters training features.
+Single source of truth for OFI pre-match features used identically by:
+  1. Python chronological training (`ofi_ml/train.py`)
+  2. Python FastAPI inference (`ofi_ml/server.py`)
+  3. Node serverless runtime (`api/_lib/ofi-runtime.js`, mirroring
+     `build_feature_vector_from_profiles` line-for-line)
+
+Never uses closing odds, live xG, or odds-derived xG.
 """
 
 from __future__ import annotations
@@ -19,10 +23,10 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 FEATURE_NAMES = [
     "elo_diff",          # (home_elo + home_adv - away_elo) / 400
     "elo_sum",           # (home_elo + away_elo - 3000) / 400
-    "home_gf_roll",      # home team pre-match rolling goals scored
-    "home_ga_roll",      # home team pre-match rolling goals conceded
-    "away_gf_roll",      # away team pre-match rolling goals scored
-    "away_ga_roll",      # away team pre-match rolling goals conceded
+    "home_gf_roll",      # home team pre-match rolling goals scored (shrunk)
+    "home_ga_roll",      # home team pre-match rolling goals conceded (shrunk)
+    "away_gf_roll",      # away team pre-match rolling goals scored (shrunk)
+    "away_ga_roll",      # away team pre-match rolling goals conceded (shrunk)
     "exp_home_goals",    # Bayesian attack x defense rate (home)
     "exp_away_goals",    # Bayesian attack x defense rate (away)
     "exp_total_goals",   # sum of expected goals
@@ -37,6 +41,8 @@ FEATURE_NAMES = [
     "rest_diff",         # clamped rest advantage (days)
 ]
 
+HOME_ELO_ADV = 55.0
+
 
 def normalize_team(name: str) -> str:
     s = unicodedata.normalize("NFD", str(name or ""))
@@ -46,10 +52,113 @@ def normalize_team(name: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def compute_rest_days(last_date: Optional[str], match_date: Optional[str]) -> float:
+    """Clamped days since team's previous match in [2, 14]; defaults to 7.0 if unavailable."""
+    if not last_date or not match_date:
+        return 7.0
+    try:
+        d1 = datetime.strptime(str(last_date)[:10], "%Y-%m-%d")
+        d2 = datetime.strptime(str(match_date)[:10], "%Y-%m-%d")
+        return float(max(2, min(14, (d2 - d1).days)))
+    except ValueError:
+        return 7.0
+
+
+def build_feature_vector_from_profiles(
+    hc: Optional[Dict[str, Any]],
+    ac: Optional[Dict[str, Any]],
+    lg_goals: float = 2.62,
+    match_date: str = "",
+    home_elo_adv: float = HOME_ELO_ADV,
+) -> Tuple[List[float], Dict[str, Any]]:
+    """
+    Compute the exact 18-element OFI pre-match feature vector from club profiles
+    and league baseline. Identical in training, Python server, and Node runtime.
+    """
+    hc = hc or {}
+    ac = ac or {}
+
+    h_elo = float(hc.get("elo", 1500.0))
+    a_elo = float(ac.get("elo", 1500.0))
+    elo_diff = (h_elo + home_elo_adv - a_elo) / 400.0
+    elo_sum = (h_elo + a_elo - 3000.0) / 400.0
+
+    lg = float(lg_goals) if lg_goals is not None else 2.62
+    half_lg = lg / 2.0
+
+    # Rolling window sample sizes (0..12) for Bayesian shrinkage toward league prior
+    h_n = float(hc.get("n_roll", min(12, int(hc.get("n", 0)))))
+    a_n = float(ac.get("n_roll", min(12, int(ac.get("n", 0)))))
+    h_w = h_n / (h_n + 4.0) if h_n > 0 else 0.0
+    a_w = a_n / (a_n + 4.0) if a_n > 0 else 0.0
+
+    h_gf_raw = float(hc["gf"]) if hc.get("gf") is not None else (half_lg * 1.08)
+    h_ga_raw = float(hc["ga"]) if hc.get("ga") is not None else (half_lg * 0.92)
+    a_gf_raw = float(ac["gf"]) if ac.get("gf") is not None else (half_lg * 0.94)
+    a_ga_raw = float(ac["ga"]) if ac.get("ga") is not None else (half_lg * 1.06)
+
+    h_gf = h_w * h_gf_raw + (1.0 - h_w) * (half_lg * 1.08)
+    h_ga = h_w * h_ga_raw + (1.0 - h_w) * (half_lg * 0.92)
+    a_gf = a_w * a_gf_raw + (1.0 - a_w) * (half_lg * 0.94)
+    a_ga = a_w * a_ga_raw + (1.0 - a_w) * (half_lg * 1.06)
+
+    exp_h = max(0.35, min(3.8, (h_gf * a_ga) / max(0.75, half_lg) * (1.05 + 0.14 * elo_diff)))
+    exp_a = max(0.30, min(3.5, (a_gf * h_ga) / max(0.75, half_lg) * (0.95 - 0.14 * elo_diff)))
+
+    h_btts = float(hc["btts"]) if hc.get("btts") is not None else 0.50
+    a_btts = float(ac["btts"]) if ac.get("btts") is not None else 0.50
+    h_o15 = float(hc["o15"]) if hc.get("o15") is not None else 0.72
+    a_o15 = float(ac["o15"]) if ac.get("o15") is not None else 0.72
+    h_pts = float(hc["pts"]) if hc.get("pts") is not None else 1.45
+    a_pts = float(ac["pts"]) if ac.get("pts") is not None else 1.25
+
+    h_rest = compute_rest_days(hc.get("last_date"), match_date)
+    a_rest = compute_rest_days(ac.get("last_date"), match_date)
+    rest_diff = max(-6.0, min(6.0, h_rest - a_rest))
+
+    vec = [
+        elo_diff,
+        elo_sum,
+        h_gf,
+        h_ga,
+        a_gf,
+        a_ga,
+        exp_h,
+        exp_a,
+        exp_h + exp_a,
+        exp_h - exp_a,
+        h_btts,
+        a_btts,
+        h_o15,
+        a_o15,
+        h_pts,
+        a_pts,
+        lg,
+        rest_diff,
+    ]
+
+    meta = {
+        "home_elo": h_elo,
+        "away_elo": a_elo,
+        "exp_home_goals": exp_h,
+        "exp_away_goals": exp_a,
+        "home_corners": float(hc["crn"]) if hc.get("crn") is not None else 5.1,
+        "away_corners": float(ac["crn"]) if ac.get("crn") is not None else 4.5,
+        "home_cards": float(hc["crd"]) if hc.get("crd") is not None else 2.0,
+        "away_cards": float(ac["crd"]) if ac.get("crd") is not None else 2.1,
+        "home_samples": h_n,
+        "away_samples": a_n,
+        "home_rest_days": h_rest,
+        "away_rest_days": a_rest,
+        "rest_diff": rest_diff,
+    }
+    return vec, meta
+
+
 class ChronologicalStateTracker:
     """Maintains strictly pre-match team & league rolling statistics."""
 
-    def __init__(self, k_factor: float = 22.0, home_elo_adv: float = 55.0):
+    def __init__(self, k_factor: float = 22.0, home_elo_adv: float = HOME_ELO_ADV):
         self.k_factor = k_factor
         self.home_elo_adv = home_elo_adv
         self.elo: Dict[str, float] = defaultdict(lambda: 1500.0)
@@ -77,16 +186,20 @@ class ChronologicalStateTracker:
             return fallback
         return sum(dq) / len(dq)
 
-    def _rest_days(self, team_key: str, match_date: str) -> float:
-        prev = self.last_date.get(team_key)
-        if not prev or not match_date:
-            return 7.0
-        try:
-            d1 = datetime.strptime(prev[:10], "%Y-%m-%d")
-            d2 = datetime.strptime(match_date[:10], "%Y-%m-%d")
-            return float(max(2, min(14, (d2 - d1).days)))
-        except ValueError:
-            return 7.0
+    def _team_profile_snapshot(self, team_key: str, default_pts: float) -> Dict[str, Any]:
+        return {
+            "elo": self.elo[team_key],
+            "n": self.matches_played[team_key],
+            "n_roll": len(self.gf_hist[team_key]),
+            "gf": self._mean(self.gf_hist[team_key], 0.0) if self.gf_hist[team_key] else None,
+            "ga": self._mean(self.ga_hist[team_key], 0.0) if self.ga_hist[team_key] else None,
+            "btts": self._mean(self.btts_hist[team_key], 0.50) if self.btts_hist[team_key] else None,
+            "o15": self._mean(self.o15_hist[team_key], 0.72) if self.o15_hist[team_key] else None,
+            "pts": self._mean(self.pts_hist[team_key], default_pts) if self.pts_hist[team_key] else None,
+            "crn": self._mean(self.corners_hist[team_key], 4.8) if self.corners_hist[team_key] else None,
+            "crd": self._mean(self.cards_hist[team_key], 2.0) if self.cards_hist[team_key] else None,
+            "last_date": self.last_date.get(team_key, ""),
+        }
 
     def extract_pre_match_features(
         self,
@@ -94,78 +207,21 @@ class ChronologicalStateTracker:
         away_team: str,
         league_key: str,
         match_date: str = "",
-    ) -> Tuple[List[float], Dict[str, float]]:
+    ) -> Tuple[List[float], Dict[str, Any]]:
         hk = normalize_team(home_team)
         ak = normalize_team(away_team)
         lk = str(league_key or "GLOBAL").strip()
-
-        h_elo = self.elo[hk]
-        a_elo = self.elo[ak]
-        elo_diff = (h_elo + self.home_elo_adv - a_elo) / 400.0
-        elo_sum = (h_elo + a_elo - 3000.0) / 400.0
-
         lg_goals = self._mean(self.league_goals[lk], 2.62)
-        half_lg = lg_goals / 2.0
 
-        # Regress rolling rates slightly toward league baseline when sample is small
-        h_n = len(self.gf_hist[hk])
-        a_n = len(self.gf_hist[ak])
-        h_w = h_n / (h_n + 4.0)
-        a_w = a_n / (a_n + 4.0)
-
-        h_gf = h_w * self._mean(self.gf_hist[hk], half_lg * 1.08) + (1.0 - h_w) * (half_lg * 1.08)
-        h_ga = h_w * self._mean(self.ga_hist[hk], half_lg * 0.92) + (1.0 - h_w) * (half_lg * 0.92)
-        a_gf = a_w * self._mean(self.gf_hist[ak], half_lg * 0.94) + (1.0 - a_w) * (half_lg * 0.94)
-        a_ga = a_w * self._mean(self.ga_hist[ak], half_lg * 1.06) + (1.0 - a_w) * (half_lg * 1.06)
-
-        exp_h = max(0.35, min(3.8, (h_gf * a_ga) / max(0.75, half_lg) * (1.05 + 0.14 * elo_diff)))
-        exp_a = max(0.30, min(3.5, (a_gf * h_ga) / max(0.75, half_lg) * (0.95 - 0.14 * elo_diff)))
-
-        h_btts = self._mean(self.btts_hist[hk], 0.50)
-        a_btts = self._mean(self.btts_hist[ak], 0.50)
-        h_o15 = self._mean(self.o15_hist[hk], 0.72)
-        a_o15 = self._mean(self.o15_hist[ak], 0.72)
-        h_pts = self._mean(self.pts_hist[hk], 1.45)
-        a_pts = self._mean(self.pts_hist[ak], 1.25)
-
-        h_rest = self._rest_days(hk, match_date)
-        a_rest = self._rest_days(ak, match_date)
-        rest_diff = max(-6.0, min(6.0, h_rest - a_rest))
-
-        vec = [
-            elo_diff,
-            elo_sum,
-            h_gf,
-            h_ga,
-            a_gf,
-            a_ga,
-            exp_h,
-            exp_a,
-            exp_h + exp_a,
-            exp_h - exp_a,
-            h_btts,
-            a_btts,
-            h_o15,
-            a_o15,
-            h_pts,
-            a_pts,
-            lg_goals,
-            rest_diff,
-        ]
-
-        meta = {
-            "home_elo": h_elo,
-            "away_elo": a_elo,
-            "exp_home_goals": exp_h,
-            "exp_away_goals": exp_a,
-            "home_corners": self._mean(self.corners_hist[hk], 5.1),
-            "away_corners": self._mean(self.corners_hist[ak], 4.5),
-            "home_cards": self._mean(self.cards_hist[hk], 2.0),
-            "away_cards": self._mean(self.cards_hist[ak], 2.1),
-            "home_samples": float(h_n),
-            "away_samples": float(a_n),
-        }
-        return vec, meta
+        hc = self._team_profile_snapshot(hk, 1.45)
+        ac = self._team_profile_snapshot(ak, 1.25)
+        return build_feature_vector_from_profiles(
+            hc=hc,
+            ac=ac,
+            lg_goals=lg_goals,
+            match_date=match_date,
+            home_elo_adv=self.home_elo_adv,
+        )
 
     def update_post_match(self, match: Dict[str, Any]) -> None:
         hk = normalize_team(match["home_team"])
@@ -227,8 +283,8 @@ class ChronologicalStateTracker:
             self.cards_hist[ak].append(float(match["ay"]) + 2.0 * float(match.get("ar") or 0.0))
 
         if match.get("match_date"):
-            self.last_date[hk] = str(match["match_date"])
-            self.last_date[ak] = str(match["match_date"])
+            self.last_date[hk] = str(match["match_date"])[:10]
+            self.last_date[ak] = str(match["match_date"])[:10]
 
     def export_club_profiles(self, min_matches: int = 4) -> Dict[str, Any]:
         clubs = {}
@@ -238,15 +294,17 @@ class ChronologicalStateTracker:
             clubs[k] = {
                 "name": self.team_display.get(k, k),
                 "country": self.team_country.get(k, ""),
-                "elo": round(self.elo[k], 1),
+                "elo": round(self.elo[k], 3),
                 "n": int(n),
-                "gf": round(self._mean(self.gf_hist[k], 1.3), 3),
-                "ga": round(self._mean(self.ga_hist[k], 1.25), 3),
-                "btts": round(self._mean(self.btts_hist[k], 0.5), 3),
-                "o15": round(self._mean(self.o15_hist[k], 0.72), 3),
-                "pts": round(self._mean(self.pts_hist[k], 1.35), 3),
-                "crn": round(self._mean(self.corners_hist[k], 4.8), 2),
-                "crd": round(self._mean(self.cards_hist[k], 2.0), 2),
+                "n_roll": int(len(self.gf_hist[k])),
+                "gf": round(self._mean(self.gf_hist[k], 1.3), 6),
+                "ga": round(self._mean(self.ga_hist[k], 1.25), 6),
+                "btts": round(self._mean(self.btts_hist[k], 0.5), 6),
+                "o15": round(self._mean(self.o15_hist[k], 0.72), 6),
+                "pts": round(self._mean(self.pts_hist[k], 1.35), 6),
+                "crn": round(self._mean(self.corners_hist[k], 4.8), 2) if self.corners_hist[k] else None,
+                "crd": round(self._mean(self.cards_hist[k], 2.0), 2) if self.cards_hist[k] else None,
+                "last_date": self.last_date.get(k, ""),
             }
         return clubs
 
@@ -256,8 +314,8 @@ class ChronologicalStateTracker:
             if not dq:
                 continue
             priors[lk] = {
-                "avg_goals": round(sum(dq) / len(dq), 3),
-                "avg_corners": round(self._mean(self.league_corners[lk], 9.6), 2),
+                "avg_goals": round(sum(dq) / len(dq), 6),
+                "avg_corners": round(self._mean(self.league_corners[lk], 9.6), 2) if self.league_corners[lk] else None,
                 "samples": len(dq),
             }
         return priors

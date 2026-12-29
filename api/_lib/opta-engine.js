@@ -1171,7 +1171,7 @@ export function buildMarketDerivedFootballProfile(eventInfo) {
     eventInfo?.homeTeam || '',
     eventInfo?.awayTeam || '',
     eventInfo?.leagueName || '',
-    { homeXgPerGame: Number(lambdaHome.toFixed(2)), awayXgPerGame: Number(lambdaAway.toFixed(2)) }
+    { estimateStartTime: eventInfo?.eventObj?.estimateStartTime || null }
   )
 
   return {
@@ -1403,12 +1403,12 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
   const awayOverperf = (awayLeague?.xPointsDiff || 0) >= 4.5
   const lowScoringGrind = (lambdaHome + lambdaAway) < 2.05 && empOver1_5 < 0.55
 
-  const ofiPred = predictFixtureWithOFI(homeTeam, awayTeam, leagueName, {
-    homeXgPerGame: Number((homeLeague?.xgPerGame ?? homeAttack).toFixed(2)),
-    awayXgPerGame: Number((awayLeague?.xgPerGame ?? awayAttack).toFixed(2)),
-    homeXgaPerGame: Number((homeLeague?.xgaPerGame ?? homeDefenseVuln).toFixed(2)),
-    awayXgaPerGame: Number((awayLeague?.xgaPerGame ?? awayDefenseVuln).toFixed(2)),
-  })
+  const ofiPred = predictFixtureWithOFI(
+    homeTeam,
+    awayTeam,
+    leagueName,
+    { estimateStartTime: eventInfo?.eventObj?.estimateStartTime || null }
+  )
 
   return {
     source: fmMatch ? 'OPTA_FOTMOB_LIVE' : 'ESPN_LIVE',

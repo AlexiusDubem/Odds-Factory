@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,11 +20,61 @@ from .data_loader import (
     DB_PATH,
     EUROPEAN_SEASONS,
     get_warehouse_report,
+    load_matches_chronological,
     sync_historical_warehouse,
 )
+from .features import ChronologicalStateTracker
+from .train import LIVE_PROFILES_PATH
 
 
-def run_weekly_sync(backup: bool = False, db_path: Path = DB_PATH) -> dict:
+def export_live_profiles(
+    db_path: Path = DB_PATH,
+    output_path: Path = LIVE_PROFILES_PATH,
+    min_matches: int = 4,
+) -> dict:
+    """
+    Replay the full chronological warehouse to refresh live team & league profiles
+    (`api/_lib/ofi_live_profiles.json`) without touching trained model weights.
+    """
+    matches = load_matches_chronological(db_path=db_path)
+    tracker = ChronologicalStateTracker()
+    newest_date = ""
+    for m in matches:
+        tracker.update_post_match(m)
+        d = str(m.get("match_date") or "")[:10]
+        if d > newest_date:
+            newest_date = d
+
+    clubs = tracker.export_club_profiles(min_matches=min_matches)
+    leagues = tracker.export_league_priors()
+    payload = {
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "newest_match_date": newest_date,
+        "total_matches": len(matches),
+        "clubs_count": len(clubs),
+        "leagues_count": len(leagues),
+        "leagues": leagues,
+        "clubs": clubs,
+    }
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, out)
+    return {
+        "output_path": str(out),
+        "clubs_count": len(clubs),
+        "leagues_count": len(leagues),
+        "newest_match_date": newest_date,
+    }
+
+
+def run_weekly_sync(
+    backup: bool = False,
+    refresh_profiles: bool = True,
+    db_path: Path = DB_PATH,
+    profiles_output_path: Path = LIVE_PROFILES_PATH,
+) -> dict:
     before = get_warehouse_report(db_path) if db_path.exists() else None
 
     backup_path = None
@@ -40,10 +91,16 @@ def run_weekly_sync(backup: bool = False, db_path: Path = DB_PATH) -> dict:
         db_path=db_path,
     )
     after = get_warehouse_report(db_path)
+    live_profiles_info = (
+        export_live_profiles(db_path=db_path, output_path=profiles_output_path)
+        if refresh_profiles
+        else None
+    )
 
     return {
         "backup_path": str(backup_path) if backup_path else None,
         "sync_stats": sync_stats,
+        "live_profiles": live_profiles_info,
         "before_summary": {
             "total_matches": before["total_matches"],
             "leagues_count": before["leagues_count"],

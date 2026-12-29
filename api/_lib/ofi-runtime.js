@@ -1,9 +1,16 @@
 /**
  * Odds Factory Intelligence (OFI) — Runtime Inference Bridge
  *
- * Executes trained calibrated OFI weights (`ofi_model_weights.json`, exported from Python
- * `ofi_ml.train`) directly inside Node serverless endpoints in <1ms, and optionally
- * queries a live Python FastAPI OFI server when `process.env.OFI_ML_URL` is configured.
+ * Executes trained calibrated OFI logistic-regression weights (`ofi_model_weights.json`,
+ * exported from Python `ofi_ml.train`) directly inside Node serverless endpoints in <1ms.
+ *
+ * Feature parity guarantee (Items 1 & 3):
+ * - Uses the EXACT same 18-feature definition as `ofi_ml/features.py`
+ *   (`build_feature_vector_from_profiles`): identical rolling goals, Bayesian shrinkage
+ *   `n_roll / (n_roll + 4)`, expected goals, and clamped rest days.
+ * - NEVER mixes live xG or odds-derived xG into OFI features.
+ * - Optionally reads weekly-refreshed team/league profiles from `ofi_live_profiles.json`
+ *   without touching trained model weights.
  */
 
 import fs from 'fs'
@@ -14,12 +21,19 @@ const OFI_MODULE_DIR =
   typeof import.meta?.url === 'string' && import.meta.url
     ? path.dirname(fileURLToPath(import.meta.url))
     : process.cwd()
+
 const WEIGHTS_CANDIDATES = [
   path.join(OFI_MODULE_DIR, 'ofi_model_weights.json'),
   path.join(process.cwd(), 'api', '_lib', 'ofi_model_weights.json'),
 ]
 
+const LIVE_PROFILES_CANDIDATES = [
+  path.join(OFI_MODULE_DIR, 'ofi_live_profiles.json'),
+  path.join(process.cwd(), 'api', '_lib', 'ofi_live_profiles.json'),
+]
+
 let cachedWeights = null
+let cachedLiveProfiles = null
 
 export function loadOfiWeights() {
   if (cachedWeights) return cachedWeights
@@ -35,7 +49,21 @@ export function loadOfiWeights() {
   return null
 }
 
-function normalizeTeamKey(name = '') {
+export function loadOfiLiveProfiles() {
+  if (cachedLiveProfiles) return cachedLiveProfiles
+  try {
+    const profilesPath = LIVE_PROFILES_CANDIDATES.find((p) => fs.existsSync(p))
+    if (profilesPath) {
+      cachedLiveProfiles = JSON.parse(fs.readFileSync(profilesPath, 'utf8'))
+      return cachedLiveProfiles
+    }
+  } catch (err) {
+    console.warn('[OFI Runtime] Failed loading live profiles JSON:', err?.message)
+  }
+  return null
+}
+
+export function normalizeTeamKey(name = '') {
   return String(name || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -46,7 +74,7 @@ function normalizeTeamKey(name = '') {
     .trim()
 }
 
-function lookupClubProfile(clubs = {}, teamName = '') {
+export function lookupClubProfile(clubs = {}, teamName = '') {
   if (!clubs || !teamName) return null
   const key = normalizeTeamKey(teamName)
   if (clubs[key]) return clubs[key]
@@ -77,6 +105,105 @@ function lookupClubProfile(clubs = {}, teamName = '') {
   return best
 }
 
+/**
+ * Exact mirror of `ofi_ml.features.compute_rest_days`.
+ */
+export function computeRestDays(lastDate = '', matchDate = '') {
+  const d1Str = String(lastDate || '').slice(0, 10)
+  const d2Str = String(matchDate || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d1Str) || !/^\d{4}-\d{2}-\d{2}$/.test(d2Str)) {
+    return 7.0
+  }
+  const t1 = Date.parse(`${d1Str}T00:00:00Z`)
+  const t2 = Date.parse(`${d2Str}T00:00:00Z`)
+  if (!Number.isFinite(t1) || !Number.isFinite(t2)) return 7.0
+  const days = Math.trunc((t2 - t1) / 86400000)
+  return Math.max(2, Math.min(14, days))
+}
+
+/**
+ * Exact mirror of `ofi_ml.features.build_feature_vector_from_profiles`.
+ */
+export function buildFeatureVectorFromProfiles(hc = null, ac = null, lgGoals = 2.62, matchDate = '', homeEloAdv = 55.0) {
+  const h = hc || {}
+  const a = ac || {}
+
+  const hElo = h.elo != null ? Number(h.elo) : 1500.0
+  const aElo = a.elo != null ? Number(a.elo) : 1500.0
+  const eloDiff = (hElo + homeEloAdv - aElo) / 400.0
+  const eloSum = (hElo + aElo - 3000.0) / 400.0
+
+  const lg = lgGoals != null && Number.isFinite(Number(lgGoals)) ? Number(lgGoals) : 2.62
+  const halfLg = lg / 2.0
+
+  const hN = h.n_roll != null ? Number(h.n_roll) : Math.min(12, Number(h.n || 0))
+  const aN = a.n_roll != null ? Number(a.n_roll) : Math.min(12, Number(a.n || 0))
+  const hW = hN > 0 ? hN / (hN + 4.0) : 0.0
+  const aW = aN > 0 ? aN / (aN + 4.0) : 0.0
+
+  const hGfRaw = h.gf != null ? Number(h.gf) : halfLg * 1.08
+  const hGaRaw = h.ga != null ? Number(h.ga) : halfLg * 0.92
+  const aGfRaw = a.gf != null ? Number(a.gf) : halfLg * 0.94
+  const aGaRaw = a.ga != null ? Number(a.ga) : halfLg * 1.06
+
+  const hGf = hW * hGfRaw + (1.0 - hW) * (halfLg * 1.08)
+  const hGa = hW * hGaRaw + (1.0 - hW) * (halfLg * 0.92)
+  const aGf = aW * aGfRaw + (1.0 - aW) * (halfLg * 0.94)
+  const aGa = aW * aGaRaw + (1.0 - aW) * (halfLg * 1.06)
+
+  const expH = Math.max(0.35, Math.min(3.8, ((hGf * aGa) / Math.max(0.75, halfLg)) * (1.05 + 0.14 * eloDiff)))
+  const expA = Math.max(0.30, Math.min(3.5, ((aGf * hGa) / Math.max(0.75, halfLg)) * (0.95 - 0.14 * eloDiff)))
+
+  const hBtts = h.btts != null ? Number(h.btts) : 0.50
+  const aBtts = a.btts != null ? Number(a.btts) : 0.50
+  const hO15 = h.o15 != null ? Number(h.o15) : 0.72
+  const aO15 = a.o15 != null ? Number(a.o15) : 0.72
+  const hPts = h.pts != null ? Number(h.pts) : 1.45
+  const aPts = a.pts != null ? Number(a.pts) : 1.25
+
+  const hRest = computeRestDays(h.last_date, matchDate)
+  const aRest = computeRestDays(a.last_date, matchDate)
+  const restDiff = Math.max(-6.0, Math.min(6.0, hRest - aRest))
+
+  const vec = [
+    eloDiff,
+    eloSum,
+    hGf,
+    hGa,
+    aGf,
+    aGa,
+    expH,
+    expA,
+    expH + expA,
+    expH - expA,
+    hBtts,
+    aBtts,
+    hO15,
+    aO15,
+    hPts,
+    aPts,
+    lg,
+    restDiff,
+  ]
+
+  return {
+    vec,
+    meta: {
+      homeElo: hElo,
+      awayElo: aElo,
+      expHomeGoals: expH,
+      expAwayGoals: expA,
+      homeCorners: h.crn != null ? Number(h.crn) : 5.1,
+      awayCorners: a.crn != null ? Number(a.crn) : 4.5,
+      homeCards: h.crd != null ? Number(h.crd) : 2.0,
+      awayCards: a.crd != null ? Number(a.crd) : 2.1,
+      homeRestDays: hRest,
+      awayRestDays: aRest,
+      restDiff,
+    },
+  }
+}
+
 function sigmoid(z) {
   if (z >= 35) return 0.999999
   if (z <= -35) return 0.000001
@@ -96,62 +223,45 @@ function dot(a = [], b = []) {
   return s
 }
 
-export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = '', liveOpta = null) {
-  const weights = loadOfiWeights()
+function clipProb(p) {
+  return Math.max(1e-6, Math.min(1 - 1e-6, p))
+}
+
+/**
+ * Predict fixture probabilities strictly from trained OFI weights & pre-match club profiles.
+ * Never uses live xG or odds-derived xG.
+ */
+export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = '', options = null) {
+  const opts = options && typeof options === 'object' ? options : {}
+  const weights = opts.weights || loadOfiWeights()
   if (!weights || !weights.scaler || !weights.models) return null
 
-  const clubs = weights.clubs || {}
+  const liveProfiles = opts.liveProfiles !== undefined
+    ? opts.liveProfiles
+    : (opts.weights ? null : loadOfiLiveProfiles())
+
+  const clubs = liveProfiles?.clubs || weights.clubs || {}
+  const leagues = liveProfiles?.leagues || weights.leagues || {}
+
   const hc = lookupClubProfile(clubs, homeTeam)
   const ac = lookupClubProfile(clubs, awayTeam)
 
-  const hElo = hc?.elo ?? 1500
-  const aElo = ac?.elo ?? 1500
-  const eloDiff = (hElo + 55 - aElo) / 400
-  const eloSum = (hElo + aElo - 3000) / 400
+  const lk = String(leagueKey || 'GLOBAL').trim()
+  const lgGoals = leagues?.[lk]?.avg_goals ?? 2.62
+  const homeEloAdv = weights.home_elo_adv != null ? Number(weights.home_elo_adv) : 55.0
 
-  const lgGoals =
-    weights.leagues?.[leagueKey]?.avg_goals ??
-    liveOpta?.leagueAvgGoals ??
-    2.62
-  const halfLg = lgGoals / 2
+  // Match kickoff date (YYYY-MM-DD) for exact rest_diff calculation
+  let matchDate = ''
+  if (typeof options === 'string') {
+    matchDate = options.slice(0, 10)
+  } else if (opts.matchDate) {
+    matchDate = String(opts.matchDate).slice(0, 10)
+  } else if (opts.estimateStartTime) {
+    const dt = new Date(Number(opts.estimateStartTime))
+    if (!Number.isNaN(dt.getTime())) matchDate = dt.toISOString().slice(0, 10)
+  }
 
-  // Blend trained historical team profile with live season stats if available
-  const hGf = liveOpta?.homeXgPerGame != null && hc?.gf != null
-    ? 0.58 * liveOpta.homeXgPerGame + 0.42 * hc.gf
-    : (liveOpta?.homeXgPerGame ?? hc?.gf ?? halfLg * 1.08)
-  const hGa = liveOpta?.homeXgaPerGame != null && hc?.ga != null
-    ? 0.58 * liveOpta.homeXgaPerGame + 0.42 * hc.ga
-    : (liveOpta?.homeXgaPerGame ?? hc?.ga ?? halfLg * 0.92)
-  const aGf = liveOpta?.awayXgPerGame != null && ac?.gf != null
-    ? 0.58 * liveOpta.awayXgPerGame + 0.42 * ac.gf
-    : (liveOpta?.awayXgPerGame ?? ac?.gf ?? halfLg * 0.94)
-  const aGa = liveOpta?.awayXgaPerGame != null && ac?.ga != null
-    ? 0.58 * liveOpta.awayXgaPerGame + 0.42 * ac.ga
-    : (liveOpta?.awayXgaPerGame ?? ac?.ga ?? halfLg * 1.06)
-
-  const expH = Math.max(0.35, Math.min(3.8, ((hGf * aGa) / Math.max(0.75, halfLg)) * (1.05 + 0.14 * eloDiff)))
-  const expA = Math.max(0.30, Math.min(3.5, ((aGf * hGa) / Math.max(0.75, halfLg)) * (0.95 - 0.14 * eloDiff)))
-
-  const vec = [
-    eloDiff,
-    eloSum,
-    hGf,
-    hGa,
-    aGf,
-    aGa,
-    expH,
-    expA,
-    expH + expA,
-    expH - expA,
-    hc?.btts ?? 0.5,
-    ac?.btts ?? 0.5,
-    hc?.o15 ?? 0.72,
-    ac?.o15 ?? 0.72,
-    hc?.pts ?? 1.45,
-    ac?.pts ?? 1.25,
-    lgGoals,
-    0.0,
-  ]
+  const { vec, meta } = buildFeatureVectorFromProfiles(hc, ac, lgGoals, matchDate, homeEloAdv)
 
   const mean = weights.scaler.mean || []
   const scale = weights.scaler.scale || []
@@ -159,35 +269,39 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
 
   const m1x2 = weights.models.res_1x2
   const logits1x2 = m1x2.weights.map((row, idx) => dot(row, scaled) + (m1x2.bias[idx] || 0))
-  const [pH, pD, pA] = softmax(logits1x2)
+  const raw1x2 = softmax(logits1x2).map(clipProb)
+  const sum1x2 = raw1x2[0] + raw1x2[1] + raw1x2[2] || 1
+  const [pH, pD, pA] = raw1x2.map((p) => p / sum1x2)
 
   const runBin = (key) => {
     const head = weights.models[key]
     if (!head) return null
-    return sigmoid(dot(head.weights, scaled) + (head.bias || 0))
+    return Number(clipProb(sigmoid(dot(head.weights, scaled) + (head.bias || 0))).toFixed(6))
   }
 
   return {
     version: weights.version || 'ofi-v1',
+    modelType: weights.model_type || 'logistic_only',
     metrics: weights.metrics || null,
-    homeElo: hElo,
-    awayElo: aElo,
+    homeElo: meta.homeElo,
+    awayElo: meta.awayElo,
     knownHome: Boolean(hc),
     knownAway: Boolean(ac),
     knownClubsMatched: Boolean(hc && ac),
     knownAnyClub: Boolean(hc || ac),
-    expectedHomeGoals: Number(expH.toFixed(2)),
-    expectedAwayGoals: Number(expA.toFixed(2)),
-    expectedTotalGoals: Number((expH + expA).toFixed(2)),
-    projectedCorners: Number(((hc?.crn ?? 5.0) + (ac?.crn ?? 4.6)).toFixed(1)),
-    projectedCards: Number(((hc?.crd ?? 2.0) + (ac?.crd ?? 2.1)).toFixed(1)),
+    expectedHomeGoals: Number(meta.expHomeGoals.toFixed(2)),
+    expectedAwayGoals: Number(meta.expAwayGoals.toFixed(2)),
+    expectedTotalGoals: Number((meta.expHomeGoals + meta.expAwayGoals).toFixed(2)),
+    projectedCorners: Number((meta.homeCorners + meta.awayCorners).toFixed(1)),
+    projectedCards: Number((meta.homeCards + meta.awayCards).toFixed(1)),
+    features: vec,
     probs: {
-      homeWin: Number(pH.toFixed(4)),
-      draw: Number(pD.toFixed(4)),
-      awayWin: Number(pA.toFixed(4)),
-      dc1X: Number((pH + pD).toFixed(4)),
-      dcX2: Number((pD + pA).toFixed(4)),
-      dc12: Number((pH + pA).toFixed(4)),
+      homeWin: Number(pH.toFixed(6)),
+      draw: Number(pD.toFixed(6)),
+      awayWin: Number(pA.toFixed(6)),
+      dc1X: Number((pH + pD).toFixed(6)),
+      dcX2: Number((pD + pA).toFixed(6)),
+      dc12: Number((pH + pA).toFixed(6)),
       over05: runBin('o05'),
       over15: runBin('o15'),
       over25: runBin('o25'),
@@ -200,11 +314,15 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
 
 export async function getRemoteOfiStatus() {
   const weights = loadOfiWeights()
+  const liveProfiles = loadOfiLiveProfiles()
+  const clubsSource = liveProfiles?.clubs || weights?.clubs || {}
   const base = {
     localModelLoaded: Boolean(weights),
     version: weights?.version || null,
+    modelType: weights?.model_type || 'logistic_only',
     metrics: weights?.metrics || null,
-    clubsIndexed: weights?.clubs ? Object.keys(weights.clubs).length : 0,
+    clubsIndexed: Object.keys(clubsSource).length,
+    liveProfilesUpdatedAt: liveProfiles?.updated_at || null,
     remoteServerConnected: false,
   }
 

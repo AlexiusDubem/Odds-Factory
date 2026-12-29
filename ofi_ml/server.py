@@ -16,8 +16,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from .continuous_learning import record_settled_outcomes, retrain_champion_if_improved
-from .features import FEATURE_NAMES, normalize_team
-from .train import CHAMPION_PKL, run_training
+from .features import FEATURE_NAMES
+from .train import CHAMPION_PKL, LIVE_PROFILES_PATH, predict_from_bundle
 from .web_scraper import scrape_match_context
 
 app = FastAPI(
@@ -63,6 +63,7 @@ class FixtureRequest(BaseModel):
     away_team: str
     league: str = "Global"
     division_code: Optional[str] = None
+    match_date: Optional[str] = None
     odds_home: Optional[float] = None
     odds_draw: Optional[float] = None
     odds_away: Optional[float] = None
@@ -103,88 +104,30 @@ class ScrapeMatchRequest(BaseModel):
     league: str = ""
 
 
+def _load_live_profiles() -> Optional[Dict[str, Any]]:
+    if LIVE_PROFILES_PATH.exists():
+        try:
+            import json
+            return json.loads(LIVE_PROFILES_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+    return None
+
+
 def _score_fixture(req: FixtureRequest, bundle: Dict[str, Any]) -> Dict[str, Any]:
-    clubs = bundle.get("tracker_clubs", {})
-    priors = bundle.get("league_priors", {})
-
-    hk = normalize_team(req.home_team)
-    ak = normalize_team(req.away_team)
-    hc = clubs.get(hk, {})
-    ac = clubs.get(ak, {})
-    lk = str(req.division_code or req.league or "GLOBAL")
-    lg = priors.get(lk, {}).get("avg_goals", 2.62)
-    half_lg = lg / 2.0
-
-    h_elo = float(hc.get("elo", 1500.0))
-    a_elo = float(ac.get("elo", 1500.0))
-    elo_diff = (h_elo + 55.0 - a_elo) / 400.0
-    elo_sum = (h_elo + a_elo - 3000.0) / 400.0
-    h_gf = float(hc.get("gf", half_lg * 1.08))
-    h_ga = float(hc.get("ga", half_lg * 0.92))
-    a_gf = float(ac.get("gf", half_lg * 0.94))
-    a_ga = float(ac.get("ga", half_lg * 1.06))
-
-    exp_h = max(0.35, min(3.8, (h_gf * a_ga) / max(0.75, half_lg) * (1.05 + 0.14 * elo_diff)))
-    exp_a = max(0.30, min(3.5, (a_gf * h_ga) / max(0.75, half_lg) * (0.95 - 0.14 * elo_diff)))
-
-    vec = np.asarray(
-        [[
-            elo_diff,
-            elo_sum,
-            h_gf,
-            h_ga,
-            a_gf,
-            a_ga,
-            exp_h,
-            exp_a,
-            exp_h + exp_a,
-            exp_h - exp_a,
-            float(hc.get("btts", 0.5)),
-            float(ac.get("btts", 0.5)),
-            float(hc.get("o15", 0.72)),
-            float(ac.get("o15", 0.72)),
-            float(hc.get("pts", 1.45)),
-            float(ac.get("pts", 1.25)),
-            float(lg),
-            0.0,
-        ]],
-        dtype=np.float64,
+    live_profiles = _load_live_profiles()
+    pred = predict_from_bundle(
+        bundle=bundle,
+        home_team=req.home_team,
+        away_team=req.away_team,
+        league_key=str(req.division_code or req.league or "GLOBAL"),
+        match_date=str(req.match_date or ""),
+        clubs_override=live_profiles.get("clubs") if live_profiles else None,
+        leagues_override=live_profiles.get("leagues") if live_profiles else None,
     )
-
-    scaler = bundle["scaler"]
-    vec_s = scaler.transform(vec)
-    p1x2 = 0.45 * bundle["lr_1x2"].predict_proba(vec_s)[0] + 0.55 * bundle["gb_1x2"].predict_proba(vec)[0]
-    p1x2 = p1x2 / p1x2.sum()
-
-    probs: Dict[str, float] = {
-        "home_win": round(float(p1x2[0]), 4),
-        "draw": round(float(p1x2[1]), 4),
-        "away_win": round(float(p1x2[2]), 4),
-        "dc_1x": round(float(p1x2[0] + p1x2[1]), 4),
-        "dc_x2": round(float(p1x2[1] + p1x2[2]), 4),
-        "dc_12": round(float(p1x2[0] + p1x2[2]), 4),
-    }
-
-    for head_name, head in bundle["heads"].items():
-        p = 0.45 * float(head["lr"].predict_proba(vec_s)[0, 1]) + 0.55 * float(head["gb"].predict_proba(vec)[0, 1])
-        probs[head_name] = round(max(0.01, min(0.99, p)), 4)
-
     return {
         "fixture_id": req.fixture_id,
-        "engine": "OFI",
-        "version": bundle["version"],
-        "home_team": req.home_team,
-        "away_team": req.away_team,
-        "league": req.league,
-        "home_elo": h_elo,
-        "away_elo": a_elo,
-        "expected_goals_home": round(exp_h, 2),
-        "expected_goals_away": round(exp_a, 2),
-        "expected_total_goals": round(exp_h + exp_a, 2),
-        "projected_corners": round(float(hc.get("crn", 5.0)) + float(ac.get("crn", 4.6)), 1),
-        "projected_cards": round(float(hc.get("crd", 2.0)) + float(ac.get("crd", 2.1)), 1),
-        "known_clubs_matched": bool(hc and ac),
-        "probabilities": probs,
+        **pred,
     }
 
 
