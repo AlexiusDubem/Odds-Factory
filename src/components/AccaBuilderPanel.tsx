@@ -152,6 +152,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   const [isBooking, setIsBooking] = useState(false)
   const [bookingCode, setBookingCode] = useState<string | null>(null)
   const [bookingError, setBookingError] = useState<string | null>(null)
+  const [failedBookingLegIndices, setFailedBookingLegIndices] = useState<number[]>([])
   const [shareUrl, setShareUrl] = useState<string | null>(null)
   const [showCodeModal, setShowCodeModal] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
@@ -864,6 +865,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     if (chosenPicks.length === 0) return
     setIsBooking(true)
     setBookingError(null)
+    setFailedBookingLegIndices([])
     setBookingCode(null)
     setShareUrl(null)
     setShowCodeModal(true)
@@ -916,9 +918,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         
         if (code) {
           setBookingCode(code)
+          setFailedBookingLegIndices([])
           setShareUrl(data.shareURL || data.data?.shareURL || data.shareUrl || `https://www.sportybet.com/ng/m/sport/football?shareCode=${code}`)
           return
         } else {
+          if (Array.isArray(data?.failedLegIndices) && data.failedLegIndices.length > 0) {
+            setFailedBookingLegIndices(data.failedLegIndices.filter((n: unknown) => typeof n === 'number'))
+          }
           setBookingError(data?.error || data?.message || data?.msg || 'SportyBet was unable to generate a booking code for these selections')
         }
       } else {
@@ -2016,18 +2022,99 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
             ) : (
               <div className="py-3 space-y-3">
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed max-h-32 overflow-y-auto">
-                  <span className="font-bold block mb-0.5">Notice:</span>
-                  {bookingError
-                    ? (bookingError.length > 200 ? bookingError.slice(0, 200) + '…' : bookingError)
-                    : 'Odds shifted on SportyBet. Re-roll for fresh active lines.'}
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed max-h-40 overflow-y-auto space-y-1.5">
+                  <span className="font-bold block">Booking failed — no legs were dropped automatically:</span>
+                  <div>
+                    {bookingError
+                      ? (bookingError.length > 200 ? bookingError.slice(0, 200) + '…' : bookingError)
+                      : 'Odds shifted on SportyBet. Review the failed leg(s) below.'}
+                  </div>
+                  {failedBookingLegIndices.length > 0 && (
+                    <div className="pt-1 border-t border-amber-200/80 space-y-1">
+                      <span className="font-bold block">Rejected leg(s):</span>
+                      {failedBookingLegIndices.map((idx) => {
+                        const leg = chosenPicks[idx]
+                        if (!leg) return null
+                        return (
+                          <div key={leg.id} className="font-mono text-[11px] text-rose-800">
+                            • #{idx + 1} {leg.matchLabel} — {leg.market} (@{leg.odds.toFixed(2)})
+                          </div>
+                        )
+                      })}
+                      {chosenPicks.length > failedBookingLegIndices.length && (
+                        <div className="text-[11px] text-amber-800 pt-0.5">
+                          If removed: {chosenPicks.length - failedBookingLegIndices.length} games · New total odds: @
+                          {chosenPicks
+                            .filter((_, i) => !failedBookingLegIndices.includes(i))
+                            .reduce((acc, p) => acc * p.odds, 1)
+                            .toFixed(2)}x
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {failedBookingLegIndices.length > 0 && chosenPicks.length > failedBookingLegIndices.length && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const failedSet = new Set(failedBookingLegIndices)
+                        setChosenPicks((prev) => prev.filter((_, idx) => !failedSet.has(idx)))
+                        setFailedBookingLegIndices([])
+                        setBookingError(null)
+                        setShowCodeModal(false)
+                      }}
+                      className="w-full py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl cursor-pointer"
+                    >
+                      Remove Failed Leg(s)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const failedSet = new Set(failedBookingLegIndices)
+                        const usedEvents = new Set(chosenPicks.map((p) => p.eventId))
+                        const replacements = allLivePicks.filter(
+                          (p) =>
+                            !usedEvents.has(p.eventId) &&
+                            isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market) &&
+                            p.odds >= currentRisk.minOdds &&
+                            p.odds <= currentRisk.maxOdds &&
+                            (p.probability || 0) >= currentRisk.minProb &&
+                            !p.optaStats?.trapWarning
+                        )
+                        let rIdx = 0
+                        const nextPicks: DailySurePick[] = []
+                        chosenPicks.forEach((p, idx) => {
+                          if (!failedSet.has(idx)) {
+                            nextPicks.push(p)
+                          } else {
+                            while (rIdx < replacements.length && usedEvents.has(replacements[rIdx].eventId)) rIdx++
+                            if (rIdx < replacements.length) {
+                              usedEvents.add(replacements[rIdx].eventId)
+                              nextPicks.push(replacements[rIdx])
+                              rIdx++
+                            }
+                          }
+                        })
+                        setChosenPicks(nextPicks)
+                        setFailedBookingLegIndices([])
+                        setBookingError(null)
+                        setShowCodeModal(false)
+                      }}
+                      className="w-full py-2.5 px-3 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs rounded-xl cursor-pointer"
+                    >
+                      Replace Failed Leg(s)
+                    </button>
+                  </div>
+                )}
+
                 <button
                   onClick={() => {
                     setShowCodeModal(false)
-                    handleRunAnalysisAndGenerate()
+                    void handleRunAnalysisAndGenerate()
                   }}
-                  className="w-full py-2.5 px-4 bg-[#183b2d] hover:bg-[#204a39] text-[#dfff46] font-bold text-xs rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  className="w-full py-2.5 px-4 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold text-xs rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
                 >
                   <UiIcon name="refresh" size={14} />
                   <span>Re-Roll Fresh Games</span>

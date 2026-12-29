@@ -39,7 +39,58 @@ async function postShare(selections, device, source, regionCode = 'ng') {
   }
 }
 
-export default async function handler(req, res) {
+export async function diagnoseFailedLegs(
+  selections,
+  device = 'web',
+  source = 'betslip',
+  regionCode = 'ng',
+  postShareFn = postShare
+) {
+  const failedLegIndices = []
+  const failedLegs = []
+  const probeLimit = Math.min(selections.length, 25)
+  const CONCURRENCY = 5
+
+  for (let start = 0; start < probeLimit; start += CONCURRENCY) {
+    const slice = selections.slice(start, Math.min(probeLimit, start + CONCURRENCY))
+    const results = await Promise.all(
+      slice.map(async (sel, offset) => {
+        const idx = start + offset
+        const res = await postShareFn([sel], device, source, regionCode)
+        const d = res?.data
+        const code = d?.data?.shareCode || d?.shareCode
+        if (code) return { idx, ok: true }
+        const reason = d?.bizCode
+          ? `SportyBet (${d.bizCode}): ${d?.message || d?.msg || 'Selection unavailable or suspended'}`
+          : (d?.message || d?.msg || 'Selection unavailable or suspended')
+        return { idx, ok: false, sel, reason }
+      })
+    )
+    for (const r of results) {
+      if (!r.ok) {
+        failedLegIndices.push(r.idx)
+        failedLegs.push({
+          index: r.idx,
+          eventId: r.sel.eventId,
+          marketId: r.sel.marketId,
+          outcomeId: r.sel.outcomeId,
+          ...(r.sel.specifier ? { specifier: r.sel.specifier } : {}),
+          reason: r.reason,
+        })
+      }
+    }
+  }
+
+  return {
+    failedLegIndices,
+    failedLegs,
+    validCount: selections.length - failedLegIndices.length,
+    totalCount: selections.length,
+  }
+}
+
+export default async function handler(req, res, deps = {}) {
+  const postShareFn = deps.postShare || postShare
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   const gwAuth = verifyGatewayRequest(req);
@@ -81,10 +132,10 @@ export default async function handler(req, res) {
   }
 
   try {
-    let posted = await postShare(selections, device, source, 'ng');
+    let posted = await postShareFn(selections, device, source, 'ng');
     if (!posted.data || posted.data?.bizCode === 19411) {
       await new Promise((r) => setTimeout(r, posted.data?.bizCode === 19411 ? 450 : 250));
-      posted = await postShare(selections, device, source, 'ng');
+      posted = await postShareFn(selections, device, source, 'ng');
     }
     const data = posted.data;
     if (!data) {
@@ -109,10 +160,28 @@ export default async function handler(req, res) {
     const errorMsg = data?.bizCode
       ? `SportyBet error (${data.bizCode}): ${data?.message || data?.msg || 'Rejected selections'}`
       : (data?.message || data?.msg || 'SportyBet could not book these selections');
+
+    // Identify which exact leg(s) failed — NEVER drop a leg silently or book a partial slip without user confirmation
+    let diagnosis = { failedLegIndices: [], failedLegs: [], validCount: selections.length, totalCount: selections.length };
+    if (selections.length > 1) {
+      diagnosis = await diagnoseFailedLegs(selections, device, source, 'ng', postShareFn);
+    } else if (selections.length === 1) {
+      diagnosis = {
+        failedLegIndices: [0],
+        failedLegs: [{ index: 0, ...selections[0], reason: errorMsg }],
+        validCount: 0,
+        totalCount: 1,
+      };
+    }
+
     return res.status(200).json({
       success: false,
       error: errorMsg,
       message: errorMsg,
+      failedLegIndices: diagnosis.failedLegIndices,
+      failedLegs: diagnosis.failedLegs,
+      validCount: diagnosis.validCount,
+      totalCount: diagnosis.totalCount,
       raw: data
     });
   } catch (error) {

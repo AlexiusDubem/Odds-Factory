@@ -100,6 +100,23 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
       `🎟️ *SportyBet Code:* \`${slip.bookingCode}\``,
       `🔗 Open: ${openUrl}`
     )
+  } else if (Array.isArray(slip.failedLegIndices) && slip.failedLegIndices.length > 0) {
+    const failedLabels = slip.failedLegIndices
+      .map((i) => {
+        const leg = slip.picks[i]
+        return leg ? `#${i + 1} ${leg.matchLabel} (${leg.market} @${Number(leg.odds).toFixed(2)})` : `#${i + 1}`
+      })
+      .join('; ')
+    const remaining = slip.picks.filter((_, i) => !slip.failedLegIndices.includes(i))
+    const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
+    lines.push(
+      '',
+      `⚠️ *Booking failed on:* ${failedLabels}`,
+      remaining.length > 0
+        ? `No leg was dropped automatically. If removed: *${remaining.length} games* at *@${newOdds}x*.`
+        : 'No leg was dropped automatically.',
+      'Reply *R* to remove the failed leg(s), *S* to replace them, or *0* for Menu.'
+    )
   } else if (slip.bookingError) {
     lines.push('', `⚠️ Booking note: ${slip.bookingError}`, '_Reply *C* to retry booking code._')
   } else {
@@ -449,6 +466,10 @@ async function attachBookingCodeToSlip(data) {
       data.slip.bookingCode = booked.shareCode
     } else {
       data.slip.bookingError = booked?.error || 'SportyBet could not book these selections.'
+      if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
+        data.slip.failedLegIndices = booked.failedLegIndices
+        data.slip.failedLegs = booked.failedLegs || []
+      }
     }
   } catch (err) {
     data.slip.bookingError = err?.message || 'Booking request timed out.'
@@ -461,10 +482,12 @@ async function runAndRememberSlip(jid, prompt, heading, options = {}) {
   const res = await askVercelAnalyst(prompt)
   if (res?.slip?.picks?.length) {
     await attachBookingCodeToSlip(res)
+    const hasFailedLegs = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
     setSession(jid, {
-      step: 'idle',
+      step: hasFailedLegs ? 'awaiting_booking_recovery' : 'idle',
       lastPicks: res.slip.picks,
       lastAuditedLegs: [],
+      failedLegIndices: hasFailedLegs ? res.slip.failedLegIndices : [],
       lastPrompt: prompt,
       lastHeading: heading,
       failCount: 0,
@@ -552,6 +575,38 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
       return formatAnalystSlipResponse(res, '✏️ EDITED SLIP', true)
     }
     return `${res?.reply || 'Could not edit that slip.'}\n\n_Reply *0* for Menu._`
+  }
+
+  // Explicit user confirmation for failed booking leg recovery (NEVER drop silently)
+  if (session.step === 'awaiting_booking_recovery' && Array.isArray(session.failedLegIndices) && session.failedLegIndices.length > 0) {
+    if (/^(r|remove|drop)$/i.test(lower)) {
+      const failedSet = new Set(session.failedLegIndices)
+      const kept = (session.lastPicks || []).filter((_, idx) => !failedSet.has(idx))
+      if (kept.length === 0) {
+        setSession(jid, { step: 'idle', failedLegIndices: [] })
+        return 'No legs remained after removing the failed leg(s). Reply with your target odds to build a fresh slip, or *0* for Menu.'
+      }
+      const newOdds = Number(kept.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2))
+      const newProb = Number((kept.reduce((acc, p) => acc * (p.probability || 0.65), 1) * 100).toFixed(1))
+      const updatedRes = {
+        success: true,
+        slip: { combinedOdds: newOdds, survivalProb: newProb, picks: kept },
+      }
+      await attachBookingCodeToSlip(updatedRes)
+      setSession(jid, { step: 'idle', lastPicks: kept, failedLegIndices: [] })
+      return formatAnalystSlipResponse(updatedRes, `✅ UPDATED SLIP (${kept.length} GAMES · @${newOdds.toFixed(2)}x)`, true)
+    }
+    if (/^(s|swap|replace)$/i.test(lower)) {
+      const firstFailedIdx = session.failedLegIndices[0] + 1
+      const res = await askVercelAnalyst(`swap leg ${firstFailedIdx}`, [], session.lastPicks || [])
+      if (res?.slip?.picks?.length) {
+        await attachBookingCodeToSlip(res)
+        setSession(jid, { step: 'idle', lastPicks: res.slip.picks, failedLegIndices: [] })
+        return formatAnalystSlipResponse(res, '🔄 REPLACED FAILED LEG SLIP', true)
+      }
+      setSession(jid, { step: 'idle', failedLegIndices: [] })
+      return `${res?.reply || 'Could not find a replacement fixture right now.'}\n\n_Reply *0* for Menu._`
+    }
   }
 
   // Keep only safe (green) legs & book
@@ -664,7 +719,16 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
 
   if (res?.slip?.picks?.length) {
     await attachBookingCodeToSlip(res)
-    setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP', failCount: 0 })
+    const hasFailedLegs = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
+    setSession(jid, {
+      step: hasFailedLegs ? 'awaiting_booking_recovery' : 'idle',
+      lastPicks: res.slip.picks,
+      lastAuditedLegs: [],
+      failedLegIndices: hasFailedLegs ? res.slip.failedLegIndices : [],
+      lastPrompt: text,
+      lastHeading: '🤖 AI ANALYST SLIP',
+      failCount: 0,
+    })
     let out = formatAnalystSlipResponse(res, isRolloverAsk ? '📈 DAILY ROLLOVER' : '🤖 AI ANALYST SLIP', true)
     if (isRolloverAsk) {
       out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
