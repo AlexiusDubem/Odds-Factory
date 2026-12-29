@@ -468,6 +468,7 @@ async function runAndRememberSlip(jid, prompt, heading) {
   setSession(jid, {
     step: 'idle',
     lastPicks: res?.slip?.picks || [],
+    lastAuditedLegs: [],
     lastPrompt: prompt,
     lastHeading: heading,
   })
@@ -531,7 +532,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     const res = await askVercelAnalyst(restText, [], loaded.legs)
     if (res?.slip?.picks?.length) {
       await attachBookingCodeToSlip(res)
-      setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastPrompt: restText, lastHeading: '✏️ EDITED SLIP' })
+      setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: restText, lastHeading: '✏️ EDITED SLIP' })
       return formatAnalystSlipResponse(res, '✏️ EDITED SLIP', true)
     }
     return `${res?.reply || 'Could not edit that slip.'}\n\n_Reply *0* for Menu._`
@@ -581,7 +582,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     const res = await askVercelAnalyst(text, [], ctxPicks)
     if (res?.slip?.picks?.length) {
       await attachBookingCodeToSlip(res)
-      setSession(jid, { lastPicks: res.slip.picks, lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
+      setSession(jid, { lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
       return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
     }
     return `${res?.reply || 'No response right now.'}\n\n_Reply *0* for Menu._`
@@ -656,7 +657,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   const res = await askVercelAnalyst(text, [], ctxPicks)
   if (res?.slip?.picks?.length) {
     await attachBookingCodeToSlip(res)
-    setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
+    setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: text, lastHeading: '🤖 AI ANALYST SLIP' })
     return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', true)
   }
   return `${res?.reply || 'Ask me for any odds, markets, or paste a SportyBet code!'}\n\n_Reply *0* for Menu._`

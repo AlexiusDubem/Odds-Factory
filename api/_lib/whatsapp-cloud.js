@@ -270,10 +270,10 @@ async function handleAuditCode(rawCode) {
   return lines.join('\n')
 }
 
-async function runAnalyst(message) {
+async function runAnalyst(message, currentPicks = []) {
   const res = await invokeLocalHandler(chatHandler, {
     method: 'POST',
-    body: { message, history: [], currentPicks: [] },
+    body: { message, history: [], currentPicks: Array.isArray(currentPicks) ? currentPicks : [] },
   })
   return res.data
 }
@@ -303,8 +303,8 @@ async function routeLeoMessage(waId, rawText, pushName = '') {
   }
 
   if (session.step === 'awaiting_custom_prompt') {
-    setSession(waId, { step: 'idle', lastCommand: '6' })
-    const res = await runAnalyst(text)
+    const res = await runAnalyst(text, session.lastPicks || [])
+    setSession(waId, { step: 'idle', lastCommand: '6', ...(res?.slip?.picks?.length ? { lastPicks: res.slip.picks } : {}) })
     return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
   }
 
@@ -342,8 +342,9 @@ async function routeLeoMessage(waId, rawText, pushName = '') {
     return '🤖 *AI Analyst*\n\nTell me what you want (e.g. *"10 odds corners & 1X2"*, *"5 odds 1H 1X2"*) or paste matches to audit.\n\n_Reply *0* to cancel._'
   }
 
-  setSession(waId, { step: 'idle', lastCommand: '6' })
-  return formatAnalystSlipResponse(await runAnalyst(text), '🤖 AI ANALYST SLIP', false)
+  const res = await runAnalyst(text, session.lastPicks || [])
+  setSession(waId, { step: 'idle', lastCommand: '6', ...(res?.slip?.picks?.length ? { lastPicks: res.slip.picks } : {}) })
+  return formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
 }
 
 async function sendWhatsAppCloudMessage(phoneNumberId, to, bodyText) {
