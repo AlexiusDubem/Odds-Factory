@@ -169,13 +169,15 @@ def resolve_chronological_split(
     match_dates: List[str],
     test_start_date: Optional[str] = None,
     train_ratio: float = 0.8,
+    max_train_date: Optional[str] = None,
 ) -> Tuple[np.ndarray, np.ndarray, str, str, str, str]:
     """
     Compute strict non-overlapping chronological train/test boolean masks.
 
-    Every train match has `match_date < resolved_test_start_date`, and every test
-    match has `match_date >= resolved_test_start_date`. No calendar day ever
-    straddles train and test.
+    Every train match has `match_date < resolved_test_start_date` (and
+    `match_date <= max_train_date` when specified), and every test match has
+    `match_date >= resolved_test_start_date`. No calendar day ever straddles
+    train and test.
     """
     dates_arr = np.asarray(match_dates, dtype=object)
     n = len(dates_arr)
@@ -194,7 +196,11 @@ def resolve_chronological_split(
                 raise RuntimeError("All samples share a single date; cannot form a chronological holdout.")
             cutoff = unique_dates[max(1, int(len(unique_dates) * train_ratio))]
 
-    train_mask = np.asarray([str(d)[:10] < cutoff for d in dates_arr], dtype=bool)
+    train_cap = str(max_train_date)[:10] if max_train_date else None
+    if train_cap is not None:
+        train_mask = np.asarray([str(d)[:10] < cutoff and str(d)[:10] <= train_cap for d in dates_arr], dtype=bool)
+    else:
+        train_mask = np.asarray([str(d)[:10] < cutoff for d in dates_arr], dtype=bool)
     test_mask = np.asarray([str(d)[:10] >= cutoff for d in dates_arr], dtype=bool)
 
     if not np.any(train_mask) or not np.any(test_mask):
@@ -322,6 +328,7 @@ def run_training(
     sync_first: bool = False,
     version: Optional[str] = None,
     test_start_date: Optional[str] = None,
+    max_train_date: Optional[str] = None,
     db_path: Path = DB_PATH,
     candidates_dir: Path = CANDIDATES_DIR,
     min_samples: int = 300,
@@ -355,7 +362,11 @@ def run_training(
         train_end_date,
         resolved_test_start,
         test_end_date,
-    ) = resolve_chronological_split(match_dates, test_start_date=test_start_date)
+    ) = resolve_chronological_split(
+        match_dates,
+        test_start_date=test_start_date,
+        max_train_date=max_train_date,
+    )
 
     X_train, X_test = X[train_mask], X[test_mask]
     labels_test = {k: v[test_mask] for k, v in labels.items()}

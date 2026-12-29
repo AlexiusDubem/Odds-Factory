@@ -153,6 +153,26 @@ def record_settled_outcomes(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+# Verified cutoff dates for legacy champion bundles that did not store `train_end_date`.
+# Verified from Step 1 backup DB: `ofi-v1.202612070221` trained 1X2/O-U/BTTS through
+# 2025-01-25 and `ht_o05` through 2025-10-17; matches strictly after 2025-10-17 are
+# unseen by every head.
+LEGACY_CHAMPION_TRAIN_END_DATES: Dict[str, str] = {
+    "ofi-v1.202612070221": "2025-10-17",
+}
+
+
+def get_champion_train_end_date(champion_bundle: Dict[str, Any]) -> Tuple[Optional[str], bool]:
+    """Return `(train_end_date, is_legacy_recorded)` for a champion bundle."""
+    explicit = champion_bundle.get("train_end_date") or (champion_bundle.get("metrics") or {}).get("train_end_date")
+    if explicit:
+        return str(explicit)[:10], False
+    ver = str(champion_bundle.get("version") or "").strip()
+    if ver in LEGACY_CHAMPION_TRAIN_END_DATES:
+        return LEGACY_CHAMPION_TRAIN_END_DATES[ver], True
+    return None, False
+
+
 def check_champion_test_overlap(
     champion_bundle: Dict[str, Any],
     test_start_date: str,
@@ -161,12 +181,13 @@ def check_champion_test_overlap(
     Verify that the current champion did not train on any match in the holdout
     test set (`match_date >= test_start_date`).
     """
-    train_end = champion_bundle.get("train_end_date") or (champion_bundle.get("metrics") or {}).get("train_end_date")
+    train_end, is_legacy_recorded = get_champion_train_end_date(champion_bundle)
     if train_end:
         train_end_str = str(train_end)[:10]
         overlaps = train_end_str >= str(test_start_date)[:10]
         return {
             "cutoff_recorded": True,
+            "is_legacy_cutoff": is_legacy_recorded,
             "champion_train_end_date": train_end_str,
             "trained_on_test_set": overlaps,
             "note": (
@@ -176,11 +197,12 @@ def check_champion_test_overlap(
             ),
         }
 
-    # Legacy champion bundle without explicit train_end_date
+    # Unknown legacy champion bundle without any recorded cutoff
     trained_at = str(champion_bundle.get("trained_at") or "")[:10]
     possible_overlap = bool(trained_at and trained_at >= str(test_start_date)[:10])
     return {
         "cutoff_recorded": False,
+        "is_legacy_cutoff": False,
         "champion_train_end_date": None,
         "champion_trained_at": trained_at or None,
         "trained_on_test_set": possible_overlap,
@@ -257,6 +279,24 @@ def retrain_champion_if_improved(
     if len(X) < min_samples:
         raise RuntimeError(f"Insufficient samples for retrain gate: {len(X)}")
 
+    champ_path = Path(champion_pkl_path)
+    existing_champion_bundle: Optional[Dict[str, Any]] = None
+    max_train_date: Optional[str] = None
+    effective_test_start = test_start_date
+
+    if champ_path.exists():
+        with open(champ_path, "rb") as f:
+            existing_champion_bundle = pickle.load(f)
+        champ_train_end, is_legacy_cutoff = get_champion_train_end_date(existing_champion_bundle)
+        if is_legacy_cutoff and champ_train_end:
+            # When comparing against the legacy champion, candidate MUST train ONLY up to
+            # the legacy champion's train_end_date and be tested strictly after it.
+            max_train_date = champ_train_end
+            if not effective_test_start:
+                # First calendar day strictly after champ_train_end
+                from datetime import date as _date, timedelta as _timedelta
+                effective_test_start = (_date.fromisoformat(champ_train_end) + _timedelta(days=1)).isoformat()
+
     (
         _train_mask,
         test_mask,
@@ -264,7 +304,11 @@ def retrain_champion_if_improved(
         train_end_date,
         resolved_test_start,
         test_end_date,
-    ) = resolve_chronological_split(match_dates, test_start_date=test_start_date)
+    ) = resolve_chronological_split(
+        match_dates,
+        test_start_date=effective_test_start,
+        max_train_date=max_train_date,
+    )
 
     X_test = X[test_mask]
     labels_test = {k: v[test_mask] for k, v in labels.items()}
@@ -274,6 +318,7 @@ def retrain_champion_if_improved(
         sync_first=False,
         version=version,
         test_start_date=resolved_test_start,
+        max_train_date=max_train_date,
         db_path=db_path,
         candidates_dir=candidates_dir,
         min_samples=min_samples,
@@ -284,8 +329,7 @@ def retrain_champion_if_improved(
 
     candidate_eval = evaluate_bundle_on_dataset(candidate_bundle, X_test, labels_test)
 
-    champ_path = Path(champion_pkl_path)
-    if not champ_path.exists():
+    if existing_champion_bundle is None:
         promoted = False
         reason = "No existing champion found."
         if promote:
@@ -315,9 +359,7 @@ def retrain_champion_if_improved(
             "new_metrics": cand_info,
         }
 
-    with open(champ_path, "rb") as f:
-        champion_bundle = pickle.load(f)
-
+    champion_bundle = existing_champion_bundle
     overlap_check = check_champion_test_overlap(champion_bundle, resolved_test_start)
     champion_eval = evaluate_bundle_on_dataset(champion_bundle, X_test, labels_test)
 

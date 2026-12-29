@@ -300,6 +300,78 @@ class TestRetrainGate(unittest.TestCase):
         champs = _get_champion_row(fresh_db)
         self.assertEqual([c["version"] for c in champs], ["champ-bootstrap-v1"])
 
+    def test_legacy_champion_cutoff_2025_10_17_enforced_for_candidate_and_test(self) -> None:
+        # Verify legacy champion cutoff lookup
+        legacy_bundle = {"version": "ofi-v1.202612070221", "trained_at": "2026-12-07T02:21:18Z"}
+        ov_before = check_champion_test_overlap(legacy_bundle, "2025-10-17")
+        self.assertTrue(ov_before["cutoff_recorded"])
+        self.assertEqual(ov_before["champion_train_end_date"], "2025-10-17")
+        self.assertTrue(ov_before["trained_on_test_set"])
+
+        ov_after = check_champion_test_overlap(legacy_bundle, "2025-10-18")
+        self.assertTrue(ov_after["cutoff_recorded"])
+        self.assertFalse(ov_after["trained_on_test_set"])
+
+        # Seed matches spanning 2025-01-01 through 2026-03-01 and create a legacy-versioned champion
+        leg_root = self.root / "legacy_gate"
+        leg_root.mkdir(parents=True, exist_ok=True)
+        leg_db = leg_root / "warehouse.db"
+        leg_cand = leg_root / "candidates"
+        leg_champ = leg_root / "ofi_champion.pkl"
+        leg_node = leg_root / "ofi_model_weights.json"
+
+        conn = init_db(leg_db)
+        teams = [f"Team_{i}" for i in range(12)]
+        rng = np.random.default_rng(77)
+        start = date(2025, 1, 1)
+        rows = []
+        for idx in range(420):
+            m_date = (start + timedelta(days=idx)).isoformat()
+            hi = idx % 12
+            ai = (idx * 5 + 1) % 12
+            if hi == ai:
+                ai = (ai + 1) % 12
+            rows.append((m_date, "Testland", "Test League", "TST", teams[hi], teams[ai], int(rng.poisson(1.4)), int(rng.poisson(1.1)), 0, 0, "test"))
+        conn.executemany(
+            "INSERT OR IGNORE INTO matches (match_date, country, league, division_code, home_team, away_team, fthg, ftag, hthg, htag, source) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        conn.commit()
+        conn.close()
+
+        # Train a dummy champion and strip train_end_date to simulate legacy ofi-v1.202612070221
+        base = run_training(
+            sync_first=False,
+            version="ofi-v1.202612070221",
+            test_start_date="2025-10-18",
+            db_path=leg_db,
+            candidates_dir=leg_cand,
+            min_samples=100,
+        )
+        with open(Path(base["candidate_dir"]) / "candidate.pkl", "rb") as f:
+            b = pickle.load(f)
+        b.pop("train_end_date", None)
+        b["metrics"].pop("train_end_date", None)
+        with open(leg_champ, "wb") as f:
+            pickle.dump(b, f)
+
+        # Compare candidate against legacy champion with test_start_date=2025-12-01 (strictly after 2025-10-17)
+        # Candidate MUST still train ONLY up to 2025-10-17!
+        res = retrain_champion_if_improved(
+            test_start_date="2025-12-01",
+            version="cand-vs-legacy",
+            promote=False,
+            db_path=leg_db,
+            champion_pkl_path=leg_champ,
+            node_export_path=leg_node,
+            candidates_dir=leg_cand,
+            min_samples=100,
+        )
+        self.assertFalse(res["champion_overlap"]["trained_on_test_set"])
+        self.assertLessEqual(res["split"]["train_end_date"], "2025-10-17")
+        self.assertGreaterEqual(res["split"]["test_start_date"], "2025-12-01")
+        self.assertLessEqual(res["new_metrics"]["train_end_date"], "2025-10-17")
+
 
 if __name__ == "__main__":
     unittest.main()
