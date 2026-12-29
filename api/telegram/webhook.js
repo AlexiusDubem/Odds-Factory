@@ -30,6 +30,7 @@ import {
   isUserFrustrated,
 } from '../_lib/bot-ux.js'
 import { getBotSession, saveBotSession } from '../_lib/bot-state-store.js'
+import { formatPickProbabilityLabel } from '../_lib/probability-labels.js'
 import {
   answerTelegramCallback,
   assembleSlipNearTarget,
@@ -225,10 +226,10 @@ async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
     '━━━━━━━━━━━━━━━━━━━━',
   ]
   top.forEach((p, idx) => {
-    const probPct = Math.round((p.probability || 0.65) * 100)
+    const probText = formatPickProbabilityLabel(p)
     lines.push(
       `<b>${idx + 1}. ${escapeHtml(p.matchLabel)}</b>`,
-      `   ▸ <b>${escapeHtml(p.market)}</b> @<b>${Number(p.odds).toFixed(2)}</b> · ${probPct}%`,
+      `   ▸ <b>${escapeHtml(p.market)}</b> @<b>${Number(p.odds).toFixed(2)}</b> · ${escapeHtml(probText)}`,
       `   <i>${escapeHtml(p.league)} · ${escapeHtml(p.kickoff || 'Today')}</i>`
     )
   })
@@ -312,10 +313,10 @@ async function handleBuildAndBook(
   ]
 
   assembled.legs.forEach((p, idx) => {
-    const pct = Math.round((p.probability || 0.65) * 100)
+    const probText = formatPickProbabilityLabel(p)
     lines.push(
       `<b>${idx + 1}. ${escapeHtml(p.matchLabel)}</b>`,
-      `   ▸ ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${pct}%)${p.league ? ` · <i>${escapeHtml(p.league)}</i>` : ''}`
+      `   ▸ ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${escapeHtml(probText)})${p.league ? ` · <i>${escapeHtml(p.league)}</i>` : ''}`
     )
   })
 
@@ -547,9 +548,9 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   if (slipPicks.length > 0) {
     lines.push('', `<b>${escapeHtml(data.slip.title || 'Generated Slip')}</b>`)
     slipPicks.slice(0, 20).forEach((p, idx) => {
-      const pct = Math.round((p.probability || 0.65) * 100)
+      const probText = formatPickProbabilityLabel(p)
       lines.push(
-        `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b> — ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${pct}%)`
+        `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b> — ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b> (${escapeHtml(probText)})`
       )
     })
     if (slipPicks.length > 20) {

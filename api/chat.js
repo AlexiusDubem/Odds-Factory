@@ -17,6 +17,7 @@ import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
+import { computeSlipWinChancePct, formatPickProbabilityLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
 import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
@@ -468,9 +469,12 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
             outcomeId: matchedLine.outcomeId,
             specifier: matchedLine.specifier,
             odds: matchedLine.odds,
-            probability: Math.max(0.08, Math.min(0.92, (1 / matchedLine.odds) * 0.94)),
-            edge: 0,
-            modelRationale: `${matchedLine.label} (@${matchedLine.odds.toFixed(2)}) matched directly from live SportyBet markets.`,
+            probability: null,
+            rawModelProbability: null,
+            marketProbability: matchedLine.odds > 1 ? Number((1 / matchedLine.odds).toFixed(6)) : null,
+            probabilitySource: 'market-based',
+            edge: null,
+            modelRationale: `${matchedLine.label} (@${matchedLine.odds.toFixed(2)}) matched directly from live SportyBet markets (market-based; not model-rated).`,
           }
         } catch {
           return null
@@ -571,7 +575,8 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   }
 
   const combinedOdds = Number(accOdds.toFixed(2))
-  const survivalProb = Number((selected.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1))
+  const survivalProb = computeSlipWinChancePct(selected)
+  const survivalLabel = survivalProb !== null ? `${survivalProb}%` : 'not rated'
 
   const newsMap = await batchAnalyzeWithOFIAndScraper(selected, { maxFixtures: Math.min(10, selected.length), timeoutMs: 2600 }).catch(() => new Map())
 
@@ -581,7 +586,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     const formNote = (newsCtx?.homeFormStr || newsCtx?.awayFormStr) ? ` | ScrapedForm:${p.homeTeam}(${newsCtx.homeFormStr || '—'}) vs ${p.awayTeam}(${newsCtx.awayFormStr || '—'})` : ''
     const injuryNote = newsCtx?.injuries?.[0] ? ` | Injury:${newsCtx.injuries[0]}` : ''
     const newsNote = !injuryNote && newsCtx?.bullets?.[0] ? ` | News:${newsCtx.bullets[0]}` : ''
-    return `${i + 1}. ID:${p.id} | ${p.matchLabel} (${p.league}) | OFI Pick: ${p.market} @${p.odds} | OFI WinProb:${Math.round((p.probability || 0.65) * 100)}% | Facts:${p.modelRationale || ''}${formNote}${injuryNote}${newsNote}`
+    return `${i + 1}. ID:${p.id} | ${p.matchLabel} (${p.league}) | Pick: ${p.market} @${p.odds} | Rating:${formatPickProbabilityLabel(p)} | Facts:${p.modelRationale || ''}${formNote}${injuryNote}${newsNote}`
   }).join('\n')
 
   const gem = await geminiImpl({
@@ -603,15 +608,17 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   })
 
   const formattedLegs = selected.map((p) => {
-    const probPct = Math.round((p.probability || 0.65) * 100)
-    const isRisky = probPct < 55 || p.odds >= 2.15 || Boolean(p.optaStats?.trapWarning)
+    const probPct = typeof p.probability === 'number' && Number.isFinite(p.probability) ? Math.round(p.probability * 100) : null
+    const isRisky = (probPct !== null && probPct < 55) || p.odds >= 2.15 || Boolean(p.optaStats?.trapWarning)
     const gemReason = gem?.reasons?.[p.id]
+    const ratingLabel = formatPickProbabilityLabel(p)
     const cleanReason = (typeof gemReason === 'string' && gemReason.length > 12 && !/opta/i.test(gemReason))
       ? gemReason
-      : (p.modelRationale || `${p.matchLabel}: calibrated at ${probPct}% hit probability.`)
+      : (p.modelRationale || `${p.matchLabel}: ${ratingLabel}.`)
     return {
       ...p,
-      probability: p.probability || 0.65,
+      probability: typeof p.probability === 'number' && Number.isFinite(p.probability) ? p.probability : null,
+      probabilitySource: p.probabilitySource || (isUnmodelledMarket(p) ? 'market-based' : (p.rawModelProbability != null ? 'model' : 'not rated')),
       isRisky,
       riskNote: isRisky ? 'Consider removing or swapping for lower odds if chasing higher ticket safety.' : null,
       modelRationale: isRisky && !cleanReason.startsWith('⚠️') ? `⚠️ Risky (Suggest Remove): ${cleanReason}` : cleanReason,
@@ -721,8 +728,8 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       continue
     }
 
-    let prob = Math.max(0.08, Math.min(0.95, (1 / matchedLine.odds) * 0.945))
-    let edge = 0
+    let prob = null
+    let edge = null
     let trapWarning = null
     let rationale = ''
     let optaStats = null
@@ -978,9 +985,12 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
             outcomeId: matchedLine.outcomeId,
             specifier: matchedLine.specifier,
             odds: matchedLine.odds,
-            probability: Math.max(0.08, Math.min(0.95, (1 / matchedLine.odds) * 0.945)),
+            probability: null,
+            rawModelProbability: null,
+            marketProbability: matchedLine.odds > 1 ? Number((1 / matchedLine.odds).toFixed(6)) : null,
+            probabilitySource: 'market-based',
             isRisky: false,
-            modelRationale: `Updated to ${matchedLine.label} (@${matchedLine.odds.toFixed(2)}) as requested.`,
+            modelRationale: `Updated to ${matchedLine.label} (@${matchedLine.odds.toFixed(2)}, market-based) as requested.`,
           }
         } catch {
           return hasSpecificTarget ? leg : null
@@ -1030,7 +1040,7 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
   }
 
   const combinedOdds = Number(workingLegs.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
-  const survivalProb = Number((workingLegs.reduce((a, p) => a * (p.probability || 0.62), 1) * 100).toFixed(1))
+  const survivalProb = computeSlipWinChancePct(workingLegs)
 
   await logPicksToLedger(workingLegs, 'chat-edit').catch(() => {})
 

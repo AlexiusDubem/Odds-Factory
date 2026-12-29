@@ -28,6 +28,7 @@ import {
   getDetailedTaskLink,
   isUserFrustrated,
 } from '../../../api/_lib/bot-ux.js'
+import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../../../api/_lib/probability-labels.js'
 
 const SESSION_TTL_MS = 25 * 60 * 1000
 const userSessions = new Map()
@@ -75,18 +76,18 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
     return `${data.reply || 'No qualifying matches found right now.'}\n\nReply *0* for Menu.`
   }
 
-  const hitPct = slip.survivalProbability ?? slip.survivalProb ?? 65
+  const hitText = formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
   const lines = [
     `*${heading}*`,
-    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · Est. Hit: *${hitPct}%*`,
+    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
     '━━━━━━━━━━━━━━━',
   ]
 
   slip.picks.forEach((p, idx) => {
-    const pct = Math.round((p.probability || 0.65) * 100)
+    const probText = formatPickProbabilityLabel(p)
     lines.push(
       `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ ${p.market} *@${Number(p.odds).toFixed(2)}* (${pct}%)`
+      `   ▸ ${p.market} *@${Number(p.odds).toFixed(2)}* (${probText})`
     )
     if (p.modelRationale) {
       lines.push(`   _${String(p.modelRationale).slice(0, 120)}_`)
@@ -151,10 +152,10 @@ async function handleTodayPicks(jid) {
   ]
 
   top.forEach((p, idx) => {
-    const pct = Math.round((p.probability || 0.65) * 100)
+    const probText = formatPickProbabilityLabel(p)
     lines.push(
       `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ *${p.market}* @*${Number(p.odds).toFixed(2)}* · ${pct}%`,
+      `   ▸ *${p.market}* @*${Number(p.odds).toFixed(2)}* · ${probText}`,
       `   _${p.league} · ${p.kickoff || 'Today'}_`
     )
   })
@@ -587,7 +588,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
         return 'No legs remained after removing the failed leg(s). Reply with your target odds to build a fresh slip, or *0* for Menu.'
       }
       const newOdds = Number(kept.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2))
-      const newProb = Number((kept.reduce((acc, p) => acc * (p.probability || 0.65), 1) * 100).toFixed(1))
+      const newProb = computeSlipWinChancePct(kept)
       const updatedRes = {
         success: true,
         slip: { combinedOdds: newOdds, survivalProb: newProb, picks: kept },

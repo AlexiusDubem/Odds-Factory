@@ -24,6 +24,7 @@ import { explainMarketInPlainEnglish } from '../engine/allowedMarkets'
 import { batchGenerateEvidenceRationales } from '../engine/geminiService'
 import { PunterKycModal, DEFAULT_PUNTER_DNA, type PunterDna } from './PunterKycModal'
 import { CompactBanner, StatusPill, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
+import { computeSlipWinChancePct } from '../utils/probabilityLabels'
 
 interface Props {
   onSendToAudit?: (slip: Slip) => void
@@ -799,9 +800,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }, [stake, combinedOdds])
 
   const survivalProbability = useMemo(() => {
-    if (chosenPicks.length === 0) return 0
-    const rawProb = chosenPicks.reduce((acc, p) => acc * (p.probability || 0.78), 1)
-    return Math.max(0.1, Number((rawProb * 100).toFixed(1)))
+    return computeSlipWinChancePct(chosenPicks)
   }, [chosenPicks])
 
   const handleRemovePick = (pickId: string) => {
@@ -1681,9 +1680,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               </div>
 
               <div className="p-2.5 bg-[#0f271e]/70 rounded-xl border border-[#2d5543]">
-                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase block">Win Chance</span>
+                <span className="text-[10px] font-mono text-[#b4d4bd] uppercase block">All-Legs Win Chance</span>
                 <div className="text-lg sm:text-xl font-mono font-black text-white">
-                  {survivalProbability}%
+                  {survivalProbability !== null ? `${survivalProbability}%` : 'not rated'}
                 </div>
               </div>
 

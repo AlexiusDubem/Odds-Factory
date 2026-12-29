@@ -210,15 +210,15 @@ export const DashboardPanel = ({ }: Props) => {
               </div>
             ) : (
               livePicks.map((pick) => {
-                const prob = pick.probability || 0.75
-                const impliedProb = 1 / pick.odds
-                const edge = prob - impliedProb
-                const isSafeBanker = prob >= 0.78
+                const prob = typeof pick.probability === 'number' && pick.probability > 0 ? pick.probability : null
+                const impliedProb = pick.odds > 1 ? 1 / pick.odds : 0
+                const edge = prob !== null ? prob - impliedProb : 0
+                const isSafeBanker = prob !== null && prob >= 0.78
 
                 return (
                   <article
                     key={pick.id}
-                    onClick={() => navigate('/builder')}
+                    onClick={() => navigate('/build')}
                     className="p-4 sm:p-5 hover:bg-[#fbfcf9] transition-colors cursor-pointer grid grid-cols-[1fr_auto] gap-3.5 items-center"
                   >
                     <div className="min-w-0 space-y-1.5">
@@ -233,10 +233,10 @@ export const DashboardPanel = ({ }: Props) => {
                       </div>
                       <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-[#52615b] pt-0.5">
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Model Est.: <b>{Math.round(prob * 100)}%</b>
+                          Model Est.: <b>{prob !== null ? `${Math.round(prob * 100)}%` : 'not rated'}</b>
                         </span>
                         <span className="bg-[#f0f4f1] px-1.5 py-0.5 rounded">
-                          Book Implied: <b>{Math.round(impliedProb * 100)}%</b>
+                          Book Implied: <b>{impliedProb > 0 ? `${Math.round(impliedProb * 100)}%` : '—'}</b>
                         </span>
                         <span className="bg-[#f0f4f1] text-[#3d5248] px-1.5 py-0.5 rounded font-semibold">
                           Diff: {edge >= 0 ? `+${(edge * 100).toFixed(1)}%` : `${(edge * 100).toFixed(1)}%`}

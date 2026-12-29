@@ -14,6 +14,7 @@ import evalLegsHandler from '../eval-legs.js'
 import { invokeLocalHandler } from './telegram-client.js'
 import { logPicksToLedger } from './prediction-ledger.js'
 import { getBotSession, saveBotSession } from './bot-state-store.js'
+import { formatPickProbabilityLabel, formatSlipWinChanceLabel } from './probability-labels.js'
 import {
   WEB_ROUTES,
   buildMainMenuText,
@@ -54,17 +55,18 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
     return `${data.reply || 'No qualifying matches found right now.'}\n\nReply *0* for Menu.`
   }
 
+  const hitText = formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
   const lines = [
     `*${heading}*`,
-    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · Est. Hit: *${slip.survivalProbability || 65}%*`,
+    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
     '━━━━━━━━━━━━━━━',
   ]
 
   slip.picks.forEach((p, idx) => {
-    const pct = Math.round((p.probability || 0.65) * 100)
+    const probText = formatPickProbabilityLabel(p)
     lines.push(
       `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ ${p.market} *@${Number(p.odds).toFixed(2)}* (${pct}%)`
+      `   ▸ ${p.market} *@${Number(p.odds).toFixed(2)}* (${probText})`
     )
   })
 
@@ -110,10 +112,10 @@ async function handleTodayPicks(waId) {
   ]
 
   top.forEach((p, idx) => {
-    const pct = Math.round((p.probability || 0.65) * 100)
+    const probText = formatPickProbabilityLabel(p)
     lines.push(
       `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ *${p.market}* @*${Number(p.odds).toFixed(2)}* · ${pct}%`,
+      `   ▸ *${p.market}* @*${Number(p.odds).toFixed(2)}* · ${probText}`,
       `   _${p.league} · ${p.kickoff || 'Today'}_`
     )
   })

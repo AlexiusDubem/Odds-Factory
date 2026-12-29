@@ -276,7 +276,7 @@ export function EliteSinglesExplorer({
                     {group.homeTeam} <span className="font-normal text-xs text-zinc-400">vs</span> {group.awayTeam}
                   </h3>
                   <div className="text-[11px] text-zinc-500 font-mono">
-                    Confidence: <span className="text-emerald-700 font-bold">{Math.round((group.bestPick.probability || 0.75) * 100)}%</span>
+                    Rating: <span className="text-emerald-700 font-bold">{typeof group.bestPick.probability === 'number' && group.bestPick.probability > 0 ? `${Math.round(group.bestPick.probability * 100)}%` : 'not rated'}</span>
                   </div>
                 </div>
 
