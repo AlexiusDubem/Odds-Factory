@@ -327,13 +327,20 @@ export default async function handler(req, res) {
 
   try {
     // Full-slate scan across Core + Expanded + Combo/OR-Combo/Clean-Sheet SportyBet markets
-    const CHUNK_CORE = CORE_SPORTYBET_MARKET_IDS.join('%2C')
-    const CHUNK_EXPANDED = EXPANDED_SCAN_MARKET_IDS.join('%2C')
-    const CHUNK_COMBO_A = COMBO_SPECIAL_SCAN_MARKET_IDS.slice(0, 11).join('%2C')
-    const CHUNK_COMBO_B = COMBO_SPECIAL_SCAN_MARKET_IDS.slice(11).join('%2C')
+    // SportyBet accepts all 39 market IDs in one request, avoiding bizCode 19411 rate limits from parallel chunk storms.
+    const ALL_SCAN_MARKET_IDS = [...new Set([
+      ...CORE_SPORTYBET_MARKET_IDS,
+      ...EXPANDED_SCAN_MARKET_IDS,
+      ...COMBO_SPECIAL_SCAN_MARKET_IDS,
+    ])]
+    const HALF_SPLIT = Math.ceil(ALL_SCAN_MARKET_IDS.length / 2)
+    const CHUNK_ALL = ALL_SCAN_MARKET_IDS.join('%2C')
+    const CHUNK_HALF_1 = ALL_SCAN_MARKET_IDS.slice(0, HALF_SPLIT).join('%2C')
+    const CHUNK_HALF_2 = ALL_SCAN_MARKET_IDS.slice(HALF_SPLIT).join('%2C')
 
+    const REGION_ORDER = ['ng', 'ke', 'gh', 'tz']
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
-      if (!marketParam) return { tournaments: [], totalNum: 0 }
+      if (!marketParam) return { ok: false, tournaments: [], totalNum: 0 }
       const attempt = async (regionCode = 'ng') => {
         try {
           const resp = await fetch(
@@ -346,30 +353,33 @@ export default async function handler(req, res) {
                 'Origin': 'https://www.sportybet.com',
                 'Referer': `https://www.sportybet.com/${regionCode}/`,
               },
-              signal: AbortSignal.timeout(5500),
+              signal: AbortSignal.timeout(6500),
             }
           )
           const text = await resp.text()
           if (!text || !text.trim().startsWith('{')) return null
           const body = JSON.parse(text)
           if (body?.bizCode === 19411) return { rateLimited: true, tournaments: [], totalNum: 0 }
-          if (body?.bizCode !== 10000 && !body?.data?.tournaments) return null
+          const tournaments = body?.data?.tournaments || []
+          if (body?.bizCode !== 10000 && tournaments.length === 0) return null
           return {
             ok: true,
-            tournaments: body.data?.tournaments || [],
-            totalNum: Number(body.data?.totalNum || 0),
+            region: regionCode,
+            tournaments,
+            totalNum: Number(body?.data?.totalNum || 0),
           }
         } catch {
           return null
         }
       }
-      const first = await attempt('ng')
-      if (first?.ok) return first
-      await new Promise((r) => setTimeout(r, first?.rateLimited ? 350 : 200))
-      const retryNg = await attempt('ng')
-      if (retryNg?.ok) return retryNg
-      const gh = await attempt('gh')
-      return gh?.ok ? gh : { tournaments: [], totalNum: 0 }
+      for (let i = 0; i < REGION_ORDER.length; i++) {
+        const res = await attempt(REGION_ORDER[i])
+        if (res?.ok) return res
+        if (i < REGION_ORDER.length - 1) {
+          await new Promise((r) => setTimeout(r, 200))
+        }
+      }
+      return { ok: false, tournaments: [], totalNum: 0 }
     }
 
     const mergeTournamentLists = (lists) => {
@@ -409,38 +419,49 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
-      const [p1CoreRes, p1ExpRes, p1ComboARes, p1ComboBRes] = await Promise.all([
-        fetchChunk(CHUNK_CORE, queryTimeline, 1),
-        fetchChunk(CHUNK_EXPANDED, queryTimeline, 1),
-        fetchChunk(CHUNK_COMBO_A, queryTimeline, 1),
-        fetchChunk(CHUNK_COMBO_B, queryTimeline, 1),
-      ])
-      const totalNum = Number(p1CoreRes?.totalNum || p1ExpRes?.totalNum || 0)
-      const totalPages = totalNum > 0 ? Math.min(50, Math.max(1, Math.ceil(totalNum / 100))) : 8
+      const p1All = await fetchChunk(CHUNK_ALL, queryTimeline, 1)
+      let usedHalves = false
+      let p1Lists = []
+      let p1TotalNum = Number(p1All?.totalNum || 0)
+
+      if (Array.isArray(p1All?.tournaments) && p1All.tournaments.length > 0) {
+        p1Lists = [p1All.tournaments]
+      } else {
+        usedHalves = true
+        const p1Half1 = await fetchChunk(CHUNK_HALF_1, queryTimeline, 1)
+        await new Promise((r) => setTimeout(r, 150))
+        const p1Half2 = await fetchChunk(CHUNK_HALF_2, queryTimeline, 1)
+        p1TotalNum = Number(p1Half1?.totalNum || p1Half2?.totalNum || 0)
+        if (p1Half1?.tournaments?.length) p1Lists.push(p1Half1.tournaments)
+        if (p1Half2?.tournaments?.length) p1Lists.push(p1Half2.tournaments)
+      }
+
+      if (p1TotalNum <= 100) {
+        return mergeTournamentLists(p1Lists)
+      }
+
+      const totalPages = Math.min(20, Math.ceil(p1TotalNum / 100))
       const extraLists = []
-      const BATCH_SIZE = 6
+      const BATCH_SIZE = 3
       for (let startPg = 2; startPg <= totalPages; startPg += BATCH_SIZE) {
         const batchReqs = []
         for (let pg = startPg; pg < Math.min(totalPages + 1, startPg + BATCH_SIZE); pg++) {
-          batchReqs.push(fetchChunk(CHUNK_CORE, queryTimeline, pg))
-          batchReqs.push(fetchChunk(CHUNK_EXPANDED, queryTimeline, pg))
-          if (pg <= 6) {
-            batchReqs.push(fetchChunk(CHUNK_COMBO_A, queryTimeline, pg))
-            batchReqs.push(fetchChunk(CHUNK_COMBO_B, queryTimeline, pg))
+          if (usedHalves) {
+            batchReqs.push(fetchChunk(CHUNK_HALF_1, queryTimeline, pg))
+            batchReqs.push(fetchChunk(CHUNK_HALF_2, queryTimeline, pg))
+          } else {
+            batchReqs.push(fetchChunk(CHUNK_ALL, queryTimeline, pg))
           }
         }
         const batchRes = await Promise.all(batchReqs)
         for (const r of batchRes) {
           if (r?.tournaments?.length) extraLists.push(r.tournaments)
         }
+        if (startPg + BATCH_SIZE <= totalPages) {
+          await new Promise((r) => setTimeout(r, 150))
+        }
       }
-      return mergeTournamentLists([
-        p1CoreRes.tournaments || [],
-        p1ExpRes.tournaments || [],
-        p1ComboARes.tournaments || [],
-        p1ComboBRes.tournaments || [],
-        ...extraLists,
-      ])
+      return mergeTournamentLists([...p1Lists, ...extraLists])
     }
 
     const effectiveQueryTimeline = requestedDuration === 'today' ? '24' : timeline
@@ -795,17 +816,28 @@ function selectFeedPicks(picks = []) {
     const chosen = []
     const chosenIds = new Set()
     const seenFamilies = new Set()
+    const seenMarketIds = new Set()
     for (const pick of group) {
       const fam = pick.marketFamily || 'specials'
       if (!seenFamilies.has(fam)) {
         seenFamilies.add(fam)
+        seenMarketIds.add(String(pick.marketId || ''))
         chosen.push(slimPick(pick))
         chosenIds.add(pick.id)
       }
       if (chosen.length >= 12) break
     }
     for (const pick of group) {
-      if (chosen.length >= 10) break
+      if (chosen.length >= 16) break
+      const mId = String(pick.marketId || '')
+      if (!chosenIds.has(pick.id) && !seenMarketIds.has(mId)) {
+        seenMarketIds.add(mId)
+        chosen.push(slimPick(pick))
+        chosenIds.add(pick.id)
+      }
+    }
+    for (const pick of group) {
+      if (chosen.length >= 16) break
       if (!chosenIds.has(pick.id)) {
         chosen.push(slimPick(pick))
         chosenIds.add(pick.id)

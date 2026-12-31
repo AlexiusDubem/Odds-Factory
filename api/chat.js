@@ -459,18 +459,28 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
         if (!teamFilters.some((tf) => label.includes(tf))) return false
       }
       const mText = String(p.market || '').toLowerCase()
+      const mName = String(p.marketName || '').toLowerCase()
+      const mCombined = `${mText} ${mName}`
       if (!wantsMicroOdds && (mText === 'over 0.5 goals' || (mText.includes('over 0.5') && !mText.includes('1h') && !mText.includes('2h') && String(p.marketId || '') === '18'))) {
         return false
       }
       if (exactPhrase) {
-        if (exactPhrase === 'home or away') {
-          if (!mText.includes('home or away') && !mText.includes('home/away') && !/\b12\b/.test(mText)) return false
-        } else if (exactPhrase === 'home or draw') {
-          if (!mText.includes('home or draw') && !mText.includes('home/draw') && !/\b1x\b/.test(mText)) return false
-        } else if (exactPhrase === 'draw or away') {
-          if (!mText.includes('draw or away') && !mText.includes('away or draw') && !mText.includes('draw/away') && !/\bx2\b/.test(mText)) return false
-        } else if (!mText.includes(exactPhrase)) {
-          return false
+        const matchedStrictId = strictIds.length > 0 && strictIds.includes(String(p.marketId || ''))
+        if (!matchedStrictId) {
+          const phraseNorm = exactPhrase.replace(/\b(home|away)\s+or\s+/g, '$1 team or ')
+          if (exactPhrase === 'home or away') {
+            if (!mCombined.includes('home or away') && !mCombined.includes('home/away') && !/\b12\b/.test(mCombined)) return false
+          } else if (exactPhrase === 'home or draw') {
+            if (!mCombined.includes('home or draw') && !mCombined.includes('home/draw') && !/\b1x\b/.test(mCombined)) return false
+          } else if (exactPhrase === 'draw or away') {
+            if (!mCombined.includes('draw or away') && !mCombined.includes('away or draw') && !mCombined.includes('draw/away') && !/\bx2\b/.test(mCombined)) return false
+          } else if (
+            !mCombined.includes(exactPhrase) &&
+            !mCombined.includes(phraseNorm) &&
+            !mCombined.replace(/\bteam\s+/g, '').includes(exactPhrase.replace(/\bteam\s+/g, ''))
+          ) {
+            return false
+          }
         }
       }
       if (enforceStrict && strictIds.length > 0 && !strictIds.includes(String(p.marketId || ''))) return false
@@ -610,7 +620,13 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   if (byEvent.size === 0) {
     const scopeText = leagueFilters.length > 0
       ? `requested league (${leagueFilters.join(', ')})`
-      : exactPhrase || wantedMarkets.join(', ')
+      : exactPhrase
+        ? exactPhrase
+        : wantedMarkets[0] === 'ALL'
+          ? (excludedMarkets.size > 0
+              ? `upcoming football markets (excluding ${[...excludedMarkets].join(', ')})`
+              : 'upcoming football fixtures')
+          : wantedMarkets.join(', ')
     return {
       success: true,
       mode: 'build_ticket',
