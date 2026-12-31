@@ -5,6 +5,7 @@ import { db, auth } from '../config/firebase'
 import type { Slip } from '../types'
 import { UiIcon } from './ui/PremiumPrimitives'
 import { deduplicateSlips, formatSlipDate } from '../utils/slipHistory'
+import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
 
 export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => void }) {
   const [savedSlips, setSavedSlips] = useState<Slip[]>([])
@@ -149,10 +150,15 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
   }
 
   const handleCopySummary = (slip: Slip) => {
+    const winChanceLabel = formatSlipWinChanceLabel(
+      typeof slip.survivalProbability === 'number' && Number.isFinite(slip.survivalProbability) && slip.survivalProbability > 0
+        ? slip.survivalProbability
+        : slip.legs
+    )
     const lines = [
       `ODDS FACTORY SLIP: ${slip.name || 'Accumulator Ticket'}`,
       `Combined Odds: ${slip.combinedOdds ? slip.combinedOdds.toFixed(2) : '1.00'}×`,
-      `Survival Chance: ${Math.round(slip.survivalProbability || 70)}%`,
+      `Survival Chance: ${winChanceLabel}`,
       `Selections (${slip.legs?.length || 0}):`,
       ...(slip.legs || []).map((leg, idx) =>
         `${idx + 1}. ${leg.matchLabel} — ${leg.market} @${Number(leg.odds).toFixed(2)}`
@@ -330,11 +336,17 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
           {savedSlips.map((slip) => {
             const isExpanded = expandedSlipIds.has(slip.id)
             const hasTraps = slip.droppedPicks && slip.droppedPicks.length > 0
-            const healthScore = Math.round(slip.survivalProbability || 70)
+            const rawHealth =
+              typeof slip.survivalProbability === 'number' && Number.isFinite(slip.survivalProbability) && slip.survivalProbability > 0
+                ? slip.survivalProbability
+                : computeSlipWinChancePct(slip.legs)
+            const healthScore = rawHealth != null ? Math.round(rawHealth) : null
             const badge = getModeBadge(slip.mode)
 
             const healthColor =
-              healthScore >= 65
+              healthScore == null
+                ? 'bg-zinc-50 text-zinc-700 border-zinc-200'
+                : healthScore >= 65
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 : healthScore >= 40
                 ? 'bg-amber-50 text-amber-800 border-amber-200'
@@ -416,7 +428,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                         Win Chance
                       </span>
                       <span className={`inline-block font-mono font-black text-xs px-2.5 py-0.5 rounded-full border ${healthColor}`}>
-                        {healthScore}%
+                        {healthScore != null ? `${healthScore}%` : 'Not rated'}
                       </span>
                     </div>
 
@@ -497,9 +509,21 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                     ) : (
                       <div className="divide-y divide-[#ecefe9] border border-[#e5e9e5] rounded-xl overflow-hidden bg-white">
                         {slip.legs.map((leg, idx) => {
-                          const prob = Math.round(leg.probability > 1 ? leg.probability : leg.probability * 100)
-                          const evVal = leg.ev !== undefined ? Number(leg.ev) : (leg.probability * leg.odds - 1)
-                          const evText = evVal >= 0 ? `+${(evVal * 100).toFixed(1)}% EV` : `${(evVal * 100).toFixed(1)}% EV`
+                          const rawProb = typeof leg.probability === 'number' && Number.isFinite(leg.probability) && leg.probability > 0
+                            ? (leg.probability > 1 ? leg.probability / 100 : leg.probability)
+                            : null
+                          const probLabel = formatPickProbabilityLabel({
+                            ...leg,
+                            probability: rawProb,
+                          })
+                          const evVal = typeof leg.ev === 'number' && Number.isFinite(leg.ev)
+                            ? leg.ev
+                            : rawProb != null && typeof leg.odds === 'number' && Number.isFinite(leg.odds)
+                              ? (rawProb * leg.odds - 1)
+                              : null
+                          const evText = evVal != null
+                            ? (evVal >= 0 ? `+${(evVal * 100).toFixed(1)}% Model Diff` : `${(evVal * 100).toFixed(1)}% Model Diff`)
+                            : null
 
                           return (
                             <div
@@ -520,7 +544,7 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                                     {leg.market}
                                   </span>
                                   <span className="text-zinc-500 font-mono text-[10px]">
-                                    Win Chance: {prob}%
+                                    Win Chance: {probLabel}
                                   </span>
                                   {leg.hasOptaData === true && (
                                     <span className="text-[10px] font-bold text-[#183b2d] bg-[#e9f7e4] border border-[#b9e5b7] px-1.5 py-0.5 rounded">
@@ -532,9 +556,11 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                                       Odds Check Only
                                     </span>
                                   )}
-                                  <span className="text-zinc-400 font-mono text-[10px]">
-                                    {evText.replace('EV', 'Model Diff')}
-                                  </span>
+                                  {evText && (
+                                    <span className="text-zinc-400 font-mono text-[10px]">
+                                      {evText}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
 

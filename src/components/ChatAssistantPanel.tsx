@@ -3,6 +3,7 @@ import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
 import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
+import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
 
 function parseInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
@@ -90,7 +91,7 @@ interface ChatPick extends DailySurePick {
 interface ChatSlip {
   title: string
   combinedOdds: number
-  survivalProb: number
+  survivalProb: number | null
   picks: ChatPick[]
   bookingCode?: string | null
   bookingError?: string | null
@@ -228,9 +229,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
         if (m.id !== msgId || !m.slip) return m
         const nextPicks = m.slip.picks.filter((p) => p.id !== pickId)
         const combinedOdds = Number(nextPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
-        const survivalProb = Number(
-          (nextPicks.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)
-        )
+        const survivalProb = computeSlipWinChancePct(nextPicks)
         return {
           ...m,
           slip: {
@@ -252,9 +251,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
         if (m.id !== msgId || !m.slip) return m
         const nextPicks = m.slip.picks.filter((p) => !p.isRisky)
         const combinedOdds = Number(nextPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
-        const survivalProb = Number(
-          (nextPicks.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)
-        )
+        const survivalProb = computeSlipWinChancePct(nextPicks)
         return {
           ...m,
           slip: {
@@ -278,14 +275,14 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
           p.id === oldPickId
             ? {
                 ...newPick,
-                isRisky: (newPick.probability || 0.65) < 0.55 || newPick.odds >= 2.15,
+                isRisky:
+                  (typeof newPick.probability === 'number' && Number.isFinite(newPick.probability) && newPick.probability < 0.55) ||
+                  newPick.odds >= 2.15,
               }
             : p
         )
         const combinedOdds = Number(nextPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
-        const survivalProb = Number(
-          (nextPicks.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)
-        )
+        const survivalProb = computeSlipWinChancePct(nextPicks)
         return {
           ...m,
           slip: {
@@ -370,27 +367,31 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
 
   const handleOpenInAudit = (slip: ChatSlip) => {
     if (!onSendToAudit || !slip.picks.length) return
-    const legs: SlipLeg[] = slip.picks.map((p) => ({
-      id: p.id,
-      matchId: p.eventId,
-      matchLabel: p.matchLabel,
-      sport: p.sport || 'football',
-      profile: 'balanced',
-      market: p.market,
-      odds: p.odds,
-      probability: Math.round((p.probability || 0.65) * 100),
-      ev: p.ev || 0,
-      hasOptaData: Boolean(p.optaStats),
-      tier: (p.probability >= 0.72 ? 1 : p.probability >= 0.56 ? 2 : 3) as 1 | 2 | 3,
-      rationale: p.modelRationale || '',
-      isOriginal: true,
-      rawSelection: {
-        eventId: p.eventId,
-        marketId: p.marketId,
-        outcomeId: p.outcomeId,
-        specifier: p.specifier,
-      },
-    }))
+    const legs: SlipLeg[] = slip.picks.map((p) => {
+      const hasProb = typeof p.probability === 'number' && Number.isFinite(p.probability) && p.probability > 0
+      const probPct = hasProb ? Math.round(p.probability * 100) : 0
+      return {
+        id: p.id,
+        matchId: p.eventId,
+        matchLabel: p.matchLabel,
+        sport: p.sport || 'football',
+        profile: 'balanced',
+        market: p.market,
+        odds: p.odds,
+        probability: probPct,
+        ev: p.ev || 0,
+        hasOptaData: Boolean(p.optaStats),
+        tier: (hasProb && p.probability >= 0.72 ? 1 : hasProb && p.probability >= 0.56 ? 2 : 3) as 1 | 2 | 3,
+        rationale: p.modelRationale || '',
+        isOriginal: true,
+        rawSelection: {
+          eventId: p.eventId,
+          marketId: p.marketId,
+          outcomeId: p.outcomeId,
+          specifier: p.specifier,
+        },
+      }
+    })
 
     onSendToAudit({
       id: `chat-slip-${Date.now()}`,
@@ -398,21 +399,22 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
       mode: 'single_acca',
       legs,
       combinedOdds: slip.combinedOdds,
-      survivalProbability: slip.survivalProb,
+      survivalProbability: slip.survivalProb ?? 0,
       stakePercent: 2,
       createdAt: new Date().toISOString(),
     })
   }
 
   const handleCopySlipText = (msgId: string, slip: ChatSlip) => {
+    const winLabel = formatSlipWinChanceLabel(slip.survivalProb ?? slip.picks)
     const lines = [
       `ODDS FACTORY CHAT SLIP`,
-      `Total Odds: ${slip.combinedOdds.toFixed(2)}x • Win Chance: ${slip.survivalProb}%`,
+      `Total Odds: ${slip.combinedOdds.toFixed(2)}x • Win Chance: ${winLabel}`,
       slip.bookingCode ? `SportyBet Code: ${slip.bookingCode}` : '',
       '',
       ...slip.picks.map(
         (p, i) =>
-          `${i + 1}. ${p.matchLabel} (${p.league})\n   Pick: ${p.market} @${p.odds.toFixed(2)} (${Math.round((p.probability || 0.65) * 100)}% chance)\n   Why: ${p.modelRationale || ''}`
+          `${i + 1}. ${p.matchLabel} (${p.league})\n   Pick: ${p.market} @${p.odds.toFixed(2)} (${formatPickProbabilityLabel(p)})\n   Why: ${p.modelRationale || ''}`
       ),
       '',
       'Generated with Odds Factory',
@@ -513,7 +515,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                           </span>
                           <span>·</span>
                           <span>
-                            Hit Chance: <strong className="text-[#183b2d]">{msg.slip.survivalProb}%</strong>
+                            Hit Chance: <strong className="text-[#183b2d]">{formatSlipWinChanceLabel(msg.slip.survivalProb ?? msg.slip.picks)}</strong>
                           </span>
                           <span>·</span>
                           <span>{msg.slip.picks.length} legs</span>
@@ -633,6 +635,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                                           ...m.slip,
                                           picks: kept,
                                           combinedOdds: newOdds,
+                                          survivalProb: computeSlipWinChancePct(kept),
                                           failedLegIndices: [],
                                           bookingError: null,
                                           bookingCode: null,
@@ -665,7 +668,9 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                 {/* Individual Legs */}
                 <div className="space-y-2">
                   {msg.slip.picks.map((pick, idx) => {
-                    const probPct = Math.round((pick.probability || 0.65) * 100)
+                    const hasProb = typeof pick.probability === 'number' && Number.isFinite(pick.probability) && pick.probability > 0
+                    const probPct = hasProb ? Math.round(pick.probability * 100) : null
+                    const probLabel = formatPickProbabilityLabel(pick)
                     return (
                       <div
                         key={pick.id}
@@ -694,14 +699,16 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                             </span>
                             <span
                               className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
-                                probPct >= 68
+                                probPct == null
+                                  ? 'bg-zinc-50 text-zinc-700 border-zinc-200'
+                                  : probPct >= 68
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                   : probPct >= 55
                                   ? 'bg-blue-50 text-blue-800 border-blue-200'
                                   : 'bg-rose-100 text-rose-800 border-rose-300'
                               }`}
                             >
-                              {probPct}% Win Chance
+                              {probLabel}
                             </span>
                             <button
                               type="button"

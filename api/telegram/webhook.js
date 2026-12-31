@@ -235,6 +235,7 @@ async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
   })
 
   await logPicksToLedger(top, 'telegram-picks').catch(() => {})
+  await patchTelegramSession(chatId, { lastPicks: top, failedLegIndices: [] })
 
   const cacheId = await cacheSelectionsForBooking(top.map(toBookSelection))
   await sendTelegramMessage(chatId, lines.join('\n'), {
@@ -320,17 +321,44 @@ async function handleBuildAndBook(
     )
   })
 
-  if (booked?.shareCode) {
-    lines.push('', `🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
-  } else if (booked?.error) {
-    lines.push('', `⚠️ Booking note: ${escapeHtml(booked.error)}`)
-  }
-
   const buttons = []
   if (booked?.shareCode) {
+    await patchTelegramSession(chatId, { step: null, lastPicks: assembled.legs, failedLegIndices: [] })
+    lines.push('', `🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
     const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
     buttons.push([{ text: `Open ${booked.shareCode} on SportyBet ↗`, url: openUrl }])
+  } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
+    const failedLabels = booked.failedLegIndices
+      .map((i) => {
+        const leg = assembled.legs[i]
+        return leg ? `#${i + 1} ${escapeHtml(leg.matchLabel)} (${escapeHtml(leg.market)} @${Number(leg.odds).toFixed(2)})` : `#${i + 1}`
+      })
+      .join('; ')
+    const remaining = assembled.legs.filter((_, i) => !booked.failedLegIndices.includes(i))
+    const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
+    await patchTelegramSession(chatId, {
+      step: 'awaiting_booking_recovery',
+      lastPicks: assembled.legs,
+      failedLegIndices: booked.failedLegIndices,
+    })
+    lines.push(
+      '',
+      `⚠️ <b>Booking failed on:</b> ${failedLabels}`,
+      remaining.length > 0
+        ? `No leg was dropped automatically. If removed: <b>${remaining.length} games</b> at <b>@${newOdds}x</b>.`
+        : 'No leg was dropped automatically.'
+    )
+    buttons.push([
+      { text: '🗑️ Remove Failed Leg(s)', callback_data: 'brec:remove' },
+      { text: '🔄 Replace Failed Leg(s)', callback_data: 'brec:replace' },
+    ])
+  } else {
+    await patchTelegramSession(chatId, { step: null, lastPicks: assembled.legs, failedLegIndices: [] })
+    if (booked?.error) {
+      lines.push('', `⚠️ Booking note: ${escapeHtml(booked.error)}`)
+    }
   }
+
   const nextCb = modeLabel === 'Lower-Odds' ? `safenext:${target}` : `rollnext:${target}`
   buttons.push([{ text: '🔄 Fresh Different Matches', callback_data: nextCb }])
 
@@ -404,6 +432,12 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
   })
   const shareJson = loadRes.data
   if (!shareJson || shareJson.error || (shareJson.bizCode !== undefined && shareJson.bizCode !== 10000)) {
+    const fails = await bumpChatFail(chatId)
+    if (fails >= 2) {
+      await resetChatFail(chatId)
+      await sendTelegramMessage(chatId, escapeHtml(buildSmootherExperienceMessage(code, 'audit')), { reply_markup: START_KEYBOARD })
+      return
+    }
     await sendTelegramMessage(
       chatId,
       `Could not load booking code <code>${escapeHtml(code)}</code>. Verify it is active on SportyBet.`
@@ -413,12 +447,21 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
 
   const legs = extractLegsFromShareData(shareJson)
   if (legs.length === 0) {
+    const fails = await bumpChatFail(chatId)
+    if (fails >= 2) {
+      await resetChatFail(chatId)
+      await sendTelegramMessage(chatId, escapeHtml(buildSmootherExperienceMessage(code, 'audit')), { reply_markup: START_KEYBOARD })
+      return
+    }
     await sendTelegramMessage(
       chatId,
       `No real-sport football selections found in <code>${escapeHtml(code)}</code> (simulated/ended slips are excluded).`
     )
     return
   }
+
+  await resetChatFail(chatId)
+  await patchTelegramSession(chatId, { lastPicks: legs, failedLegIndices: [] })
 
   const evalRes = await invokeLocalHandler(evalLegsHandler, {
     method: 'POST',
@@ -492,8 +535,15 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
     )
     if (isRisky && ev?.closestSwap) {
       swappableCount++
+      const swapProbText = formatPickProbabilityLabel({
+        market: ev.closestSwap.market,
+        marketId: ev.closestSwap.marketId,
+        probability: typeof ev.closestSwap.probability === 'number' ? ev.closestSwap.probability : null,
+      })
+      const swapOddsNum = Number(ev.closestSwap.odds)
+      const swapOddsStr = Number.isFinite(swapOddsNum) && swapOddsNum > 1 ? ` @${swapOddsNum.toFixed(2)}` : ''
       lines.push(
-        `   ↳ Swap: <b>${escapeHtml(ev.closestSwap.market)}</b> (~${Math.round(ev.closestSwap.probability * 100)}% @${Number(ev.closestSwap.odds).toFixed(2)})`
+        `   ↳ Swap: <b>${escapeHtml(ev.closestSwap.market)}</b> (${escapeHtml(swapProbText)}${swapOddsStr})`
       )
     }
   })
@@ -524,9 +574,11 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   }
 
   await sendTelegramTyping(chatId)
+  const sess = await getTelegramSession(chatId)
+  const currentPicks = Array.isArray(sess.lastPicks) ? sess.lastPicks : []
   const chatRes = await invokeLocalHandler(chatHandler, {
     method: 'POST',
-    body: { message: clean },
+    body: { message: clean, currentPicks },
   })
   const data = chatRes.data || {}
   const isFailure = !data.success || data.targetReached === false || data.mode === 'unsupported_sport' || (data.mode === 'build_ticket' && !data.slip) || (data.mode === 'parse_slip' && !data.slip)
@@ -551,6 +603,7 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   const detailedLink = getDetailedTaskLink(clean)
 
   if (slipPicks.length > 0) {
+    await patchTelegramSession(chatId, { lastPicks: slipPicks, failedLegIndices: [] })
     lines.push('', `<b>${escapeHtml(data.slip.title || 'Generated Slip')}</b>`)
     slipPicks.slice(0, 20).forEach((p, idx) => {
       const probText = formatPickProbabilityLabel(p)
@@ -662,6 +715,48 @@ async function handleBookingFromCache(chatId, cacheId, fromUser = null) {
         : {}
     )
     await recordBotTelemetry({ chatId, fromUser, command: '/book_button', detail: `cached ${cached.length} legs`, shareCode: booked.shareCode, legsCount: cached.length })
+  } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
+    const sess = await getTelegramSession(chatId)
+    const picks = Array.isArray(sess.lastPicks) && sess.lastPicks.length === cached.length
+      ? sess.lastPicks
+      : cached.map((sel, idx) => ({
+          eventId: sel.eventId,
+          marketId: sel.marketId,
+          outcomeId: sel.outcomeId,
+          specifier: sel.specifier || '',
+          matchLabel: `Selection #${idx + 1}`,
+          market: `Market ${sel.marketId}`,
+          odds: 1,
+        }))
+    const failedLabels = booked.failedLegIndices
+      .map((i) => {
+        const leg = picks[i]
+        return leg ? `#${i + 1} ${escapeHtml(leg.matchLabel)} (${escapeHtml(leg.market)}${Number(leg.odds) > 1 ? ` @${Number(leg.odds).toFixed(2)}` : ''})` : `#${i + 1}`
+      })
+      .join('; ')
+    const remaining = picks.filter((_, i) => !booked.failedLegIndices.includes(i))
+    const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
+    await patchTelegramSession(chatId, {
+      step: 'awaiting_booking_recovery',
+      lastPicks: picks,
+      failedLegIndices: booked.failedLegIndices,
+    })
+    const lines = [
+      `⚠️ <b>Booking failed on:</b> ${failedLabels}`,
+      remaining.length > 0
+        ? `No leg was dropped automatically. If removed: <b>${remaining.length} games</b>${Number(newOdds) > 1 ? ` at <b>@${newOdds}x</b>` : ''}.`
+        : 'No leg was dropped automatically.',
+    ]
+    await sendTelegramMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '🗑️ Remove Failed Leg(s)', callback_data: 'brec:remove' },
+            { text: '🔄 Replace Failed Leg(s)', callback_data: 'brec:replace' },
+          ],
+        ],
+      },
+    })
   } else {
     await sendTelegramMessage(chatId, `Could not book selections: ${escapeHtml(booked?.error || 'SportyBet rejected one or more legs.')}`)
   }

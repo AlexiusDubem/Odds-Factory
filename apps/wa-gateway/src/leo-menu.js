@@ -181,6 +181,27 @@ async function handleBookCachedPicks(jid) {
 
   const booked = await bookSelections(selections)
   if (!booked?.shareCode) {
+    if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
+      const failedLabels = booked.failedLegIndices
+        .map((i) => {
+          const leg = session.lastPicks[i]
+          return leg ? `#${i + 1} ${leg.matchLabel} (${leg.market} @${Number(leg.odds).toFixed(2)})` : `#${i + 1}`
+        })
+        .join('; ')
+      const remaining = session.lastPicks.filter((_, i) => !booked.failedLegIndices.includes(i))
+      const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
+      setSession(jid, {
+        step: 'awaiting_booking_recovery',
+        failedLegIndices: booked.failedLegIndices,
+      })
+      return [
+        `⚠️ *Booking failed on:* ${failedLabels}`,
+        remaining.length > 0
+          ? `No leg was dropped automatically. If removed: *${remaining.length} games* at *@${newOdds}x*.`
+          : 'No leg was dropped automatically.',
+        'Reply *R* to remove the failed leg(s), *S* to replace them, or *0* for Menu.',
+      ].join('\n')
+    }
     return `⚠️ Could not book: ${booked?.error || 'SportyBet rejected selections.'}\n\nReply *0* for Menu.`
   }
 
@@ -565,7 +586,18 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
       .trim()
 
     if (!restText || /^(audit|check|verify|inspect)?\s*(?:code)?$/i.test(restText)) {
-      return handleAuditCode(jid, detectedCode)
+      const auditOut = await handleAuditCode(jid, detectedCode)
+      if (/could not load|no football legs|valid sportybet booking code/i.test(auditOut)) {
+        const nextFails = (getSession(jid).failCount || 0) + 1
+        if (nextFails >= 2) {
+          setSession(jid, { step: 'idle', failCount: 0 })
+          return buildSmootherExperienceMessage(text, 'audit')
+        }
+        setSession(jid, { step: 'idle', failCount: nextFails })
+      } else {
+        setSession(jid, { step: 'idle', failCount: 0 })
+      }
+      return auditOut
     }
 
     // Combined code + command (e.g. "X60VQ9\nEdit the game I sent, 200 odds, home or away")

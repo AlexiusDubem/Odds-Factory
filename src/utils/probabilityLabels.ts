@@ -89,10 +89,25 @@ export function computeSlipWinChancePct(picks: Array<{ probability?: number | nu
   if (!Array.isArray(picks) || picks.length === 0) return null
   let prod = 1
   for (const p of picks) {
-    if (typeof p?.probability !== 'number' || !Number.isFinite(p.probability) || p.probability <= 0 || p.probability > 1) {
+    const raw = p?.probability
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
       return null
     }
-    prod *= p.probability
+    const prob = raw > 1 && raw <= 100 ? raw / 100 : raw
+    if (prob <= 0 || prob > 1) return null
+    prod *= prob
   }
   return Number((prod * 100).toFixed(1))
 }
+
+export function formatSlipWinChanceLabel(
+  survivalPctOrPicks: number | null | undefined | Array<{ probability?: number | null }>
+): string {
+  const pct = Array.isArray(survivalPctOrPicks)
+    ? computeSlipWinChancePct(survivalPctOrPicks)
+    : typeof survivalPctOrPicks === 'number' && Number.isFinite(survivalPctOrPicks) && survivalPctOrPicks > 0
+      ? survivalPctOrPicks
+      : null
+  return pct != null ? `${Math.round(pct)}%` : 'not rated'
+}
+
