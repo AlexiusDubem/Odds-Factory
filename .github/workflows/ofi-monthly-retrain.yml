@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ofi-ml-main-push
+  cancel-in-progress: false
+
 jobs:
   monthly-retrain:
     runs-on: ubuntu-latest
@@ -41,5 +45,6 @@ jobs:
             echo "No model or report changes to commit."
           else
             git commit -m "chore(ml): monthly retrain gate run and report"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi

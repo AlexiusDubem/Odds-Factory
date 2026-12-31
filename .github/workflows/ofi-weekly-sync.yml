@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ofi-ml-main-push
+  cancel-in-progress: false
+
 jobs:
   weekly-sync:
     runs-on: ubuntu-latest
@@ -42,5 +46,6 @@ jobs:
             echo "No profile or report changes to commit."
           else
             git commit -m "chore(ml): weekly football-data sync, live profiles, and accuracy report"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi
