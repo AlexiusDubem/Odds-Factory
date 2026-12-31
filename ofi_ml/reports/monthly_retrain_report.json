@@ -1,0 +1,27 @@
+{
+  "run_at": "2026-12-31T09:57:48Z",
+  "status": "kept_live",
+  "promoted": false,
+  "reason": "Kept ofi-v2.lr-only.cand-20251017: candidate ofi-v2.monthly.202612310958 did not pass strict gate (ll_ok=False, br_ok=False, any_better=False, ece_ok=True).",
+  "live_version": "ofi-v2.lr-only.cand-20251017",
+  "candidate_version": "ofi-v2.monthly.202612310958",
+  "candidate_train_end_date": "2026-11-01",
+  "test_window": [
+    "2026-11-02",
+    "2026-12-28"
+  ],
+  "test_matches": 1877,
+  "live_metrics": {
+    "logloss_1x2": 1.00641,
+    "brier_1x2": 0.60181,
+    "ece_1x2": 0.02098,
+    "samples": 1877
+  },
+  "candidate_metrics": {
+    "logloss_1x2": 1.00753,
+    "brier_1x2": 0.60261,
+    "ece_1x2": 0.01913,
+    "samples": 1877
+  },
+  "rollback_command": "python -m ofi_ml.rollback_model --previous --apply"
+}
