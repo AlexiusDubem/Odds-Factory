@@ -2694,10 +2694,20 @@ export function scoreSportyOutcomeWithOpta(
 
   const rationale = buildOptaPunditRationale(opta, mDesc, oDesc, home, away, tournamentName, specifier, odds)
   const unmodelled = isUnmodelledMarket({ marketFamily: family, marketName: mDesc, market: formattedPickLabel, marketId: mIdStr })
-  const probabilitySource = optaEval.rawOfiProb != null
+  const probabilitySource = optaEval.rawOfiProb != null && !unmodelled
     ? 'model'
-    : (unmodelled || odds > 1 ? 'market-based' : 'not rated')
+    : (odds > 1 ? 'market-based' : 'not rated')
   const ratingLabel = probabilitySource === 'model' ? 'model-rated' : probabilitySource
+  const isModelRated = probabilitySource === 'model'
+
+  // Only validated model-rated picks can claim EV / edge / value.
+  // Market-based and unrated picks MUST NEVER be labeled as value.
+  const modelEv = isModelRated ? Number((optaEval.rawOfiProb * odds - 1).toFixed(4)) : null
+  const modelEdge = isModelRated ? Number((optaEval.rawOfiProb - (1 / odds)).toFixed(4)) : null
+  const isValue = Boolean(isModelRated && modelEv !== null && modelEv > 0.005)
+  const safeModelType = !isModelRated && modelType === 'value_play'
+    ? 'market_line'
+    : (modelType === 'value_play' && !isValue ? 'model_pick' : modelType)
 
   return {
     market: formattedPickLabel,
@@ -2708,16 +2718,18 @@ export function scoreSportyOutcomeWithOpta(
     specifier: specifier || '',
     odds: Number(odds.toFixed(2)),
     probability: Number(prob.toFixed(3)),
-    rawModelProbability: optaEval.rawOfiProb ?? null,
+    rawModelProbability: isModelRated ? optaEval.rawOfiProb : null,
     marketProbability: Number((1 / odds).toFixed(6)),
     probabilitySource,
     ratingLabel,
     drawRefundProb: optaEval.drawRefundProb ?? null,
     settlementRule: optaEval.settlementRule ?? null,
-    ev: Number((prob * odds - 1).toFixed(3)),
+    ev: modelEv,
+    edge: modelEdge,
+    isValue,
     confidenceScore: Math.round(prob * 100),
     confidenceTier: riskTier,
-    modelType,
+    modelType: safeModelType,
     badgeLabel,
     modelRationale: rationale,
     optaStats: {
@@ -2736,7 +2748,7 @@ export function scoreSportyOutcomeWithOpta(
       optaInsights: opta.optaInsights,
       missingPlayersSample: opta.missingPlayersSample,
       optaProb: optaEval.optaProb,
-      edge: optaEval.edge,
+      edge: modelEdge,
       trapWarning: optaEval.trapWarning,
     },
   }

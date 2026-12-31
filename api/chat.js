@@ -28,6 +28,11 @@ import {
   selectBalancedSlipLegs,
 } from './_lib/slip-balance.js'
 import {
+  scorePickByValue,
+  isStrongQualifiedPick,
+  explainTargetShortfall,
+} from './_lib/selection-ranker.js'
+import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
   parseTargetOddsFromText,
@@ -414,25 +419,15 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     : 1.38
 
   const scoreCandidate = (p) => {
-    const prob = typeof p.probability === 'number' && Number.isFinite(p.probability)
-      ? p.probability
-      : (typeof p.marketProbability === 'number' && Number.isFinite(p.marketProbability) ? p.marketProbability : 0.5)
-    const edge = Math.max(-0.02, Math.min(0.16, p.edge || 0))
-    const oddsRatio = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealPerLeg)))
-    const oddsFit = Math.max(0, 1 - oddsRatio / 0.72)
-    const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.09 : 0
-    const ofiBonus = p.ofiVersion ? 0.05 : 0
-    const fam = String(p.marketFamily || '').toLowerCase()
-    const prefBonus = !wantedMarkets.includes('ALL') && wantedMarkets.some((w) => w.toLowerCase() === fam) ? 0.14 : 0
-    const volatilePenalty =
-      !wantedMarkets.some((w) => w === 'cards' || w === 'combos') && (fam === 'cards' || fam === 'combos')
-        ? -0.15
-        : 0
-    const probWeight = targetOdds && targetOdds >= 100 ? 0.50 : 0.58
-    const fitWeight = targetOdds && targetOdds >= 100 ? 0.38 : 0.28
     const isOver05Market = String(p.market || '').toLowerCase().includes('over 0.5')
     const microPenalty = isOver05Market && !wantsMicroOdds ? -0.35 : 0
-    return prob * probWeight + oddsFit * fitWeight + edge * 1.15 + formBonus + ofiBonus + prefBonus + volatilePenalty + microPenalty
+    return (
+      scorePickByValue(p, {
+        idealPerLeg,
+        rolloverSafe: intent.riskProfile === 'safe',
+        preferredFamilies: wantedMarkets,
+      }) + microPenalty
+    )
   }
 
   const leagueFilters = Array.isArray(intent.leagueFilters) ? intent.leagueFilters.filter(Boolean) : []
@@ -742,10 +737,19 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   const newsTaggedLegs = await attachShadowNewsTagsToPicks(formattedLegs, { fetchImpl }).catch(() => formattedLegs)
   const shadowReviewedLegs = await attachShadowReviewsToPicks(newsTaggedLegs, { maxLlmPicks: 4 }).catch(() => newsTaggedLegs)
 
-  const targetReached = !targetOdds || combinedOdds >= targetOdds * 0.85
-  const strictScopeLabel = intent.exactMarketPhrase || (wantedMarkets[0] !== 'ALL' ? wantedMarkets.join(', ') : 'your requested filters')
+  const targetReached =
+    (!targetOdds || combinedOdds >= targetOdds * 0.85) &&
+    (!targetLegs || formattedLegs.length >= targetLegs)
+  const strictScopeLabel = intent.exactMarketPhrase || (wantedMarkets[0] !== 'ALL' ? wantedMarkets.join(', ') : '')
   const shortfallNote = !targetReached
-    ? `Could not reach ${targetOdds}x using only ${strictScopeLabel} (max available on the live slate is ${combinedOdds.toFixed(2)}x across ${formattedLegs.length} leg${formattedLegs.length === 1 ? '' : 's'}). Kept only ${strictScopeLabel} picks without filling with other markets.`
+    ? explainTargetShortfall({
+        selectedCount: formattedLegs.length,
+        targetLegs,
+        targetOdds,
+        achievedOdds: combinedOdds,
+        requestedLabel: strictScopeLabel,
+        balanceEnforced: !explicitMarketOverride,
+      })
     : ''
 
   return {

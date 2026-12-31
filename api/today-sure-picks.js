@@ -763,11 +763,10 @@ export default async function handler(req, res) {
   }
 }
 
+import { scorePickByValue } from './_lib/selection-ranker.js'
+
 function existingPickRank(p) {
-  const edge = p?.optaStats?.edge ?? p?.ev ?? 0
-  const hasStats = p?.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.03 : 0
-  const ofiBonus = p?.ofiVersion ? 0.02 : 0
-  return (Number(p?.probability || 0) * 0.68) + (Number(edge) * 1.15) + hasStats + ofiBonus
+  return scorePickByValue(p)
 }
 
 function slimPick(p) {

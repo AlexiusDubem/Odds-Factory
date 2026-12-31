@@ -626,8 +626,12 @@ export function assembleTargetOddsTicket(
     const pB = getCompPriority(b.league)
     if (pA !== pB) return pB - pA
 
-    const scoreA = (a.chosenMarket?.modelProbability || 0) * 50 + (a.chosenMarket?.edge || 0) * 20
-    const scoreB = (b.chosenMarket?.modelProbability || 0) * 50 + (b.chosenMarket?.edge || 0) * 20
+    const isModelA = a.chosenMarket?.rawPick?.probabilitySource === 'model'
+    const isModelB = b.chosenMarket?.rawPick?.probabilitySource === 'model'
+    const evA = isModelA ? (a.chosenMarket?.ev || 0) : 0
+    const evB = isModelB ? (b.chosenMarket?.ev || 0) : 0
+    const scoreA = (isModelA ? 15 : 5) + evA * 60 + (a.chosenMarket?.modelProbability || 0) * 18
+    const scoreB = (isModelB ? 15 : 5) + evB * 60 + (b.chosenMarket?.modelProbability || 0) * 18
     return scoreB - scoreA
   })
 

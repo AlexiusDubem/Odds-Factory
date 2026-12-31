@@ -239,31 +239,16 @@ export async function answerTelegramCallback(callbackQueryId, text = '', token =
 }
 
 import { selectBalancedSlipLegs } from './slip-balance.js'
+import { scorePickByValue, isStrongQualifiedPick, explainTargetShortfall } from './selection-ranker.js'
 
-function scorePickForAssembly(p, { rolloverSafe = false } = {}) {
-  const prob = p.probability || 0.62
-  const edge = Math.max(-0.015, Math.min(0.16, p.edge || 0))
-  const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.11 : 0
-  const ofiBonus = p.ofiVersion ? 0.06 : 0
-  const leagueBonus = p.isTop10League ? 0.14 : 0
-  const fam = String(p.marketFamily || '').toLowerCase()
-  const mLow = String(p.market || '').toLowerCase()
-
-  let stability = 0
-  if (rolloverSafe) {
-    if (fam === 'double_chance' && (mLow.includes('1x') || mLow.includes('x2') || mLow.includes('home or draw') || mLow.includes('draw or away'))) stability += 0.14
-    else if (fam === 'early_payout' && mLow.includes('1up')) stability += 0.13
-    else if (mLow.includes('over 1.5')) stability += 0.12
-    else if (mLow.includes('over 2.5')) stability -= 0.12
-  }
-
-  return prob * 0.72 + edge * 1.1 + formBonus + ofiBonus + leagueBonus + stability
+function scorePickForAssembly(p, { rolloverSafe = false, idealPerLeg = null } = {}) {
+  return scorePickByValue(p, { rolloverSafe, idealPerLeg })
 }
 
 /**
  * Picks top distinct-fixture OFI selections targeting `targetOdds` with strict market balance
  * (max 2 per group up to 12 legs, 20% above 12, first-half grouped, no back-to-back repeats)
- * and optional rotation (`excludeEventIds`).
+ * and value-first per-match ranking (probability + price, never adding weak picks).
  */
 export function assembleSlipNearTarget(
   picks = [],
@@ -272,20 +257,18 @@ export function assembleSlipNearTarget(
 ) {
   const safeTarget = Math.max(1.2, Math.min(2500, Number(targetOdds) || 2.0))
   const maxSingleOdds = rolloverSafe ? (safeTarget >= 8 ? 2.15 : 1.72) : safeTarget >= 8 ? 2.55 : 2.1
+  const idealPerLeg = Math.min(maxSingleOdds, Math.max(1.20, Math.pow(safeTarget, 1 / Math.max(2, Math.min(maxLegs, 10)))))
 
   const filterPool = (ignoreExcluded) =>
     (picks || []).filter((p) => {
-      if (!p || !p.eventId || !p.marketId || !p.outcomeId) return false
+      if (!isStrongQualifiedPick(p, { minProb, rolloverSafe })) return false
       if (!isAllowedSportyMarketId(p.marketId)) return false
       if (!ignoreExcluded && excludeEventIds.has(String(p.eventId))) return false
-      if (p.optaStats?.trapWarning) return false
       const mLow = String(p.market || '').toLowerCase()
       const fam = String(p.marketFamily || '').toLowerCase()
       if (mLow === 'over 0.5 goals' || (mLow.includes('over 0.5') && !mLow.includes('1h') && !mLow.includes('2h') && String(p.marketId || '') === '18')) {
         return false
       }
-      if (typeof p.edge === 'number' && p.edge < (rolloverSafe ? -0.015 : -0.035)) return false
-      if ((p.probability || 0) < minProb) return false
       if (rolloverSafe && fam === 'match_result' && (p.odds || 0) > 1.55) return false
       return (p.odds || 0) >= 1.16 && (p.odds || 0) <= maxSingleOdds
     })
@@ -298,7 +281,7 @@ export function assembleSlipNearTarget(
     }
 
     const jitteredScore = (pick) =>
-      scorePickForAssembly(pick, { rolloverSafe }) + (Math.random() - 0.5) * 0.045
+      scorePickForAssembly(pick, { rolloverSafe, idealPerLeg }) + (Math.random() - 0.5) * 0.035
 
     const rankedGroups = [...byEvent.values()]
       .map((group) => [...group].sort((a, b) => jitteredScore(b) - jitteredScore(a)))
@@ -312,11 +295,19 @@ export function assembleSlipNearTarget(
       minLegsWhenTarget: safeTarget <= 1.65 ? 1 : 2,
     })
 
+    const shortfallNote = explainTargetShortfall({
+      selectedCount: balanced.legs.length,
+      targetOdds: safeTarget,
+      achievedOdds: balanced.combinedOdds,
+      balanceEnforced: !explicitMarketOverride,
+    })
+
     return {
       legs: balanced.legs,
       combinedOdds: balanced.combinedOdds,
       survivalPct: computeSlipWinChancePct(balanced.legs),
       balanceGroupCounts: balanced.balanceGroupCounts,
+      shortfallNote,
     }
   }
 

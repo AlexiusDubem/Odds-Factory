@@ -1056,6 +1056,13 @@ export interface DailySurePick {
   ev: number
   impliedProbability?: number
   modelProbability?: number
+  rawModelProbability?: number | null
+  marketProbability?: number | null
+  probabilitySource?: string
+  ratingLabel?: string
+  isValue?: boolean
+  drawRefundProb?: number | null
+  settlementRule?: string | null
   edge?: number
   uncertaintyLevel?: 'LOW' | 'MODERATE' | 'HIGH'
   lineupStatus?: 'confirmed' | 'projected' | 'unconfirmed'

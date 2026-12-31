@@ -109,6 +109,13 @@ export function selectBalancedSlipLegs(
   // Determine the final cap dynamically so final count[g] <= getMaxPerBalanceGroup(finalN) ALWAYS holds.
   // We start with an initial cap based on planned leg count, then trim/verify against actual selected.length.
   const plannedN = safeTargetLegs || Math.min(legLimit, eventOptionLists.length || legLimit)
+  const optionsByEventId = new Map()
+  for (const options of eventOptionLists) {
+    if (!Array.isArray(options) || options.length === 0) continue
+    const evId = String(options[0].eventId || options[0].matchId || '').trim()
+    if (evId && !optionsByEventId.has(evId)) optionsByEventId.set(evId, options)
+  }
+
   const runPassWithCap = (cap) => {
     const selected = []
     const usedEventIds = new Set()
@@ -127,13 +134,20 @@ export function selectBalancedSlipLegs(
         chosen = options[0]
       } else {
         // Prefer an option from a balance group that is still under cap,
-        // prioritizing under-represented groups (count 0 -> count 1 -> ... < cap) when quality is close,
         // while never crossing into weak/unqualified picks (all `options` are pre-qualified).
         const underCap = options.filter((opt) => (groupCounts[getBalanceGroup(opt)] || 0) < cap)
         if (underCap.length === 0) continue
 
-        // Pick the highest-ranked qualified option under cap (preserving per-match best-value order)
-        chosen = underCap[0]
+        // On small slates (<= 4 events), prefer a non-repeating qualified option so interleaving
+        // does not collapse a 2-leg slip down to 1 leg at cleanup.
+        const prevGroup = selected.length > 0 ? getBalanceGroup(selected[selected.length - 1]) : null
+        if (eventOptionLists.length <= 4 && prevGroup && getBalanceGroup(underCap[0]) === prevGroup) {
+          const nonRepeating = underCap.find((opt) => getBalanceGroup(opt) !== prevGroup)
+          chosen = nonRepeating || underCap[0]
+        } else {
+          // Pick the highest-ranked qualified option under cap (preserving per-match best-value order)
+          chosen = underCap[0]
+        }
       }
 
       if (!chosen) continue
@@ -181,16 +195,30 @@ export function selectBalancedSlipLegs(
 
   // If even after optimal interleaving a non-override slip has back-to-back repeats
   // (only possible if totalLegs === 2 and both legs had same group, or only 1 group existed in pool),
-  // drop trailing duplicate-group leg so "no same family back to back" ALWAYS holds by default.
+  // try swapping to another qualified under-cap group for that same match before dropping.
   let finalLegs = orderedLegs
   if (!explicitMarketOverride && finalLegs.length >= 2) {
     const cleaned = []
+    const cleanedCounts = Object.create(null)
+    const cleanupCap = getMaxPerBalanceGroup(finalLegs.length)
     for (const leg of finalLegs) {
       const grp = getBalanceGroup(leg)
-      if (cleaned.length > 0 && getBalanceGroup(cleaned[cleaned.length - 1]) === grp) {
-        continue
+      const prevGrp = cleaned.length > 0 ? getBalanceGroup(cleaned[cleaned.length - 1]) : null
+      if (prevGrp && prevGrp === grp) {
+        const evId = String(leg.eventId || leg.matchId || '').trim()
+        const alts = optionsByEventId.get(evId) || []
+        const swap = alts.find((opt) => {
+          const og = getBalanceGroup(opt)
+          return og !== prevGrp && (cleanedCounts[og] || 0) < cleanupCap
+        })
+        if (!swap) continue
+        const sg = getBalanceGroup(swap)
+        cleaned.push(swap)
+        cleanedCounts[sg] = (cleanedCounts[sg] || 0) + 1
+      } else {
+        cleaned.push(leg)
+        cleanedCounts[grp] = (cleanedCounts[grp] || 0) + 1
       }
-      cleaned.push(leg)
     }
     finalLegs = cleaned
   }
