@@ -17,7 +17,7 @@
  *   3. Deterministic grounded fallback when Gemini is unconfigured, times out, or fails.
  */
 
-import { callGemini } from './gemini-client.js'
+import { callGemini, hasConfiguredAiProvider } from './gemini-client.js'
 import { validateLlmNumberGrounding } from './probability-engine.js'
 import { getPickRatingLabel } from './probability-labels.js'
 
@@ -61,8 +61,21 @@ function collectAllowedNumbers(facts = {}) {
   add(facts.awayMatches14d)
   add(facts.homeRank)
   add(facts.awayRank)
+  add(facts.homeHomeGaPerGame)
+  add(facts.awayAwayGaPerGame)
+  add(facts.homeHomeGfPerGame)
+  add(facts.awayAwayGfPerGame)
+  if (facts.h2h) {
+    add(facts.h2h.sampleSize)
+    add(facts.h2h.last5HomeWins)
+    add(facts.h2h.last5Draws)
+    add(facts.h2h.last5AwayWins)
+    add(facts.h2h.homeUnbeatenLast5)
+    add(facts.h2h.awayUnbeatenLast5)
+    add(facts.h2h.avgGoals)
+  }
   // Allow line numbers explicitly appearing in market text (e.g. 0.5, 1.5, 2.5, 8.5, 14)
-  const textNumMatches = `${facts.market || ''} ${facts.settlementRule || ''}`.match(/\d+(?:\.\d+)?/g) || []
+  const textNumMatches = `${facts.market || ''} ${facts.settlementRule || ''} ${facts.h2hSummary || ''}`.match(/\d+(?:\.\d+)?/g) || []
   for (const m of textNumMatches) {
     add(parseFloat(m))
   }
@@ -120,6 +133,15 @@ export function buildSuppliedFactsBundle(pick = {}, extraFacts = {}) {
     awayRank: typeof pick.optaStats?.awayRank === 'number' && pick.optaStats.awayRank > 0 ? pick.optaStats.awayRank : null,
     homeForm: pick.optaStats?.homeFormStr || null,
     awayForm: pick.optaStats?.awayFormStr || null,
+    homeVenueFormStr: pick.optaStats?.matchDossier?.homeVenueFormStr || pick.optaStats?.homeVenueFormStr || null,
+    awayVenueFormStr: pick.optaStats?.matchDossier?.awayVenueFormStr || pick.optaStats?.awayVenueFormStr || null,
+    homeHomeGfPerGame: pick.optaStats?.matchDossier?.homeHomeGfPerGame ?? pick.optaStats?.homeHomeGfPerGame ?? null,
+    homeHomeGaPerGame: pick.optaStats?.matchDossier?.homeHomeGaPerGame ?? pick.optaStats?.homeHomeGaPerGame ?? null,
+    awayAwayGfPerGame: pick.optaStats?.matchDossier?.awayAwayGfPerGame ?? pick.optaStats?.awayAwayGfPerGame ?? null,
+    awayAwayGaPerGame: pick.optaStats?.matchDossier?.awayAwayGaPerGame ?? pick.optaStats?.awayAwayGaPerGame ?? null,
+    moreLeakySide: pick.optaStats?.matchDossier?.moreLeakySide || pick.optaStats?.moreLeakySide || null,
+    h2hSummary: pick.optaStats?.matchDossier?.h2h?.summary || pick.optaStats?.h2hSummary || null,
+    h2h: pick.optaStats?.matchDossier?.h2h || pick.optaStats?.h2h || null,
     trapWarning: pick.optaStats?.trapWarning || pick.trapWarning || extraFacts.trapWarning || null,
     homeRestDays: typeof fatigue?.homeRestDays === 'number' ? fatigue.homeRestDays : null,
     awayRestDays: typeof fatigue?.awayRestDays === 'number' ? fatigue.awayRestDays : null,
@@ -286,7 +308,7 @@ export async function generateShadowLlmReview(pick = {}, options = {}) {
 
   const llmFn = typeof options.callLlmFn === 'function'
     ? options.callLlmFn
-    : (options.useLlm !== false && process.env.GEMINI_API_KEY ? callGemini : null)
+    : (options.useLlm !== false && hasConfiguredAiProvider() ? callGemini : null)
 
   if (!llmFn) {
     return fallback

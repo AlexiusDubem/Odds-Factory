@@ -11,7 +11,7 @@
 import dns from 'node:dns'
 try { dns.setDefaultResultOrder('ipv4first') } catch {}
 
-import { callGemini } from './_lib/gemini-client.js'
+import { callGemini, stripUserPii } from './_lib/gemini-client.js'
 import picksHandler from './today-sure-picks.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
@@ -675,30 +675,47 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   const newsMap = await batchAnalyzeWithOFIAndScraper(selected, { maxFixtures: Math.min(10, selected.length), timeoutMs: 2600 }).catch(() => new Map())
 
-  // Gemini ONLY translates OFI structured picks + Scraped News/Form/Stats into human-understandable reasons
+  // AI translates OFI structured picks + verified match dossier + news into sharp <20-word pundit prose.
+  // NEVER sends raw user text or PII to third-party AI providers.
   const legSummary = selected.map((p, i) => {
     const newsCtx = newsMap.get(p.eventId) || newsMap.get(`${p.homeTeam} vs ${p.awayTeam}`)
-    const formNote = (newsCtx?.homeFormStr || newsCtx?.awayFormStr) ? ` | ScrapedForm:${p.homeTeam}(${newsCtx.homeFormStr || '—'}) vs ${p.awayTeam}(${newsCtx.awayFormStr || '—'})` : ''
-    const injuryNote = newsCtx?.injuries?.[0] ? ` | Injury:${newsCtx.injuries[0]}` : ''
-    const newsNote = !injuryNote && newsCtx?.bullets?.[0] ? ` | News:${newsCtx.bullets[0]}` : ''
-    return `${i + 1}. ID:${p.id} | ${p.matchLabel} (${p.league}) | Pick: ${p.market} @${p.odds} | Rating:${formatPickProbabilityLabel(p)} | Facts:${p.modelRationale || ''}${formNote}${injuryNote}${newsNote}`
+    const o = p.optaStats || {}
+    const d = o.matchDossier || {}
+    const facts = [
+      o.homeRank && o.awayRank ? `Table:#${o.homeRank} vs #${o.awayRank}` : '',
+      o.homeFormStr && o.homeFormStr !== 'N/A' ? `L5:${o.homeFormStr} vs ${o.awayFormStr || '—'}` : '',
+      d.homeVenueFormStr ? `HomeVenue:${d.homeVenueFormStr}(${d.homeHomeGfPerGame ?? '—'}GF/${d.homeHomeGaPerGame ?? '—'}GA)` : '',
+      d.awayVenueFormStr ? `AwayRoad:${d.awayVenueFormStr}(${d.awayAwayGfPerGame ?? '—'}GF/${d.awayAwayGaPerGame ?? '—'}GA)` : '',
+      d.moreLeakySide && d.moreLeakySide !== 'even' ? `MoreLeaky:${d.moreLeakySide}` : '',
+      d.h2h?.summary || o.h2hSummary || '',
+      newsCtx?.injuries?.[0] ? `Injury:${newsCtx.injuries[0]}` : '',
+      !newsCtx?.injuries?.[0] && newsCtx?.bullets?.[0] ? `News:${newsCtx.bullets[0]}` : '',
+      p.modelRationale || '',
+    ].filter(Boolean).join(' ; ')
+    return `${i + 1}. ID:${p.id} | ${p.matchLabel} (${p.league}) | Pick: ${p.market} @${p.odds} | Rating:${formatPickProbabilityLabel(p)} | Facts:${facts || 'none'}`
   }).join('\n')
 
+  const anonConstraints = [
+    `TargetOdds:${targetOdds ?? 'none'}`,
+    `StrictMarket:${strictOnly ? (intent.exactMarketPhrase || wantedMarkets.join(',')) : 'none'}`,
+    Array.isArray(intent.excludedMarkets) && intent.excludedMarkets.length > 0 ? `Excluded:${intent.excludedMarkets.join(',')}` : 'Excluded:none',
+  ].join(' | ')
+
   const gem = await geminiImpl({
-    prompt: `User asked: "${userMessage}"
-You are the translator for Odds Factory Intelligence (OFI) ML picks.
+    prompt: `Constraints: ${anonConstraints}
+You write natural football-pundit commentary for already-selected Odds Factory Intelligence (OFI) picks.
 
 OFI Built Ticket: ${selected.length} legs, Total Odds ${combinedOdds}x, Survival ${survivalLabel}:
 ${legSummary}
 
 Provide:
-1. "reply": A crisp 2-sentence plain-text overview (NO asterisks or markdown) citing total odds (${combinedOdds}x), hit chance (${survivalLabel}), and honoring strict user constraints${strictOnly ? ' (strictly matched requested market only)' : ''}.
-2. "reasons": Map of leg ID -> clear 1-2 sentence human explanation citing only supplied OFI facts & News (never mention "Opta" or "FotMob", prefix with "⚠️ Risky (Consider Swapping): " if WinProb < 55% or odds >= 2.15).
+1. "reply": A crisp 2-sentence plain-text overview (NO asterisks or markdown) citing total odds (${combinedOdds}x), hit chance (${survivalLabel}), and honoring constraints${strictOnly ? ' (strictly matched requested market only)' : ''}. Never promise wins.
+2. "reasons": Map of leg ID -> EXACTLY one complete sentence strictly under 20 words, specific to that selection, using ONLY verified Facts (return "" if Facts is "none"). Never use template headers ("Matchup Profile", "Goal Expectancy", "Unbeaten Cushion"), never mention "Opta" or "FotMob", never invent numbers or picks, and never say a draw covers unless the selection wins on a draw (DNB only refunds stake).
 
 Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     json: true,
-    temperature: 0.2,
-    maxOutputTokens: 3200,
+    temperature: 0.25,
+    maxOutputTokens: 2800,
     timeoutMs: 9500,
   })
 
@@ -1265,14 +1282,23 @@ export default async function handler(req, res, deps = {}) {
       return res.status(200).json(result)
     }
 
-    const recentHistory = (Array.isArray(history) ? history : [])
+    const sanitizedHistory = (Array.isArray(history) ? history : [])
       .slice(-4)
-      .map((h) => `${h.role}: ${String(h.text || '').slice(0, 220)}`)
+      .map((h) => `${h.role}: ${stripUserPii(String(h.text || '').slice(0, 220))}`)
       .join('\n')
+    const sanitizedUserText = stripUserPii(userText)
 
-    // Use Gemini as natural-language intent parser + OFI translator
-    const aiIntent = await geminiImpl({
-      prompt: `You are the smart natural-language intent parser for Odds Factory (pure Football intelligence).
+    const isUnambiguousBuild =
+      heurIntent.mode === 'build_ticket' &&
+      (heurIntent.targetOdds !== null ||
+        (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') ||
+        (Array.isArray(heurIntent.excludedMarkets) && heurIntent.excludedMarkets.length > 0))
+
+    // Use AI intent parser ONLY when deterministic intent is ambiguous (always PII-stripped)
+    const aiIntent = isUnambiguousBuild
+      ? null
+      : await geminiImpl({
+          prompt: `You are the smart natural-language intent parser for Odds Factory (pure Football intelligence).
 Understand casual human phrasing, slang, typos, and multi-market requests — never take phrasing overly literally.
 NEVER invent or treat a sentence (e.g. "Both team to recieve a card I need 20 odd") as team names in parse_slip.
 Examples:
@@ -1300,16 +1326,16 @@ Classify the user's latest message into ONE of 3 modes:
 3. "qa": User asks a question or explanation.
 
 Recent conversation context:
-${recentHistory || 'None'}
+${sanitizedHistory || 'None'}
 
-Latest user message: "${userText.replace(/"/g, '\\"')}"
+Latest message: "${sanitizedUserText.replace(/"/g, '\\"')}"
 
 Return ONLY valid JSON matching the selected mode fields.`,
-      json: true,
-      temperature: 0.1,
-      maxOutputTokens: 1200,
-      timeoutMs: 7000,
-    })
+          json: true,
+          temperature: 0.1,
+          maxOutputTokens: 1200,
+          timeoutMs: 7000,
+        })
 
     const intent = mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText)
 
@@ -1328,12 +1354,12 @@ Return ONLY valid JSON matching the selected mode fields.`,
       return res.status(200).json(result)
     }
 
-    // Conversational QA grounded in active slip / live picks
+    // Conversational QA grounded in active slip / live picks (PII stripped)
     const contextPicks = Array.isArray(currentPicks) && currentPicks.length > 0
       ? currentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${formatPickProbabilityLabel(p)}) — ${p.modelRationale || ''}`).join('\n')
       : 'No active slip attached.'
 
-    const qaAnswer = await callGemini({
+    const qaAnswer = await geminiImpl({
       prompt: `You are Odds Factory's sharp, honest football betting analyst assistant.
 
 ODDS FACTORY KNOWLEDGE BASE (STRICT RULES — NEVER CONTRADICT):
@@ -1356,9 +1382,9 @@ Active Slip Context:
 ${contextPicks}
 
 Conversation History:
-${(history || []).slice(-6).map((h) => `${h.role}: ${h.text}`).join('\n')}
+${(history || []).slice(-6).map((h) => `${h.role}: ${stripUserPii(h.text)}`).join('\n')}
 
-User: ${userText}`,
+Question: ${sanitizedUserText}`,
       json: false,
       temperature: 0.35,
       maxOutputTokens: 1000,
