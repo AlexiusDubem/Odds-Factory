@@ -32,6 +32,12 @@ import {
 import { getBotSession, saveBotSession } from '../_lib/bot-state-store.js'
 import { computeSlipMetrics, formatPickProbabilityLabel, formatSlipMetricsSummary, formatSlipWinChanceLabel } from '../_lib/probability-labels.js'
 import {
+  appendTurnHistory,
+  buildBookingSelections,
+  extractAuditedLegsFromShareData,
+  formatNaturalSlipMessage,
+} from '../_lib/bot-brain.js'
+import {
   answerTelegramCallback,
   assembleSlipNearTarget,
   cacheSelectionsForBooking,
@@ -55,7 +61,7 @@ const PENDING_TTL_MS = 15 * 60 * 1000
 async function getTelegramSession(chatId) {
   const stored = await getBotSession('telegram', chatId)
   if (stored && typeof stored === 'object') return stored
-  return { step: null, failCount: 0, lastPicks: [] }
+  return { step: null, failCount: 0, lastPicks: [], history: [] }
 }
 
 async function patchTelegramSession(chatId, patch) {
@@ -94,88 +100,8 @@ function parseTelegramOdds(raw = '') {
   return null
 }
 
-function isSimulatedMatch(text = '') {
-  const l = String(text || '').toLowerCase()
-  return l.includes('srl') || l.includes('simulated') || l.includes('virtual') || l.includes('electronic')
-}
-
 function extractLegsFromShareData(shareJson = {}) {
-  const data = shareJson?.data || shareJson || {}
-  const outcomes = Array.isArray(data.outcomes) ? data.outcomes : []
-  const selections = Array.isArray(data.ticket?.selections)
-    ? data.ticket.selections
-    : Array.isArray(data.selections)
-      ? data.selections
-      : []
-
-  const byEvent = new Map()
-  for (const o of outcomes) {
-    if (o?.eventId) byEvent.set(String(o.eventId), o)
-  }
-
-  const rawItems = selections.length > 0 ? selections : outcomes
-  const legs = []
-
-  for (let i = 0; i < rawItems.length; i++) {
-    const sel = rawItems[i] || {}
-    const eventId = String(sel.eventId || sel.matchId || '')
-    const ev = byEvent.get(eventId) || sel
-
-    const homeTeam = ev.homeTeamName || ev.homeTeam || sel.homeTeamName || sel.homeTeam || ''
-    const awayTeam = ev.awayTeamName || ev.awayTeam || sel.awayTeamName || sel.awayTeam || ''
-    if (!homeTeam || !awayTeam || isSimulatedMatch(homeTeam) || isSimulatedMatch(awayTeam)) continue
-
-    const targetMktId = sel.marketId != null ? String(sel.marketId) : ''
-    const targetOutId = sel.outcomeId != null ? String(sel.outcomeId) : ''
-    const targetSpec = sel.specifier != null ? String(sel.specifier) : ''
-
-    const markets = Array.isArray(ev.markets) ? ev.markets : []
-    const matchedMkt =
-      markets.find(
-        (m) =>
-          String(m.id ?? '') === targetMktId &&
-          (!targetSpec || String(m.specifier ?? '') === targetSpec)
-      ) ||
-      markets.find((m) => String(m.id ?? '') === targetMktId) ||
-      markets[0]
-
-    const matchedOut =
-      matchedMkt?.outcomes?.find((o) => String(o.id ?? '') === targetOutId) ||
-      matchedMkt?.outcomes?.[0]
-
-    const mDesc = matchedMkt?.desc || sel.marketName || 'Market'
-    const oDesc = matchedOut?.desc || sel.outcomeName || ''
-    const marketLabel = oDesc ? `${mDesc}: ${oDesc}` : mDesc
-    const odds = parseFloat(matchedOut?.odds ?? sel.odds ?? '1.5') || 1.5
-    const league = ev.sport?.category?.tournament?.name || sel.league || 'Football'
-
-    legs.push({
-      id: `tg-leg-${i}-${eventId}`,
-      eventId,
-      matchLabel: `${homeTeam} vs ${awayTeam}`,
-      homeTeam,
-      awayTeam,
-      league,
-      sport: 'football',
-      market: marketLabel,
-      marketId: targetMktId || String(matchedMkt?.id || '1'),
-      outcomeId: targetOutId || String(matchedOut?.id || '1'),
-      specifier: targetSpec || String(matchedMkt?.specifier || ''),
-      odds,
-      estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime ?? null,
-      matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus ?? null,
-      rawSelection: {
-        eventId,
-        marketId: targetMktId || String(matchedMkt?.id || '1'),
-        outcomeId: targetOutId || String(matchedOut?.id || '1'),
-        specifier: targetSpec || String(matchedMkt?.specifier || ''),
-        ...(ev.estimateStartTime ?? sel.estimateStartTime ? { estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime } : {}),
-        ...(ev.matchStatus ?? ev.status ?? sel.matchStatus ? { matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus } : {}),
-      },
-    })
-  }
-
-  return legs
+  return extractAuditedLegsFromShareData(shareJson, 'tg-leg')
 }
 
 async function bookSelectionsList(selections = []) {
@@ -201,7 +127,7 @@ async function handleHelp(chatId, fromUser = null, command = '/start') {
 
 async function handlePicks(chatId, durationArg = 'today', fromUser = null) {
   await sendTelegramTyping(chatId)
-  const allowedDurations = new Set(['today', 'today_tomorrow', '3days', 'weekend', '1week'])
+  const allowedDurations = new Set(['today', 'today_tomorrow', 'midnight', '3days', 'weekend', '1week'])
   const duration = allowedDurations.has(durationArg) ? durationArg : 'today'
 
   const res = await invokeLocalHandler(todaySurePicksHandler, {
@@ -586,11 +512,18 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   await sendTelegramTyping(chatId)
   const sess = await getTelegramSession(chatId)
   const currentPicks = Array.isArray(sess.lastPicks) ? sess.lastPicks : []
+  const currentHistory = Array.isArray(sess.history) ? sess.history : []
   const chatRes = await invokeLocalHandler(chatHandler, {
     method: 'POST',
-    body: { message: clean, currentPicks },
+    body: { message: clean, history: currentHistory, currentPicks },
   })
   const data = chatRes.data || {}
+  const nextHistory = appendTurnHistory(
+    appendTurnHistory(currentHistory, 'user', clean),
+    'assistant',
+    data?.reply || (data?.slip?.picks?.length ? `Built ${data.slip.picks.length}-leg slip at ${data.slip.combinedOdds}x.` : '')
+  )
+  await patchTelegramSession(chatId, { history: nextHistory })
   const isFailure = !data.success || data.targetReached === false || data.mode === 'unsupported_sport' || (data.mode === 'build_ticket' && !data.slip) || (data.mode === 'parse_slip' && !data.slip)
   if (isFailure) {
     const fails = await bumpChatFail(chatId)
@@ -972,9 +905,9 @@ export default async function handler(req, res) {
       const directTarget = parseTelegramOdds(argText)
       if (!argText) {
         await setPendingAction(chatId, 'awaiting_custom_slip')
-        await sendTelegramMessage(chatId, '⚡ <b>Build Custom Slip</b>\n\nTell me your odds &amp; markets (e.g. <code>10 odds corners &amp; 1X2</code> or just <code>15</code>):')
+        await sendTelegramMessage(chatId, '⚡ <b>Build Custom Slip</b>\n\nTell me your odds, sport &amp; markets (e.g. <code>10 odds corners &amp; 1X2</code>, <code>50 odds NBA midnight overs</code>, or just <code>15</code>):')
       } else if (directTarget) {
-        await handleBuildAndBook(chatId, directTarget, { modeLabel: 'Accumulator', minProb: 0.62, rolloverSafe: false, fromUser, command: '/book' })
+        await handleChatPrompt(chatId, `Give me ${directTarget} odds today`, { autoBook: true, fromUser, command: '/book' })
       } else {
         await handleChatPrompt(chatId, `book ${argText}`, { autoBook: true, fromUser, command: '/book' })
       }

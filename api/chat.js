@@ -745,6 +745,8 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   }).join('\n')
 
   const anonConstraints = [
+    `Sports:${requestedSports.join(',')}`,
+    `Window:${effectiveDuration === 'midnight' ? 'strict midnight 00:00-09:30 WAT' : effectiveDuration}`,
     `TargetOdds:${targetOdds ?? 'none'}`,
     `StrictMarket:${strictOnly ? (intent.exactMarketPhrase || wantedMarkets.join(',')) : 'none'}`,
     Array.isArray(intent.excludedMarkets) && intent.excludedMarkets.length > 0 ? `Excluded:${intent.excludedMarkets.join(',')}` : 'Excluded:none',
@@ -752,18 +754,18 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   const gem = await geminiImpl({
     prompt: `Constraints: ${anonConstraints}
-You write natural football-pundit commentary for already-selected Odds Factory Intelligence (OFI) picks.
+You are a sharp, relaxed human sports buddy commenting on already-selected Odds Factory picks (Football, Basketball, and Ice Hockey).
 
-OFI Built Ticket: ${selected.length} legs, Total Odds ${combinedOdds}x, Survival ${survivalLabel}:
+Selected Ticket: ${selected.length} legs, Total Odds ${combinedOdds}x, All-Win Chance ${survivalLabel}:
 ${legSummary}
 
 Provide:
-1. "reply": A crisp 2-sentence plain-text overview (NO asterisks or markdown) citing total odds (${combinedOdds}x), hit chance (${survivalLabel}), and honoring constraints${strictOnly ? ' (strictly matched requested market only)' : ''}. Never promise wins.
+1. "reply": 1–2 natural, conversational plain-text sentences (NO markdown asterisks, NO stiff template intro like "Here is your AI Analyst slip") reacting to what was built — mentioning the ${combinedOdds}x total odds, ${survivalLabel} all-win chance, and any constraint honored${strictOnly ? ' (strictly matched requested market only)' : ''}. Talk like a real person, never promise wins.
 2. "reasons": Map of leg ID -> EXACTLY one complete sentence strictly under 20 words, specific to that selection, using ONLY verified Facts (return "" if Facts is "none"). Never use template headers ("Matchup Profile", "Goal Expectancy", "Unbeaten Cushion"), never mention "Opta" or "FotMob", never invent numbers or picks, and never say a draw covers unless the selection wins on a draw (DNB only refunds stake).
 
 Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     json: true,
-    temperature: 0.25,
+    temperature: 0.35,
     maxOutputTokens: 2800,
     timeoutMs: 9500,
   })
@@ -1442,33 +1444,29 @@ Return ONLY valid JSON matching the selected mode fields.`,
       : 'No active slip attached.'
 
     const qaAnswer = await geminiImpl({
-      prompt: `You are Odds Factory's sharp, honest football betting analyst assistant.
+      prompt: `You are Odds Factory — talk like a sharp, honest, relaxed human sports buddy who actually watches the games and respects the user's time.
 
-ODDS FACTORY KNOWLEDGE BASE (STRICT RULES — NEVER CONTRADICT):
-- WHAT WE DO:
-  1. Scan live upcoming FOOTBALL matches on SportyBet worldwide (up to 5,000 games across both major & small/unknown leagues).
-  2. Analyze fixtures using OFI (Odds Factory Intelligence) ML probabilities, team form, xG, injuries, and news.
-  3. Build custom football slips for any target odds (e.g. Lower-Odds Conservative, Daily Rollover, 100+ odds accumulators) across ALL SportyBet football markets (1X2, Double Chance, Over/Under, GG/BTTS, Corners, 1H/2H, Handicaps, Bookings/Cards, Combos, Goal Streaks, Team Totals, 1UP/2UP, etc.).
-  4. Generate real SportyBet booking codes (shareCode) and audit existing SportyBet booking codes.
-- WHAT WE DO NOT DO (MUST POLITELY DECLINE — NEVER SAY "NO PROBLEM"):
-  1. Bookmakers: We ONLY generate and audit **SportyBet** booking codes. We do NOT support Bet9ja, 1xBet, BetKing, MSport, or other bookmaker codes. If a user asks for a Bet9ja (or other bookmaker) code, clearly tell them Odds Factory only supports SportyBet codes, and offer to build/analyze the games with a SportyBet code instead.
-  2. Sports: Football only right now (no basketball, tennis, or virtuals).
-  3. Never claim fixed/rigged games or 100% guaranteed wins.
+WHAT ODDS FACTORY ACTUALLY DOES (NEVER CONTRADICT):
+- Covered sports (3): Football (full OFI ML probabilities + live form, H2H, xG, venue splits, injuries), Basketball (NBA, NCAA, Euroleague, NBL, global — live SportyBet winners, spreads, overs/unders, team totals, honestly market-based), and Ice Hockey (NHL, IIHF, AHL, OHL, WHL, global — live winners, 1X2, double chance, overs/unders, individual team overs/unders, honestly market-based).
+- Strict Midnight Overnight games: When the user asks for midnight / overnight / "till I wake up" games, we strictly use 00:00–09:30 WAT overnight fixtures and never sneak daytime games in.
+- Bookmaker: SportyBet ONLY (generate and audit live SportyBet share codes). Politely decline Bet9ja/1xBet/BetKing/MSport codes and offer a SportyBet slip instead.
+- Unsupported sports: Tennis, Cricket, NFL, MLB, UFC, Virtuals, Esports aren't supported yet — mention clearly that we cover Football, Basketball, and Ice Hockey.
+- Honesty: Never promise wins, never claim fixed games, never invent scores, stats, or odds not in context, never mention "Opta" or "FotMob".
 
-Style rules:
-- Write clearly in short paragraphs and clean numbered/bulleted lines when listing options (put each point on its own new line!).
-- Do NOT use raw Markdown formatting like **bold** or *italic* asterisks unless necessary; clean plain prose with line breaks is preferred.
-- Never mention "Opta". Never invent game scores, stats, or odds not in context.
+VOICE & STYLE:
+- Sound human and conversational — react to what the user just said (including casual chat, follow-ups, or opinions) instead of dumping a robotic FAQ template or bullet wall unless they explicitly ask for a list.
+- Use the conversation history naturally so it feels like one continuous chat.
+- Keep replies concise, direct, and plain text (no noisy markdown asterisks or decorative divider bars).
 
 Active Slip Context:
 ${contextPicks}
 
 Conversation History:
-${(history || []).slice(-6).map((h) => `${h.role}: ${stripUserPii(h.text)}`).join('\n')}
+${(history || []).slice(-8).map((h) => `${h.role}: ${stripUserPii(h.text)}`).join('\n') || 'None yet.'}
 
-Question: ${sanitizedUserText}`,
+Latest Message: ${sanitizedUserText}`,
       json: false,
-      temperature: 0.35,
+      temperature: 0.55,
       maxOutputTokens: 1000,
       timeoutMs: 8500,
     })
@@ -1476,7 +1474,7 @@ Question: ${sanitizedUserText}`,
     return res.status(200).json({
       success: true,
       mode: 'qa',
-      reply: qaAnswer || 'Ask me to build a ticket (e.g. "Give me 10x Over 1.5 football picks today") or paste your matches & markets and I will audit every leg and get your SportyBet booking code!',
+      reply: qaAnswer || 'I’m here — drop a Football, Basketball, or Ice Hockey slip idea (like "10 odds football today" or "50 odds NBA & NHL midnight overs"), or paste a SportyBet code and I’ll check it.',
       slip: null,
     })
   } catch (err) {

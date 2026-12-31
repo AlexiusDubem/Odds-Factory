@@ -23,6 +23,13 @@ import {
   getDetailedTaskLink,
   isUserFrustrated,
 } from './bot-ux.js'
+import {
+  appendTurnHistory,
+  buildBookingSelections,
+  extractAuditedLegsFromShareData,
+  formatNaturalChatReply,
+  formatNaturalSlipMessage,
+} from './bot-brain.js'
 
 const GRAPH_VERSION = 'v21.0'
 const DEFAULT_VERIFY_TOKEN = 'odds_factory_wa_verify_2026'
@@ -31,7 +38,7 @@ const SESSION_TTL_MS = 20 * 60 * 1000
 async function getSession(waId) {
   const stored = await getBotSession('wa_cloud', waId)
   if (stored && typeof stored === 'object') return stored
-  return { step: 'idle', lastPicks: [], lastCommand: null, failCount: 0, updatedAt: Date.now() }
+  return { step: 'idle', lastPicks: [], history: [], lastCommand: null, failCount: 0, updatedAt: Date.now() }
 }
 
 async function setSession(waId, patch) {
@@ -45,67 +52,14 @@ function buildMainMenu(pushName = '') {
   return buildMainMenuText(pushName)
 }
 
-function formatAnalystSlipResponse(data, heading, showNextHint = true) {
-  if (!data?.success) {
-    return `⚠️ ${data?.error || 'Could not generate a slip right now. Reply *0* for Menu.'}`
-  }
-
-  const slip = data.slip
-  if (!slip || !Array.isArray(slip.picks) || slip.picks.length === 0) {
-    return `${data.reply || 'No qualifying matches found right now.'}\n\nReply *0* for Menu.`
-  }
-
-  const metrics = slip.slipMetrics || computeSlipMetrics(slip.picks)
-  const summary = formatSlipMetricsSummary(slip.picks)
-  const hitText = metrics.allWinChancePct !== null ? `${metrics.allWinChancePct}%` : formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
-  const expText = metrics.expectedReturnPerUnit !== null ? `${metrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : summary.expectedReturnLabel
-  const lines = [
-    `*${heading}*`,
-    `Odds: *@${Number(slip.combinedOdds || metrics.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
-    `Expected return: *${expText}*`,
-    ...(metrics.warning ? [metrics.warning] : []),
-    '━━━━━━━━━━━━━━━',
-  ]
-
-  slip.picks.forEach((p, idx) => {
-    const probText = formatPickProbabilityLabel(p)
-    lines.push(
-      `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ ${p.market} *@${Number(p.odds).toFixed(2)}* (${probText})`
-    )
+function formatAnalystSlipResponse(data, heading = '', _showNextHint = true, extra = {}) {
+  return formatNaturalSlipMessage(data, {
+    channel: 'whatsapp',
+    heading,
+    includeRationales: true,
+    extraLink: extra.extraLink || null,
+    rolloverUrl: extra.rolloverUrl || null,
   })
-
-  if (slip.bookingCode) {
-    const openUrl = `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(slip.bookingCode)}`
-    lines.push(
-      '',
-      `🎟️ *SportyBet Code:* \`${slip.bookingCode}\``,
-      `🔗 Open: ${openUrl}`
-    )
-  } else if (Array.isArray(slip.failedLegIndices) && slip.failedLegIndices.length > 0) {
-    const failedLabels = slip.failedLegIndices
-      .map((i) => {
-        const leg = slip.picks[i]
-        return leg ? `#${i + 1} ${leg.matchLabel} (${leg.market} @${Number(leg.odds).toFixed(2)})` : `#${i + 1}`
-      })
-      .join('; ')
-    const remaining = slip.picks.filter((_, i) => !slip.failedLegIndices.includes(i))
-    const newOdds = remaining.reduce((acc, p) => acc * Number(p.odds || 1), 1).toFixed(2)
-    lines.push(
-      '',
-      `⚠️ *Booking failed on:* ${failedLabels}`,
-      remaining.length > 0
-        ? `No leg was dropped automatically. If removed: *${remaining.length} games* at *@${newOdds}x*.`
-        : 'No leg was dropped automatically.',
-      'Reply *R* to remove the failed leg(s), *S* to replace them, or *0* for Menu.'
-    )
-    return lines.join('\n')
-  } else if (slip.bookingError) {
-    lines.push('', `⚠️ Booking note: ${slip.bookingError}`)
-  }
-
-  lines.push('', showNextHint ? '_Reply *N* for a fresh slip, or *0* for Menu._' : '_Reply *0* for Menu._')
-  return lines.join('\n')
 }
 
 async function handleTodayPicks(waId) {
@@ -150,19 +104,10 @@ async function handleTodayPicks(waId) {
 async function handleBookCachedPicks(waId) {
   const session = await getSession(waId)
   if (!session.lastPicks || session.lastPicks.length === 0) {
-    return 'No picks cached yet. Reply *1* for Today\'s Picks or *0* for Menu.'
+    return 'No picks cached yet. Send what odds you want or reply *0* for Menu.'
   }
 
-  const selections = session.lastPicks
-    .map((p) => ({
-      eventId: String(p.eventId || '').trim(),
-      marketId: String(p.marketId || '').trim(),
-      outcomeId: String(p.outcomeId || '').trim(),
-      ...(p.specifier ? { specifier: String(p.specifier) } : {}),
-      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
-      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
-    }))
-    .filter((s) => s.eventId && s.marketId && s.outcomeId)
+  const selections = buildBookingSelections(session.lastPicks)
 
   const res = await invokeLocalHandler(bookHandler, {
     method: 'POST',
@@ -188,34 +133,23 @@ async function handleBookCachedPicks(waId) {
         remaining.length > 0
           ? `No leg was dropped automatically. If removed: *${remaining.length} games* at *@${newOdds}x*.`
           : 'No leg was dropped automatically.',
-        'Reply *R* to remove the failed leg(s), *S* to replace them, or *0* for Menu.',
+        'Reply *R* to remove the failed leg(s), *S* to replace them, or tell me what to change.',
       ].join('\n')
     }
-    return `⚠️ Could not book: ${booked?.error || 'SportyBet rejected selections.'}\n\nReply *0* for Menu.`
+    return `Could not book: ${booked?.error || 'SportyBet rejected those selections.'}`
   }
 
   const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
   return [
-    `🎟️ *SportyBet Code:* \`${booked.shareCode}\``,
-    `🔗 Open: ${openUrl}`,
-    '',
-    '_Reply *0* for Menu._',
+    `SportyBet Code: \`${booked.shareCode}\``,
+    `Open: ${openUrl}`,
   ].join('\n')
 }
 
 async function attachCloudBookingCode(res) {
   const picks = res?.slip?.picks
   if (!Array.isArray(picks) || picks.length === 0 || res.slip.bookingCode) return res
-  const selections = picks
-    .map((p) => ({
-      eventId: String(p.eventId || '').trim(),
-      marketId: String(p.marketId || '').trim(),
-      outcomeId: String(p.outcomeId || '').trim(),
-      ...(p.specifier ? { specifier: String(p.specifier) } : {}),
-      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
-      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
-    }))
-    .filter((s) => s.eventId && s.marketId && s.outcomeId)
+  const selections = buildBookingSelections(picks)
   if (selections.length === 0) return res
 
   try {
@@ -244,7 +178,7 @@ async function handleAuditCode(waId, rawCode) {
   const urlMatch = String(rawCode || '').match(/shareCode=([A-Za-z0-9]{4,10})/i)
   const code = (urlMatch?.[1] || String(rawCode || '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
   if (!code || code.length < 4 || code.length > 10) {
-    return `⚠️ Please send a valid SportyBet booking code (e.g. *X60VQ9*).\n\nReply *0* for Menu.`
+    return `Please send a valid SportyBet booking code (e.g. *X60VQ9*).`
   }
 
   const loadedRes = await invokeLocalHandler(loadHandler, { method: 'GET', query: { code } })
@@ -263,65 +197,13 @@ async function handleAuditCode(waId, rawCode) {
     (loaded.bizCode !== undefined && loaded.bizCode !== 10000 && !loaded.success)
 
   if (hasError || (outcomes.length === 0 && selections.length === 0)) {
-    return `⚠️ Could not load SportyBet code *${code}* (it may be expired or invalid).\n\nReply *0* for Menu.`
+    return `Could not load SportyBet code *${code}* (it may be expired or invalid).`
   }
 
-  const byEvent = new Map()
-  for (const o of outcomes) {
-    if (o?.eventId) byEvent.set(String(o.eventId), o)
-  }
-
-  const legs = []
-  const items = selections.length > 0 ? selections : outcomes
-  for (let i = 0; i < items.length; i++) {
-    const sel = items[i] || {}
-    const eventId = String(sel.eventId || sel.matchId || '')
-    const ev = byEvent.get(eventId) || sel
-    const homeTeam = ev.homeTeamName || ev.homeTeam || sel.homeTeamName || sel.homeTeam || ''
-    const awayTeam = ev.awayTeamName || ev.awayTeam || sel.awayTeamName || sel.awayTeam || ''
-    if (!homeTeam || !awayTeam) continue
-
-    const targetMktId = String(sel.marketId ?? '')
-    const targetOutId = String(sel.outcomeId ?? '')
-    const targetSpec = String(sel.specifier ?? '')
-    const markets = Array.isArray(ev.markets) ? ev.markets : []
-    const matchedMkt =
-      markets.find((m) => String(m.id ?? '') === targetMktId && (!targetSpec || String(m.specifier ?? '') === targetSpec)) ||
-      markets.find((m) => String(m.id ?? '') === targetMktId) ||
-      markets[0]
-    const matchedOut = matchedMkt?.outcomes?.find((o) => String(o.id ?? '') === targetOutId) || matchedMkt?.outcomes?.[0]
-
-    const mDesc = matchedMkt?.desc || sel.marketName || 'Market'
-    const oDesc = matchedOut?.desc || sel.outcomeName || ''
-    const odds = parseFloat(matchedOut?.odds ?? sel.odds ?? '1.5') || 1.5
-
-    legs.push({
-      id: `wa-leg-${i}-${eventId}`,
-      eventId,
-      matchLabel: `${homeTeam} vs ${awayTeam}`,
-      homeTeam,
-      awayTeam,
-      league: ev.sport?.category?.tournament?.name || sel.league || 'Football',
-      market: oDesc ? `${mDesc}: ${oDesc}` : mDesc,
-      marketId: targetMktId || String(matchedMkt?.id || '1'),
-      outcomeId: targetOutId || String(matchedOut?.id || '1'),
-      specifier: targetSpec || String(matchedMkt?.specifier || ''),
-      odds,
-      estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime ?? null,
-      matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus ?? null,
-      rawSelection: {
-        eventId,
-        marketId: targetMktId || String(matchedMkt?.id || '1'),
-        outcomeId: targetOutId || String(matchedOut?.id || '1'),
-        specifier: targetSpec || String(matchedMkt?.specifier || ''),
-        ...(ev.estimateStartTime ?? sel.estimateStartTime ? { estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime } : {}),
-        ...(ev.matchStatus ?? ev.status ?? sel.matchStatus ? { matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus } : {}),
-      },
-    })
-  }
+  const legs = extractAuditedLegsFromShareData(loaded, 'wa-leg')
 
   if (legs.length === 0) {
-    return `⚠️ No football legs found in code *${code}*.\n\nReply *0* for Menu.`
+    return `No upcoming legs found in code *${code}*.`
   }
 
   if (waId) {
@@ -368,10 +250,14 @@ async function handleAuditCode(waId, rawCode) {
   return lines.join('\n')
 }
 
-async function runAnalyst(message, currentPicks = []) {
+async function runAnalyst(message, currentPicks = [], history = []) {
   const res = await invokeLocalHandler(chatHandler, {
     method: 'POST',
-    body: { message, history: [], currentPicks: Array.isArray(currentPicks) ? currentPicks : [] },
+    body: {
+      message,
+      history: Array.isArray(history) ? history : [],
+      currentPicks: Array.isArray(currentPicks) ? currentPicks : [],
+    },
   })
   return res.data
 }
@@ -553,9 +439,15 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
     return buildOpenWebAppMessage()
   }
 
-  const res = await runAnalyst(text, session.lastPicks || [])
+  const curHistory = Array.isArray(session.history) ? session.history : []
+  const res = await runAnalyst(text, session.lastPicks || [], curHistory)
   const detailedLink = getDetailedTaskLink(text)
   const isRolloverAsk = /\brollover\b/i.test(text)
+  const nextHistory = appendTurnHistory(
+    appendTurnHistory(curHistory, 'user', text),
+    'assistant',
+    res?.reply || (res?.slip?.picks?.length ? `Built ${res.slip.picks.length}-leg slip at ${res.slip.combinedOdds}x.` : '')
+  )
 
   if (res?.slip?.picks?.length) {
     await attachCloudBookingCode(res)
@@ -564,30 +456,31 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
       step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
       lastPicks: res.slip.picks,
       failedLegIndices: hasFailed ? res.slip.failedLegIndices : [],
+      history: nextHistory,
       failCount: 0,
     })
-    let out = formatAnalystSlipResponse(res, isRolloverAsk ? '📈 DAILY ROLLOVER' : '🤖 AI ANALYST SLIP', false)
-    if (isRolloverAsk) out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
-    else if (detailedLink) out += `\n\n${detailedLink.label}: ${detailedLink.url}`
-    return out
+    return formatAnalystSlipResponse(res, '', false, {
+      rolloverUrl: isRolloverAsk ? WEB_ROUTES.rollover : null,
+      extraLink: !isRolloverAsk ? detailedLink : null,
+    })
   }
 
   const isFailure = !res?.success || res?.targetReached === false || res?.mode === 'unsupported_sport' || (res?.mode === 'parse_slip' && !res?.slip) || (res?.mode === 'build_ticket' && !res?.slip)
   if (isFailure) {
     const nextFails = (session.failCount || 0) + 1
     if (nextFails >= 2) {
-      await setSession(waId, { step: 'idle', failCount: 0 })
+      await setSession(waId, { step: 'idle', history: nextHistory, failCount: 0 })
       return buildSmootherExperienceMessage(text, session.lastCommand || '')
     }
-    await setSession(waId, { step: 'idle', failCount: nextFails })
+    await setSession(waId, { step: 'idle', history: nextHistory, failCount: nextFails })
   } else {
-    await setSession(waId, { step: 'idle', failCount: 0 })
+    await setSession(waId, { step: 'idle', history: nextHistory, failCount: 0 })
   }
 
-  let out = formatAnalystSlipResponse(res, '🤖 AI ANALYST SLIP', false)
-  if (isRolloverAsk) out += `\n\nTrack your daily rollover here: ${WEB_ROUTES.rollover}`
-  else if (detailedLink) out += `\n\n${detailedLink.label}: ${detailedLink.url}`
-  return out
+  return formatNaturalChatReply(res?.reply, {
+    channel: 'whatsapp',
+    extraLink: isRolloverAsk ? { label: 'Track your daily rollover here', url: WEB_ROUTES.rollover } : detailedLink,
+  })
 }
 
 async function sendWhatsAppCloudMessage(phoneNumberId, to, bodyText) {
