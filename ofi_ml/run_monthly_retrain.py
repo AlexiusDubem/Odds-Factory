@@ -39,7 +39,7 @@ from .train import (
 
 LIVE_STATE_PATH = BASE_DIR / "live_model_state.json"
 REPORTS_DIR = BASE_DIR / "reports"
-ROLLBACK_CMD = 'git checkout HEAD~1 -- api/_lib/ofi_model_weights.json api/_lib/ofi_live_profiles.json ofi_ml/live_model_state.json && git commit -m "revert(ml): rollback OFI model weights" && git push origin main'
+ROLLBACK_CMD = "python -m ofi_ml.rollback_model --previous --apply"
 
 
 def _softmax(logits: np.ndarray) -> np.ndarray:

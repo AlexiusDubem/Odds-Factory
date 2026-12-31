@@ -8,5 +8,5 @@
   "promotion_reason": "model parity, not better performance",
   "weights_path": "api/_lib/ofi_model_weights.json",
   "profiles_path": "api/_lib/ofi_live_profiles.json",
-  "rollback_command": "git checkout HEAD~1 -- api/_lib/ofi_model_weights.json api/_lib/ofi_live_profiles.json ofi_ml/live_model_state.json && git commit -m \"revert(ml): rollback OFI model weights\" && git push origin main"
+  "rollback_command": "python -m ofi_ml.rollback_model --previous --apply"
 }
