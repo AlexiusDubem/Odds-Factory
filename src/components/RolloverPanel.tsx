@@ -266,7 +266,9 @@ function buildRolloverDailySlip(
     }
 
     const scoreLeg = (p: DailySurePick) => {
-      const prob = p.probability || 0.65
+      const prob = typeof p.probability === 'number' && Number.isFinite(p.probability) && p.probability > 0
+        ? p.probability
+        : (p.odds > 1 ? Math.min(0.92, (1 / p.odds) * 0.94) : 0)
       const edge = Math.max(-0.008, Math.min(0.14, p.edge || 0))
       const formBonus = p.optaStats?.homeFormStr && p.optaStats.homeFormStr !== 'N/A' ? 0.11 : 0
       const ofiBonus = p.ofiVersion ? 0.05 : 0
@@ -304,7 +306,9 @@ function buildRolloverDailySlip(
           if (a.eventId === b.eventId) continue
           const prod = a.odds * b.odds
           if (prod >= target * 0.93 && prod <= target * 1.24) {
-            const hitProb = (a.probability || 0.65) * (b.probability || 0.65)
+            const pA = typeof a.probability === 'number' && a.probability > 0 ? a.probability : (a.odds > 1 ? (1 / a.odds) * 0.94 : 0)
+            const pB = typeof b.probability === 'number' && b.probability > 0 ? b.probability : (b.odds > 1 ? (1 / b.odds) * 0.94 : 0)
+            const hitProb = pA * pB
             const err = Math.abs(prod - target) / target
             const varietyBoost = config.preferredMarkets.includes('ALL') && getRolloverLineSig(a) !== getRolloverLineSig(b) ? 0.12 : 0
             const s = hitProb * 2.0 + varietyBoost - err * 0.45
@@ -941,7 +945,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       profile: 'balanced',
       market: p.market,
       odds: p.odds,
-      probability: Math.round((p.probability || 0.65) * 100),
+      probability: typeof p.probability === 'number' && Number.isFinite(p.probability) && p.probability > 0 ? Math.round(p.probability * 100) : 0,
       ev: p.ev || 0,
       hasOptaData: Boolean(p.optaStats),
       tier: (p.probability >= 0.72 ? 1 : p.probability >= 0.56 ? 2 : 3) as 1 | 2 | 3,
@@ -952,6 +956,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
         marketId: p.marketId,
         outcomeId: p.outcomeId,
         specifier: p.specifier,
+        estimateStartTime: p.estimateStartTime ?? null,
       },
     }))
     onSendToAudit({
@@ -1559,7 +1564,8 @@ export function RolloverPanel({ onSendToAudit }: Props) {
             <>
               <div className="space-y-2.5">
                 {dailyPicks.map((pick, idx) => {
-                  const probPct = Math.round((pick.probability || 0.65) * 100)
+                  const hasProb = typeof pick.probability === 'number' && Number.isFinite(pick.probability) && pick.probability > 0
+                  const probPct = hasProb ? Math.round(pick.probability * 100) : null
                   const legCheck = verificationReport?.results?.find((r) => r.legId === pick.id)
                   return (
                     <div
@@ -1576,7 +1582,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                         <div className="min-w-0">
                           <div className="text-[10px] font-mono uppercase text-zinc-500 flex items-center gap-2 flex-wrap">
                             <span>
-                              Leg #{idx + 1} · Football · {pick.league} · {pick.kickoff}
+                              Leg #{idx + 1} · {pick.sport === 'basketball' ? 'Basketball' : pick.sport === 'ice_hockey' ? 'Ice Hockey' : 'Football'} · {pick.league} · {pick.kickoff}
                             </span>
                             {legCheck && (
                               <span
@@ -1609,7 +1615,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                             @{pick.odds.toFixed(2)}
                           </span>
                           <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold">
-                            {probPct}% Est. Chance
+                            {probPct !== null ? `${probPct}% ${pick.ratingLabel || 'Est. Chance'}` : 'not rated'}
                           </span>
                         </div>
                       </div>

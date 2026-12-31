@@ -1,18 +1,18 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import type { Slip } from './types'
-import { sampleMatches } from './data/sampleMatches'
 import { LoginPanel } from './components/LoginPanel'
 import { NotificationCenter } from './components/NotificationCenter'
-import { SlipEditorPanel } from './components/SlipEditorPanel'
-import { SavedSlipsPanel } from './components/SavedSlipsPanel'
 import { DashboardPanel } from './components/DashboardPanel'
-import { ProfilePanel } from './components/ProfilePanel'
-import { ControlPanel } from './components/ControlPanel'
-import { AccaBuilderPanel } from './components/AccaBuilderPanel'
-import { ChatAssistantPanel } from './components/ChatAssistantPanel'
-import { RolloverPanel } from './components/RolloverPanel'
 import { UiIcon } from './components/ui/PremiumPrimitives'
+
+const SlipEditorPanel = lazy(() => import('./components/SlipEditorPanel').then((m) => ({ default: m.SlipEditorPanel })))
+const SavedSlipsPanel = lazy(() => import('./components/SavedSlipsPanel').then((m) => ({ default: m.SavedSlipsPanel })))
+const ProfilePanel = lazy(() => import('./components/ProfilePanel').then((m) => ({ default: m.ProfilePanel })))
+const ControlPanel = lazy(() => import('./components/ControlPanel').then((m) => ({ default: m.ControlPanel })))
+const AccaBuilderPanel = lazy(() => import('./components/AccaBuilderPanel').then((m) => ({ default: m.AccaBuilderPanel })))
+const ChatAssistantPanel = lazy(() => import('./components/ChatAssistantPanel').then((m) => ({ default: m.ChatAssistantPanel })))
+const RolloverPanel = lazy(() => import('./components/RolloverPanel').then((m) => ({ default: m.RolloverPanel })))
 import { auth, db, isFirebaseConfigured } from './config/firebase'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import type { User } from 'firebase/auth'
@@ -468,42 +468,50 @@ function OddsFactoryWorkspace() {
             </div>
           </header>
 
-          <Routes>
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
-            <Route path="/dashboard" element={<DashboardPanel />} />
-            <Route path="/build" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
-            <Route path="/builder" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
-            <Route path="/rollover" element={<RolloverPanel onSendToAudit={handleSendToAudit} />} />
-            <Route path="/chat" element={<ChatAssistantPanel onSendToAudit={handleSendToAudit} />} />
-            <Route
-              path="/audit"
-              element={
-                <SlipEditorPanel
-                  matches={sampleMatches}
-                  slips={slips}
-                  setSlips={setSlips}
-                  onSlipUpdated={(slip: Slip) => setSlips((prev) => prev.map((s) => (s.id === slip.id ? slip : s)))}
-                />
-              }
-            />
-            <Route
-              path="/history"
-              element={
-                <SavedSlipsPanel
-                  onLoadSlip={(slip) => {
-                    handleSendToAudit(slip)
-                  }}
-                />
-              }
-            />
-            <Route path="/profile" element={<ProfilePanel />} />
-            {/* STRICT ADMIN ROUTE: Only accessible by alexiusdubem7@gmail.com */}
-            <Route
-              path="/control"
-              element={isAdmin ? <ControlPanel /> : <Navigate to="/dashboard" replace />}
-            />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
-          </Routes>
+          <Suspense
+            fallback={
+              <div className="p-8 text-center text-xs font-mono text-[#4f6458]">
+                Loading workspace…
+              </div>
+            }
+          >
+            <Routes>
+              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/dashboard" element={<DashboardPanel />} />
+              <Route path="/build" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
+              <Route path="/builder" element={<AccaBuilderPanel onSendToAudit={handleSendToAudit} />} />
+              <Route path="/rollover" element={<RolloverPanel onSendToAudit={handleSendToAudit} />} />
+              <Route path="/chat" element={<ChatAssistantPanel onSendToAudit={handleSendToAudit} />} />
+              <Route
+                path="/audit"
+                element={
+                  <SlipEditorPanel
+                    matches={[]}
+                    slips={slips}
+                    setSlips={setSlips}
+                    onSlipUpdated={(slip: Slip) => setSlips((prev) => prev.map((s) => (s.id === slip.id ? slip : s)))}
+                  />
+                }
+              />
+              <Route
+                path="/history"
+                element={
+                  <SavedSlipsPanel
+                    onLoadSlip={(slip) => {
+                      handleSendToAudit(slip)
+                    }}
+                  />
+                }
+              />
+              <Route path="/profile" element={<ProfilePanel />} />
+              {/* STRICT ADMIN ROUTE: Only accessible by alexiusdubem7@gmail.com */}
+              <Route
+                path="/control"
+                element={isAdmin ? <ControlPanel /> : <Navigate to="/dashboard" replace />}
+              />
+              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
 

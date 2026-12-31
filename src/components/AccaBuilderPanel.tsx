@@ -993,25 +993,29 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   const handleSendToAudit = () => {
     if (!onSendToAudit || chosenPicks.length === 0) return
-    const legs: SlipLeg[] = chosenPicks.map((p) => ({
-      id: p.id,
-      matchId: p.eventId,
-      matchLabel: p.matchLabel,
-      sport: 'football',
-      profile: 'balanced',
-      market: p.market,
-      odds: p.odds,
-      probability: p.probability || 0.75,
-      ev: p.ev || 0.05,
-      tier: (p.confidenceTier === 1 ? 1 : p.confidenceTier === 2 ? 2 : 3) as 1 | 2 | 3,
-      rationale: p.modelRationale || 'Form and tactical superiority',
-      rawSelection: {
-        eventId: p.eventId,
-        marketId: p.marketId,
-        outcomeId: p.outcomeId,
-        specifier: p.specifier,
-      },
-    }))
+    const legs: SlipLeg[] = chosenPicks.map((p) => {
+      const hasProb = typeof p.probability === 'number' && Number.isFinite(p.probability) && p.probability > 0
+      return {
+        id: p.id,
+        matchId: p.eventId,
+        matchLabel: p.matchLabel,
+        sport: p.sport || 'football',
+        profile: 'balanced',
+        market: p.market,
+        odds: p.odds,
+        probability: hasProb ? p.probability : 0,
+        ev: typeof p.ev === 'number' && Number.isFinite(p.ev) ? p.ev : 0,
+        tier: (p.confidenceTier === 1 ? 1 : p.confidenceTier === 2 ? 2 : 3) as 1 | 2 | 3,
+        rationale: p.modelRationale || '',
+        rawSelection: {
+          eventId: p.eventId,
+          marketId: p.marketId,
+          outcomeId: p.outcomeId,
+          specifier: p.specifier,
+          estimateStartTime: p.estimateStartTime ?? null,
+        },
+      }
+    })
 
     const slip: Slip = {
       id: `slip-${Date.now()}`,
@@ -1839,7 +1843,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         @{pick.odds.toFixed(2)}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-[#f2f7ef] border border-[#d7e6cf] text-[10px] font-mono font-bold text-[#183b2d]">
-                        {Math.round((pick.optaStats?.optaProb || pick.probability || 0.75) * 100)}% Est.
+                        {(() => {
+                          const pVal = pick.optaStats?.optaProb ?? pick.probability
+                          return typeof pVal === 'number' && Number.isFinite(pVal) && pVal > 0
+                            ? `${Math.round(pVal * 100)}% ${pick.ratingLabel || 'Est.'}`
+                            : 'not rated'
+                        })()}
                       </span>
                     </div>
                   </div>
@@ -1854,10 +1863,12 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                         {explainMarketInPlainEnglish(pick.market, pick.homeTeam, pick.awayTeam, pick.marketId, pick.marketName)}
                       </span>
                     </div>
-                    <div className="text-[#3d4f45] pt-1 border-t border-[#e3e9e5]">
-                      <span className="font-bold text-[#0f1914] mr-1">Why:</span>
-                      {pick.modelRationale || 'Backed by current form, stats, and odds.'}
-                    </div>
+                    {pick.modelRationale && (
+                      <div className="text-[#3d4f45] pt-1 border-t border-[#e3e9e5]">
+                        <span className="font-bold text-[#0f1914] mr-1">Why:</span>
+                        {pick.modelRationale}
+                      </div>
+                    )}
                     {opta && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#e3e9e5]/80 text-[10px] font-mono text-[#33463c] tabular-nums">
                         {opta.projectedTotalXg != null && (

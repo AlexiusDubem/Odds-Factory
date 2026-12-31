@@ -333,7 +333,7 @@ export const ControlPanel = () => {
               matchLabel: d.matchLabel || '',
               market: d.market || '',
               odds: Number(d.odds || 1.4),
-              predictedProb: Number(d.predictedProb || 0.65),
+              predictedProb: typeof d.predictedProb === 'number' && Number.isFinite(d.predictedProb) ? d.predictedProb : 0,
               actualOutcome: Number(d.actualOutcome ?? -1),
               errorCategory: d.errorCategory || 'unknown',
               scoreText: d.scoreText || '',
