@@ -288,7 +288,10 @@ async function loadAndAuditCodeData(rawCode) {
       ...leg,
       status,
       isRisky,
-      probability: typeof ev?.trueProbability === 'number' ? ev.trueProbability : 0.6,
+      probability: typeof ev?.trueProbability === 'number' ? ev.trueProbability : null,
+      rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+      marketProbability: typeof ev?.marketProbability === 'number' ? ev.marketProbability : (leg.odds > 1 ? Number((1 / leg.odds).toFixed(6)) : null),
+      ofiVersion: ev?.ofiVersion || null,
       closestSwap: ev?.closestSwap || null,
     }
   })
@@ -321,7 +324,7 @@ async function handleAuditCode(jid, rawCode) {
     if (leg.isRisky) riskyCount++
     else if (leg.status !== 'NO_DATA') safeCount++
     if (leg.closestSwap?.market) swapCount++
-    const probText = typeof leg.probability === 'number' ? ` · ${Math.round(leg.probability * 100)}%` : ''
+    const probText = ` · ${formatPickProbabilityLabel(leg)}`
     lines.push(
       `${icon} *${idx + 1}. ${leg.matchLabel}*`,
       `   ▸ ${leg.market} *@${leg.odds.toFixed(2)}*${probText}`

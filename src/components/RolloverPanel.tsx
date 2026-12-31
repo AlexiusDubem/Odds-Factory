@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
+import { ALLOWED_MARKET_FAMILIES, ALLOWED_MARKET_FAMILY_META } from '../engine/allowedMarkets'
 import { isMarketFamilyAllowed } from '../engine/fixtureAnalyzer'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
@@ -58,16 +59,18 @@ interface LegSettlementStatus {
   matchLabel: string
   market: string
   odds: number
-  status: 'won' | 'lost' | 'void' | 'pending'
+  status: 'won' | 'lost' | 'void' | 'half_won' | 'half_lost' | 'pending'
   scoreText: string
   reason: string
 }
 
 interface RolloverVerificationReport {
-  overallStatus: 'WON' | 'CUT' | 'IN_PROGRESS'
+  overallStatus: 'WON' | 'CUT' | 'VOID' | 'IN_PROGRESS'
   effectiveOdds: number
   wonCount: number
   lostCount: number
+  halfWonCount?: number
+  halfLostCount?: number
   voidCount: number
   pendingCount: number
   checkedAt: string
@@ -125,12 +128,10 @@ const RISK_PROFILES: Record<
 
 const MARKET_OPTIONS = [
   { id: 'ALL', label: 'All Allowed Markets' },
-  { id: 'match_result', label: '1X2' },
-  { id: 'early_payout', label: '1X2 1UP / 2UP' },
-  { id: 'double_chance', label: 'Double Chance' },
-  { id: 'goals', label: 'Over/Unders' },
-  { id: 'corners', label: 'Corners' },
-  { id: 'halves', label: '1H 1X2' },
+  ...ALLOWED_MARKET_FAMILIES.map((id) => ({
+    id,
+    label: ALLOWED_MARKET_FAMILY_META[id].label,
+  })),
 ]
 
 function isTopLeague(p: DailySurePick): boolean {

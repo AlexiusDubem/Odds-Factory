@@ -161,13 +161,40 @@ async function fetchEspnBoard(sportPath, dateStr) {
       timeline = { maxHomeLead, maxAwayLead, htHome, htAway }
     }
 
-    const extractCorners = (compSide) => {
+    const extractStat = (compSide, re) => {
       const stats = Array.isArray(compSide?.statistics) ? compSide.statistics : []
-      const cStat = stats.find((s) => /corner/i.test(String(s.name || s.abbreviation || '')))
-      return cStat ? parseFloat(cStat.displayValue) : null
+      const stat = stats.find((s) => re.test(String(s.name || s.abbreviation || '')))
+      if (!stat) return null
+      const val = parseFloat(stat.displayValue)
+      return Number.isFinite(val) ? val : null
     }
-    const hc = extractCorners(home)
-    const ac = extractCorners(away)
+    const hc = extractStat(home, /corner/i)
+    const ac = extractStat(away, /corner/i)
+    const hShots = extractStat(home, /^totalshots$|^shots$|shotsTotal/i)
+    const aShots = extractStat(away, /^totalshots$|^shots$|shotsTotal/i)
+    const hSot = extractStat(home, /shotsontarget|ontarget/i)
+    const aSot = extractStat(away, /shotsontarget|ontarget/i)
+
+    // Cards from ESPN details (yellow/red card events) or team statistics
+    let hCards = extractStat(home, /yellowcards|cards/i)
+    let aCards = extractStat(away, /yellowcards|cards/i)
+    if ((hCards == null || aCards == null) && details.length > 0 && homeTeamId && awayTeamId) {
+      let hcEvt = 0
+      let acEvt = 0
+      let sawCardFlag = false
+      for (const d of details) {
+        if (d.yellowCard || d.redCard) {
+          sawCardFlag = true
+          const tid = String(d.team?.id || '')
+          if (tid === homeTeamId) hcEvt++
+          else if (tid === awayTeamId) acEvt++
+        }
+      }
+      if (sawCardFlag) {
+        if (hCards == null) hCards = hcEvt
+        if (aCards == null) aCards = acEvt
+      }
+    }
 
     return {
       source: 'ESPN',
@@ -179,22 +206,99 @@ async function fetchEspnBoard(sportPath, dateStr) {
       detail: ev.status?.type?.shortDetail || (completed ? 'FT' : isLive ? 'Live' : 'Scheduled'),
       homeScore: Number.isNaN(homeScore) ? null : homeScore,
       awayScore: Number.isNaN(awayScore) ? null : awayScore,
+      htHomeScore: timeline ? timeline.htHome : null,
+      htAwayScore: timeline ? timeline.htAway : null,
       timeline,
       cornersTotal: hc != null && ac != null && !Number.isNaN(hc + ac) ? hc + ac : null,
       homeCorners: hc,
       awayCorners: ac,
+      cardsTotal: hCards != null && aCards != null && !Number.isNaN(hCards + aCards) ? hCards + aCards : null,
+      homeCards: hCards,
+      awayCards: aCards,
+      shotsTotal: hShots != null && aShots != null && !Number.isNaN(hShots + aShots) ? hShots + aShots : null,
+      homeShots: hShots,
+      awayShots: aShots,
+      sotTotal: hSot != null && aSot != null && !Number.isNaN(hSot + aSot) ? hSot + aSot : null,
+      homeSot: hSot,
+      awaySot: aSot,
     }
   })
+}
+
+function isQuarterLine(line) {
+  const frac = Math.abs(line % 1)
+  return Math.abs(frac - 0.25) < 0.01 || Math.abs(frac - 0.75) < 0.01
+}
+
+function combineHalfStatuses(r1, r2) {
+  if (r1 === 'won' && r2 === 'won') return 'won'
+  if (r1 === 'lost' && r2 === 'lost') return 'lost'
+  if ((r1 === 'won' && r2 === 'void') || (r1 === 'void' && r2 === 'won')) return 'half_won'
+  if ((r1 === 'lost' && r2 === 'void') || (r1 === 'void' && r2 === 'lost')) return 'half_lost'
+  return 'void'
+}
+
+export function settleOverUnderLine(actual, line, dir) {
+  const gradeSingle = (l) => {
+    if (Math.abs(actual - l) < 1e-9) return 'void'
+    return dir === 'over' ? (actual > l ? 'won' : 'lost') : (actual < l ? 'won' : 'lost')
+  }
+  if (isQuarterLine(line)) {
+    return combineHalfStatuses(gradeSingle(line - 0.25), gradeSingle(line + 0.25))
+  }
+  return gradeSingle(line)
+}
+
+export function settleAsianHandicap(margin, line) {
+  const gradeSingle = (l) => {
+    const diff = margin + l
+    if (Math.abs(diff) < 1e-9) return 'void'
+    return diff > 0 ? 'won' : 'lost'
+  }
+  if (isQuarterLine(line)) {
+    return combineHalfStatuses(gradeSingle(line - 0.25), gradeSingle(line + 0.25))
+  }
+  return gradeSingle(line)
+}
+
+export function getLegEffectiveOddsMultiplier(status, odds) {
+  const o = Number(odds) > 0 ? Number(odds) : 1
+  if (status === 'won') return o
+  if (status === 'void' || status === 'draw_refund' || status === 'postponed') return 1.0
+  if (status === 'half_won') return (o + 1) / 2
+  if (status === 'half_lost') return 0.5
+  if (status === 'lost') return 0
+  return o
+}
+
+function formatLineSettlementReason(label, actual, dir, line, status, scoreStr) {
+  const pickTxt = `${dir} ${line}`
+  if (status === 'won') return `${label} ${actual} (${scoreStr}) cleared ${pickTxt} — Won.`
+  if (status === 'half_won') return `${label} ${actual} (${scoreStr}) split-settled ${pickTxt} — Half-Win (half won, half refunded).`
+  if (status === 'half_lost') return `${label} ${actual} (${scoreStr}) split-settled ${pickTxt} — Half-Loss (half refunded, half lost).`
+  if (status === 'void') return `${label} ${actual} matched exact line ${line} (${scoreStr}) — Void/Refund (1.00x).`
+  return `${label} ${actual} (${scoreStr}) missed ${pickTxt}.`
+}
+
+function resolveHalfScores(matchRes) {
+  const htH = matchRes.htHomeScore ?? matchRes.timeline?.htHome ?? null
+  const htA = matchRes.htAwayScore ?? matchRes.timeline?.htAway ?? null
+  if (htH == null || htA == null) return null
+  const shH = matchRes.homeScore != null ? matchRes.homeScore - htH : null
+  const shA = matchRes.awayScore != null ? matchRes.awayScore - htA : null
+  return { htH, htA, shH, shA }
 }
 
 export function evaluateLegAgainstResult(leg, matchRes) {
   const mText = `${leg.market || ''} | ${leg.marketName || ''}`.toLowerCase()
   const marketOnly = String(leg.market || '').toLowerCase()
   const mNameOnly = String(leg.marketName || '').toLowerCase()
+  const mId = String(leg.marketId || leg.rawSelection?.marketId || '').trim()
+  const spec = String(leg.specifier || leg.rawSelection?.specifier || '').toLowerCase()
   const home = String(leg.homeTeam || matchRes.homeTeam || 'Home')
   const away = String(leg.awayTeam || matchRes.awayTeam || 'Away')
 
-  if (matchRes.isCancelled) {
+  if (matchRes.isCancelled || matchRes.isPostponed) {
     return { status: 'void', reason: `${home} vs ${away} was postponed/cancelled — leg treated as Void (1.00x).` }
   }
 
@@ -202,9 +306,10 @@ export function evaluateLegAgainstResult(leg, matchRes) {
   const a = matchRes.awayScore
   const hasScore = h != null && a != null
 
-  // Early-settlement winners while match is still live: e.g. Over 1.5 already hit 2 goals, GG already hit, 1UP led!
+  // Early-settlement winners while match is still live: e.g. Over 1.5 already hit 2 goals, GG already hit
   if (!matchRes.isFinished) {
-    if (hasScore && (mText.includes('over 0.5') || mText.includes('over 1.5') || mText.includes('over 2.5') || mText.includes('over 3.5'))) {
+    const isHalfMkt = /\b(1st half|first half|2nd half|second half|1h|2h)\b/.test(mText) || ['60', '63', '68', '69', '70', '75', '83', '85', '90', '91', '92'].includes(mId)
+    if (hasScore && !isHalfMkt && !mText.includes('corner') && !mText.includes('card') && !mText.includes('shot') && !mText.includes('&') && (mText.includes('over 0.5') || mText.includes('over 1.5') || mText.includes('over 2.5') || mText.includes('over 3.5'))) {
       const lineMatch = marketOnly.match(/over\s*(\d+(?:\.\d+)?)/)
       const isTeamSpecific = mText.includes(home.toLowerCase()) || mText.includes(away.toLowerCase()) || mNameOnly.includes('team')
       if (lineMatch && !isTeamSpecific) {
@@ -214,7 +319,7 @@ export function evaluateLegAgainstResult(leg, matchRes) {
         }
       }
     }
-    if (hasScore && (mText.includes('btts') || mText.includes('gg')) && (marketOnly.includes('yes') || marketOnly === 'gg') && h >= 1 && a >= 1) {
+    if (hasScore && !isHalfMkt && !mText.includes('&') && !mText.includes('card') && (mText.includes('btts') || mText.includes('gg')) && (marketOnly.includes('yes') || marketOnly === 'gg') && h >= 1 && a >= 1) {
       return { status: 'won', reason: `Both teams scored (${h}-${a} ${matchRes.detail}) — GG settled!` }
     }
     return {
@@ -228,95 +333,357 @@ export function evaluateLegAgainstResult(leg, matchRes) {
   }
 
   const total = h + a
+  const scoreStr = `FT ${h}-${a}`
   const homeNorm = normTeam(home)
   const awayNorm = normTeam(away)
   const mNorm = normTeam(marketOnly)
 
   const mentionsHome = marketOnly.includes('home') || (homeNorm && mNorm.includes(homeNorm)) || /\(1\)/.test(marketOnly)
   const mentionsAway = marketOnly.includes('away') || (awayNorm && mNorm.includes(awayNorm)) || /\(2\)/.test(marketOnly)
+  const halfScores = resolveHalfScores(matchRes)
 
-  // 1) 1UP / 2UP Early Payout
-  if (mText.includes('1up') || mText.includes('2up') || mText.includes('leads by')) {
-    const reqLead = mText.includes('2up') || mText.includes('2+') ? 2 : 1
-    // Full-time win naturally satisfied the required lead unless 2UP needed 2 goals
-    if (reqLead === 1 && mentionsHome && h > a) {
-      return { status: 'won', reason: `${home} won ${h}-${a} FT — 1UP settled Green!` }
+  // 1) Combos (1X2 & O/U, 1X2 & GG, GG & O/U, DC & O/U, DC & GG, Home/Away or O2.5/GG, Win to Nil, Clean Sheet, Win Either Half, Score Both Halves)
+  const isCombo =
+    ['31', '32', '33', '34', '35', '36', '37', '50', '51', '56', '57', '58', '546', '547', '854', '858', '860', '862'].includes(mId) ||
+    mText.includes('&') ||
+    mText.includes('win to nil') ||
+    mText.includes('clean sheet') ||
+    mText.includes('win either half') ||
+    mText.includes('score in both halves') ||
+    mText.includes('both halves over 1.5') ||
+    /\b(home|away)\s+or\s+(over|gg|btts)/i.test(mText)
+
+  if (isCombo) {
+    if (mId === '33' || mId === '34' || mText.includes('win to nil')) {
+      const pickAway = mId === '34' || (mentionsAway && !mentionsHome)
+      const won = pickAway ? (a > h && h === 0) : (h > a && a === 0)
+      return won
+        ? { status: 'won', reason: `${pickAway ? away : home} won to nil (${scoreStr}) — Green!` }
+        : { status: 'lost', reason: `${scoreStr} — Win to Nil missed.` }
     }
-    if (reqLead === 1 && mentionsAway && a > h) {
-      return { status: 'won', reason: `${away} won ${h}-${a} FT — 1UP settled Green!` }
+    if (mId === '31' || mId === '32' || mText.includes('clean sheet')) {
+      const pickAway = mId === '32' || (mentionsAway && !mentionsHome)
+      const isNo = /\bno\b/.test(marketOnly)
+      const keptClean = pickAway ? h === 0 : a === 0
+      const won = isNo ? !keptClean : keptClean
+      return won
+        ? { status: 'won', reason: `${scoreStr} — Clean Sheet settled Won.` }
+        : { status: 'lost', reason: `${scoreStr} — Clean Sheet missed.` }
     }
-    if (reqLead === 2 && mentionsHome && h - a >= 2) {
-      return { status: 'won', reason: `${home} won ${h}-${a} FT (2+ goal margin) — 2UP settled Green!` }
+    if (mId === '50' || mId === '51' || mText.includes('win either half')) {
+      if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Win Either Half.` }
+      const pickAway = mId === '51' || (mentionsAway && !mentionsHome)
+      const won1H = pickAway ? halfScores.htA > halfScores.htH : halfScores.htH > halfScores.htA
+      const won2H = pickAway ? halfScores.shA > halfScores.shH : halfScores.shH > halfScores.shA
+      return (won1H || won2H)
+        ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Win Either Half Won.` }
+        : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Win Either Half missed.` }
     }
-    if (reqLead === 2 && mentionsAway && a - h >= 2) {
-      return { status: 'won', reason: `${away} won ${h}-${a} FT (2+ goal margin) — 2UP settled Green!` }
+    if (mId === '56' || mId === '57' || mText.includes('score in both halves')) {
+      if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Score Both Halves.` }
+      const pickAway = mId === '57' || (mentionsAway && !mentionsHome)
+      const s1 = pickAway ? halfScores.htA >= 1 : halfScores.htH >= 1
+      const s2 = pickAway ? halfScores.shA >= 1 : halfScores.shH >= 1
+      return (s1 && s2)
+        ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Scored in Both Halves Won.` }
+        : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Scored in Both Halves missed.` }
     }
-    // Check ESPN scoring timeline for in-play leads
+    if (mId === '58' || mText.includes('both halves over 1.5')) {
+      if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Both Halves Over 1.5.` }
+      const ok = (halfScores.htH + halfScores.htA >= 2) && (halfScores.shH + halfScores.shA >= 2)
+      return ok
+        ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Both Halves Over 1.5 Won.` }
+        : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Both Halves Over 1.5 missed.` }
+    }
+    if (mId === '854' || mId === '858' || mId === '860' || mId === '862' || /\b(home|away)\s+or\s+(over|gg|btts)/i.test(mText)) {
+      const sideOk = (mId === '858' || mId === '862' || (mentionsAway && !mentionsHome)) ? a > h : h > a
+      const secondOk = (mId === '860' || mId === '862' || mText.includes('gg') || mText.includes('btts'))
+        ? (h >= 1 && a >= 1)
+        : total >= 3
+      return (sideOk || secondOk)
+        ? { status: 'won', reason: `${scoreStr} — OR Combo cleared Won.` }
+        : { status: 'lost', reason: `${scoreStr} — OR Combo missed.` }
+    }
+    // Generic "&" AND combos (e.g. "Home & Over 1.5", "1X & Over 1.5", "Home & GG", "GG & Over 2.5")
+    if (mText.includes('&') || ['35', '36', '37', '546', '547'].includes(mId)) {
+      let part1Ok = null
+      let part2Ok = null
+      if (marketOnly.includes('1x') || marketOnly.includes('home/draw') || marketOnly.includes('home or draw')) part1Ok = h >= a
+      else if (marketOnly.includes('x2') || marketOnly.includes('draw/away') || marketOnly.includes('draw or away')) part1Ok = a >= h
+      else if (marketOnly.includes('12') || marketOnly.includes('home/away') || marketOnly.includes('home or away')) part1Ok = h !== a
+      else if (mentionsHome && !mentionsAway) part1Ok = h > a
+      else if (mentionsAway && !mentionsHome) part1Ok = a > h
+      else if (marketOnly.includes('draw')) part1Ok = h === a
+      else if (mText.includes('gg') || mText.includes('btts') || mId === '36') part1Ok = h >= 1 && a >= 1
+
+      const ouMatch = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
+      if (ouMatch) {
+        const st = settleOverUnderLine(total, parseFloat(ouMatch[2]), ouMatch[1])
+        part2Ok = st === 'won'
+      } else if (mText.includes('gg') || mText.includes('btts') || mId === '35' || mId === '546') {
+        const wantsNo = /\bno\b|\bng\b/.test(marketOnly)
+        part2Ok = wantsNo ? !(h >= 1 && a >= 1) : (h >= 1 && a >= 1)
+      }
+
+      if (part1Ok !== null && part2Ok !== null) {
+        return (part1Ok && part2Ok)
+          ? { status: 'won', reason: `${scoreStr} — both combo conditions cleared Won.` }
+          : { status: 'lost', reason: `${scoreStr} — combo condition missed.` }
+      }
+    }
+  }
+
+  // 2) 1UP / 2UP Early Payout
+  if (mText.includes('1up') || mText.includes('2up') || mText.includes('leads by') || ['60100', '60200', '60110', '60300', '60301', '60303', '60304', '60306', '60307'].includes(mId)) {
+    const reqLead = mText.includes('2up') || mText.includes('2+') || mText.includes('2 goal') || ['60100', '60301', '60304', '60307'].includes(mId) ? 2 : 1
+    if (mText.includes('any team leads') || mId === '60300' || mId === '60301') {
+      if (Math.abs(h - a) >= reqLead) return { status: 'won', reason: `${scoreStr} — a team led by ${reqLead}+ goals.` }
+      if (matchRes.timeline) {
+        const maxAny = Math.max(matchRes.timeline.maxHomeLead || 0, matchRes.timeline.maxAwayLead || 0)
+        return maxAny >= reqLead
+          ? { status: 'won', reason: `In-play ${reqLead}+ goal lead recorded (${scoreStr}) — Won.` }
+          : { status: 'lost', reason: `Neither team led by ${reqLead}+ goals (${scoreStr}).` }
+      }
+      return { status: 'pending', reason: `${scoreStr} — confirm in-play lead timeline in SportyBet.` }
+    }
+    if (marketOnly.includes('home or draw') || marketOnly.includes('1x')) {
+      if (h >= a) return { status: 'won', reason: `${scoreStr} covered Home or Draw 1UP.` }
+    }
+    if (marketOnly.includes('draw or away') || marketOnly.includes('x2')) {
+      if (a >= h) return { status: 'won', reason: `${scoreStr} covered Draw or Away 1UP.` }
+    }
+    if (reqLead === 1 && mentionsHome && h > a) return { status: 'won', reason: `${home} won ${h}-${a} FT — 1UP settled Green!` }
+    if (reqLead === 1 && mentionsAway && a > h) return { status: 'won', reason: `${away} won ${h}-${a} FT — 1UP settled Green!` }
+    if (reqLead === 2 && mentionsHome && h - a >= 2) return { status: 'won', reason: `${home} won ${h}-${a} FT (2+ goal margin) — 2UP settled Green!` }
+    if (reqLead === 2 && mentionsAway && a - h >= 2) return { status: 'won', reason: `${away} won ${h}-${a} FT (2+ goal margin) — 2UP settled Green!` }
     if (matchRes.timeline) {
       if (mentionsHome) {
         const hit = matchRes.timeline.maxHomeLead >= reqLead
         return hit
-          ? { status: 'won', reason: `${home} held a ${reqLead}+ goal lead in-play (FT ${h}-${a}) — Early Payout Green!` }
-          : { status: 'lost', reason: `${home} never led by ${reqLead}+ goals (FT ${h}-${a}).` }
+          ? { status: 'won', reason: `${home} held a ${reqLead}+ goal lead in-play (${scoreStr}) — Early Payout Green!` }
+          : { status: 'lost', reason: `${home} never led by ${reqLead}+ goals (${scoreStr}).` }
       }
       if (mentionsAway) {
         const hit = matchRes.timeline.maxAwayLead >= reqLead
         return hit
-          ? { status: 'won', reason: `${away} held a ${reqLead}+ goal lead in-play (FT ${h}-${a}) — Early Payout Green!` }
-          : { status: 'lost', reason: `${away} never led by ${reqLead}+ goals (FT ${h}-${a}).` }
+          ? { status: 'won', reason: `${away} held a ${reqLead}+ goal lead in-play (${scoreStr}) — Early Payout Green!` }
+          : { status: 'lost', reason: `${away} never led by ${reqLead}+ goals (${scoreStr}).` }
       }
     }
-    // DC 1UP (1X or X2)
-    if (marketOnly.includes('home or draw') || marketOnly.includes('1x')) {
-      if (h >= a) return { status: 'won', reason: `FT ${h}-${a} covered Home or Draw 1UP.` }
-    }
-    if (marketOnly.includes('draw or away') || marketOnly.includes('x2')) {
-      if (a >= h) return { status: 'won', reason: `FT ${h}-${a} covered Draw or Away 1UP.` }
-    }
-    return {
-      status: 'pending',
-      reason: `FT ${h}-${a} — confirm in SportyBet whether your team briefly led by ${reqLead}+ goal(s) in-play.`,
-    }
+    return { status: 'pending', reason: `${scoreStr} — confirm in SportyBet whether your team led by ${reqLead}+ goal(s) in-play.` }
   }
 
-  // 2) Corners
-  if (mText.includes('corner')) {
+  // 3) Corners (Full Match, 1H, Team Corners)
+  if (mText.includes('corner') || ['166', '177', '900300', '900301', '900302', '900303'].includes(mId)) {
+    const is1HCorner = /\b(1h|1st half|first half)\b/.test(mText) || ['177', '900302', '900303'].includes(mId)
     const lineMatch = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
-    if (lineMatch && matchRes.cornersTotal != null) {
+    if (lineMatch) {
       const dir = lineMatch[1]
       const line = parseFloat(lineMatch[2])
-      let actual = matchRes.cornersTotal
-      if (mentionsHome && matchRes.homeCorners != null && !mentionsAway) actual = matchRes.homeCorners
-      else if (mentionsAway && matchRes.awayCorners != null && !mentionsHome) actual = matchRes.awayCorners
-      const won = dir === 'over' ? actual > line : actual < line
-      return won
-        ? { status: 'won', reason: `${actual} corners recorded (FT ${h}-${a}) — cleared ${lineMatch[0]}!` }
-        : { status: 'lost', reason: `Only ${actual} corners recorded (FT ${h}-${a}) — missed ${lineMatch[0]}.` }
+      let actual = null
+      if (is1HCorner) {
+        if (mentionsHome && !mentionsAway) actual = matchRes.htHomeCorners ?? null
+        else if (mentionsAway && !mentionsHome) actual = matchRes.htAwayCorners ?? null
+        else actual = matchRes.htCornersTotal ?? null
+      } else {
+        if (mentionsHome && matchRes.homeCorners != null && !mentionsAway) actual = matchRes.homeCorners
+        else if (mentionsAway && matchRes.awayCorners != null && !mentionsHome) actual = matchRes.awayCorners
+        else actual = matchRes.cornersTotal ?? null
+      }
+      if (actual != null) {
+        const status = settleOverUnderLine(actual, line, dir)
+        return { status, reason: formatLineSettlementReason('Corners', actual, dir, line, status, scoreStr) }
+      }
     }
-    return { status: 'pending', reason: `FT ${h}-${a} — official corner count unavailable on summary feed; confirm in SportyBet.` }
+    return { status: 'pending', reason: `${scoreStr} — official corner count unavailable on summary feed; confirm in SportyBet.` }
   }
 
-  // 3) Double Chance
-  if (mText.includes('double chance') || /\b(1x|x2|12)\b/.test(marketOnly) || marketOnly.includes('or draw') || marketOnly.includes('home or away')) {
-    if (marketOnly.includes('home or draw') || marketOnly.includes('draw or home') || /\b1x\b/.test(marketOnly)) {
+  // 4) Cards / Bookings
+  if (mText.includes('card') || mText.includes('booking') || ['136', '137', '138'].includes(mId)) {
+    const isBothCards = mText.includes('both') && (mText.includes('card') || mText.includes('booking'))
+    if (isBothCards) {
+      if (matchRes.homeCards != null && matchRes.awayCards != null) {
+        const both = matchRes.homeCards >= 1 && matchRes.awayCards >= 1
+        const wantsNo = /\bno\b/.test(marketOnly)
+        const won = wantsNo ? !both : both
+        return won
+          ? { status: 'won', reason: `Cards ${matchRes.homeCards}-${matchRes.awayCards} (${scoreStr}) — Both Teams Card Won.` }
+          : { status: 'lost', reason: `Cards ${matchRes.homeCards}-${matchRes.awayCards} (${scoreStr}) — Both Teams Card missed.` }
+      }
+      return { status: 'pending', reason: `${scoreStr} — official per-team card count unavailable; confirm in SportyBet.` }
+    }
+    const lineMatch = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
+    if (lineMatch) {
+      const dir = lineMatch[1]
+      const line = parseFloat(lineMatch[2])
+      let actual = matchRes.cardsTotal ?? null
+      if (mentionsHome && matchRes.homeCards != null && !mentionsAway) actual = matchRes.homeCards
+      else if (mentionsAway && matchRes.awayCards != null && !mentionsHome) actual = matchRes.awayCards
+      if (actual != null) {
+        const status = settleOverUnderLine(actual, line, dir)
+        return { status, reason: formatLineSettlementReason('Cards', actual, dir, line, status, scoreStr) }
+      }
+    }
+    return { status: 'pending', reason: `${scoreStr} — official card count unavailable on summary feed; confirm in SportyBet.` }
+  }
+
+  // 5) Shots & Shots on Target
+  if (mText.includes('shot') || /\bsot\b/.test(mText) || ['900393', '900394', '900546', '900547', '900552', '900553'].includes(mId)) {
+    const isSot = mText.includes('on target') || /\bsot\b/.test(mText) || ['900393', '900546', '900547'].includes(mId)
+    const lineMatch = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
+    if (lineMatch) {
+      const dir = lineMatch[1]
+      const line = parseFloat(lineMatch[2])
+      let actual = null
+      if (isSot) {
+        if ((mId === '900546' || (mentionsHome && !mentionsAway)) && matchRes.homeSot != null) actual = matchRes.homeSot
+        else if ((mId === '900547' || (mentionsAway && !mentionsHome)) && matchRes.awaySot != null) actual = matchRes.awaySot
+        else actual = matchRes.sotTotal ?? null
+      } else {
+        if ((mId === '900552' || (mentionsHome && !mentionsAway)) && matchRes.homeShots != null) actual = matchRes.homeShots
+        else if ((mId === '900553' || (mentionsAway && !mentionsHome)) && matchRes.awayShots != null) actual = matchRes.awayShots
+        else actual = matchRes.shotsTotal ?? null
+      }
+      if (actual != null) {
+        const status = settleOverUnderLine(actual, line, dir)
+        return { status, reason: formatLineSettlementReason(isSot ? 'Shots on Target' : 'Shots', actual, dir, line, status, scoreStr) }
+      }
+    }
+    return { status: 'pending', reason: `${scoreStr} — official shot stats unavailable on summary feed; confirm in SportyBet.` }
+  }
+
+  // 6) Halves (1st Half & 2nd Half: 1X2, DC, O/U, BTTS, Team Goals, Half Multigoals)
+  const is1H = /\b(1st half|first half|1h|half-?time)\b/.test(mText) && !mText.includes('ht/ft') && !mText.includes('both halves')
+  const is2H = /\b(2nd half|second half|2h)\b/.test(mText) && !mText.includes('both halves')
+  if (is1H || is2H || ['60', '63', '68', '69', '70', '75', '83', '85', '90', '91', '92', '552', '553'].includes(mId)) {
+    if (!halfScores) {
+      return { status: 'pending', reason: `${scoreStr} — official half-time score unavailable to settle half market.` }
+    }
+    const use2H = is2H || ['83', '85', '90', '91', '92', '553'].includes(mId)
+    const hh = use2H ? halfScores.shH : halfScores.htH
+    const ha = use2H ? halfScores.shA : halfScores.htA
+    const hTot = hh + ha
+    const hTag = use2H ? `2H ${hh}-${ha}` : `1H ${hh}-${ha}`
+
+    if (mText.includes('multigoal') || mId === '552' || mId === '553') {
+      const mg = marketOnly.match(/(\d+)\s*[-–]\s*(\d+)/)
+      if (mg) {
+        const lo = parseInt(mg[1], 10)
+        const hi = parseInt(mg[2], 10)
+        return hTot >= lo && hTot <= hi
+          ? { status: 'won', reason: `${hTag} (${hTot} goals) landed in ${lo}-${hi} — Won.` }
+          : { status: 'lost', reason: `${hTag} (${hTot} goals) outside ${lo}-${hi}.` }
+      }
+    }
+    if (mId === '75' || mText.includes('btts') || mText.includes('gg') || mText.includes('both teams')) {
+      const both = hh >= 1 && ha >= 1
+      const wantsNo = /\bno\b|\bng\b/.test(marketOnly)
+      const won = wantsNo ? !both : both
+      return won
+        ? { status: 'won', reason: `${hTag} — Half BTTS Won.` }
+        : { status: 'lost', reason: `${hTag} — Half BTTS missed.` }
+    }
+    if (mId === '63' || mId === '85' || mText.includes('double chance') || /\b(1x|x2|12)\b/.test(marketOnly)) {
+      if (marketOnly.includes('home or draw') || marketOnly.includes('home/draw') || /\b1x\b/.test(marketOnly)) {
+        return hh >= ha ? { status: 'won', reason: `${hTag} — Half 1X Won.` } : { status: 'lost', reason: `${hTag} — Half 1X missed.` }
+      }
+      if (marketOnly.includes('draw or away') || marketOnly.includes('away or draw') || marketOnly.includes('draw/away') || /\bx2\b/.test(marketOnly)) {
+        return ha >= hh ? { status: 'won', reason: `${hTag} — Half X2 Won.` } : { status: 'lost', reason: `${hTag} — Half X2 missed.` }
+      }
+      if (marketOnly.includes('home or away') || marketOnly.includes('home/away') || /\b12\b/.test(marketOnly)) {
+        return hh !== ha ? { status: 'won', reason: `${hTag} — Half 12 Won.` } : { status: 'lost', reason: `${hTag} — Half 12 missed.` }
+      }
+    }
+    if (marketOnly.includes('over') || marketOnly.includes('under') || ['68', '69', '70', '90', '91', '92'].includes(mId)) {
+      const lm = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
+      if (lm) {
+        const dir = lm[1]
+        const line = parseFloat(lm[2])
+        let actual = hTot
+        if (mId === '69' || mId === '91' || (mentionsHome && !mentionsAway)) actual = hh
+        else if (mId === '70' || mId === '92' || (mentionsAway && !mentionsHome)) actual = ha
+        const status = settleOverUnderLine(actual, line, dir)
+        return { status, reason: formatLineSettlementReason(use2H ? '2H goals' : '1H goals', actual, dir, line, status, hTag) }
+      }
+    }
+    // 1H / 2H 1X2
+    if (marketOnly.includes('draw') || marketOnly === 'x') {
+      return hh === ha ? { status: 'won', reason: `${hTag} — Half Draw Won.` } : { status: 'lost', reason: `${hTag} — Half Draw missed.` }
+    }
+    if (mentionsHome && !mentionsAway) {
+      return hh > ha ? { status: 'won', reason: `${hTag} — ${home} won half.` } : { status: 'lost', reason: `${hTag} — ${home} half win missed.` }
+    }
+    if (mentionsAway && !mentionsHome) {
+      return ha > hh ? { status: 'won', reason: `${hTag} — ${away} won half.` } : { status: 'lost', reason: `${hTag} — ${away} half win missed.` }
+    }
+    return { status: 'pending', reason: `${hTag} (${scoreStr}) — confirm half selection settlement.` }
+  }
+
+  // 7) Handicaps (European 3-Way Handicap 14 & Asian Handicap 16 with half-win / half-loss / push)
+  if (mId === '14' || mId === '16' || mText.includes('handicap') || /\bhcp\b/.test(mText)) {
+    // European 3-way handicap format e.g. "(0:1)" or "0:1" or "1:0"
+    const euroMatch = `${marketOnly} ${mNameOnly} ${spec}`.match(/(\d+)\s*:\s*(\d+)/)
+    if (mId === '14' || (euroMatch && !mText.includes('asian'))) {
+      if (euroMatch) {
+        const hStart = parseInt(euroMatch[1], 10)
+        const aStart = parseInt(euroMatch[2], 10)
+        const adjH = h + hStart
+        const adjA = a + aStart
+        if (marketOnly.includes('draw') || /\bx\b/.test(marketOnly)) {
+          return adjH === adjA
+            ? { status: 'won', reason: `Adjusted ${adjH}-${adjA} (${scoreStr}, hcp ${hStart}:${aStart}) — Handicap Draw Won.` }
+            : { status: 'lost', reason: `Adjusted ${adjH}-${adjA} (${scoreStr}, hcp ${hStart}:${aStart}) — Handicap Draw missed.` }
+        }
+        if (mentionsHome && !mentionsAway) {
+          return adjH > adjA
+            ? { status: 'won', reason: `Adjusted ${adjH}-${adjA} (${scoreStr}, hcp ${hStart}:${aStart}) — Home Handicap Won.` }
+            : { status: 'lost', reason: `Adjusted ${adjH}-${adjA} (${scoreStr}, hcp ${hStart}:${aStart}) — Home Handicap missed.` }
+        }
+        if (mentionsAway && !mentionsHome) {
+          return adjA > adjH
+            ? { status: 'won', reason: `Adjusted ${adjH}-${adjA} (${scoreStr}, hcp ${hStart}:${aStart}) — Away Handicap Won.` }
+            : { status: 'lost', reason: `Adjusted ${adjH}-${adjA} (${scoreStr}, hcp ${hStart}:${aStart}) — Away Handicap missed.` }
+        }
+      }
+    }
+    // Asian Handicap (decimal/whole/quarter lines e.g. Home -0.25, Away +0.75, Home -1.0, Home 0)
+    const lineMatch = marketOnly.match(/([+-]\d+(?:\.\d+)?|\b0(?:\.0)?\b)/) || spec.match(/hcp=([+-]?\d+(?:\.\d+)?)/)
+    if (lineMatch && (mentionsHome || mentionsAway)) {
+      const line = parseFloat(lineMatch[1])
+      const backedHome = mentionsHome && !mentionsAway
+      const margin = backedHome ? (h - a) : (a - h)
+      const status = settleAsianHandicap(margin, line)
+      const sideLabel = backedHome ? home : away
+      if (status === 'won') return { status, reason: `${sideLabel} (${line >= 0 ? `+${line}` : line}) cleared (${scoreStr}) — Won.` }
+      if (status === 'half_won') return { status, reason: `${sideLabel} (${line >= 0 ? `+${line}` : line}) split-settled (${scoreStr}) — Half-Win.` }
+      if (status === 'half_lost') return { status, reason: `${sideLabel} (${line >= 0 ? `+${line}` : line}) split-settled (${scoreStr}) — Half-Loss.` }
+      if (status === 'void') return { status, reason: `${sideLabel} (${line >= 0 ? `+${line}` : line}) pushed exact margin (${scoreStr}) — Void/Refund (1.00x).` }
+      return { status, reason: `${sideLabel} (${line >= 0 ? `+${line}` : line}) missed (${scoreStr}).` }
+    }
+    return { status: 'pending', reason: `${scoreStr} — could not parse handicap line (${leg.market}).` }
+  }
+
+  // 8) Double Chance
+  if (mId === '10' || mText.includes('double chance') || /\b(1x|x2|12)\b/.test(marketOnly) || marketOnly.includes('or draw') || marketOnly.includes('home or away') || marketOnly.includes('home/draw') || marketOnly.includes('draw/away') || marketOnly.includes('home/away')) {
+    if (marketOnly.includes('home or draw') || marketOnly.includes('draw or home') || marketOnly.includes('home/draw') || /\b1x\b/.test(marketOnly)) {
       return h >= a
         ? { status: 'won', reason: `${home} ${h}-${a} ${away} FT — Home or Draw (1X) Green!` }
         : { status: 'lost', reason: `${home} lost ${h}-${a} to ${away} FT — 1X missed.` }
     }
-    if (marketOnly.includes('draw or away') || marketOnly.includes('away or draw') || /\bx2\b/.test(marketOnly)) {
+    if (marketOnly.includes('draw or away') || marketOnly.includes('away or draw') || marketOnly.includes('draw/away') || /\bx2\b/.test(marketOnly)) {
       return a >= h
         ? { status: 'won', reason: `${home} ${h}-${a} ${away} FT — Draw or Away (X2) Green!` }
         : { status: 'lost', reason: `${away} lost ${h}-${a} to ${home} FT — X2 missed.` }
     }
-    if (marketOnly.includes('home or away') || /\b12\b/.test(marketOnly)) {
+    if (marketOnly.includes('home or away') || marketOnly.includes('home/away') || /\b12\b/.test(marketOnly)) {
       return h !== a
         ? { status: 'won', reason: `${home} ${h}-${a} ${away} FT — decisive winner settled 12 Green!` }
         : { status: 'lost', reason: `${home} vs ${away} finished ${h}-${a} draw — 12 missed.` }
     }
   }
 
-  // 4) Draw No Bet
-  if (mText.includes('draw no bet') || mText.includes('dnb')) {
+  // 9) Draw No Bet
+  if (mId === '11' || mText.includes('draw no bet') || /\bdnb\b/.test(mText)) {
     if (h === a) return { status: 'void', reason: `${home} ${h}-${a} ${away} Draw — DNB refunded (Void 1.00x).` }
     if (mentionsHome) {
       return h > a
@@ -330,71 +697,100 @@ export function evaluateLegAgainstResult(leg, matchRes) {
     }
   }
 
-  // 5) BTTS / GG / NG
-  if ((mText.includes('btts') || mText.includes('gg') || mText.includes('both teams')) && !mText.includes('&') && !mText.includes('or')) {
+  // 10) BTTS / GG / NG & BTTS 2+
+  if (mId === '60000' || mText.includes('score 2+ goals') || mText.includes('gg 2+')) {
+    const ok = h >= 2 && a >= 2
+    return ok ? { status: 'won', reason: `${scoreStr} — Both Teams Scored 2+ Won.` } : { status: 'lost', reason: `${scoreStr} — BTTS 2+ missed.` }
+  }
+  if (mId === '29' || mId === '30' || ((mText.includes('btts') || mText.includes('gg') || mText.includes('both teams')) && !mText.includes('&') && !mText.includes('or'))) {
     const bothScored = h >= 1 && a >= 1
-    if (marketOnly.includes('no') || marketOnly.includes('ng')) {
+    if (/\bno\b|\bng\b/.test(marketOnly)) {
       return !bothScored
-        ? { status: 'won', reason: `FT ${h}-${a} — No Goal (NG) Green!` }
-        : { status: 'lost', reason: `Both teams scored (${h}-${a} FT) — NG missed.` }
+        ? { status: 'won', reason: `${scoreStr} — No Goal (NG) Green!` }
+        : { status: 'lost', reason: `Both teams scored (${scoreStr}) — NG missed.` }
     }
     return bothScored
-      ? { status: 'won', reason: `FT ${h}-${a} — Both Teams Scored (GG) Green!` }
-      : { status: 'lost', reason: `FT ${h}-${a} — at least one side failed to score (GG missed).` }
+      ? { status: 'won', reason: `${scoreStr} — Both Teams Scored (GG) Green!` }
+      : { status: 'lost', reason: `${scoreStr} — at least one side failed to score (GG missed).` }
   }
 
-  // 6) Team Goals Over/Under
-  if ((mentionsHome || mentionsAway) && (marketOnly.includes('over') || marketOnly.includes('under')) && !mentionsAway !== !mentionsHome) {
+  // 11) Team Goals Over/Under (supports half, whole=void, quarter=half_won/half_lost)
+  if (mId === '19' || mId === '20' || ((mentionsHome || mentionsAway) && (marketOnly.includes('over') || marketOnly.includes('under')) && !mentionsAway !== !mentionsHome)) {
     const lm = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
     if (lm) {
       const dir = lm[1]
       const line = parseFloat(lm[2])
-      const teamGoals = mentionsHome ? h : a
-      const teamLabel = mentionsHome ? home : away
-      const won = dir === 'over' ? teamGoals > line : teamGoals < line
-      return won
-        ? { status: 'won', reason: `${teamLabel} scored ${teamGoals} (${h}-${a} FT) — ${lm[0]} Green!` }
-        : { status: 'lost', reason: `${teamLabel} scored ${teamGoals} (${h}-${a} FT) — missed ${lm[0]}.` }
+      const isHomeTeam = mId === '19' || (mentionsHome && !mentionsAway)
+      const teamGoals = isHomeTeam ? h : a
+      const teamLabel = isHomeTeam ? home : away
+      const status = settleOverUnderLine(teamGoals, line, dir)
+      return { status, reason: formatLineSettlementReason(`${teamLabel} goals`, teamGoals, dir, line, status, scoreStr) }
     }
   }
 
-  // 7) Asian Total / Match Over/Under (Football + Basketball Totals)
-  if (marketOnly.includes('over') || marketOnly.includes('under')) {
+  // 12) Full-Time Match Over/Under Goals (supports half, whole=void, quarter=half_won/half_lost)
+  if (mId === '18' || marketOnly.includes('over') || marketOnly.includes('under')) {
     const lm = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
-    if (lm && !mText.includes('1h') && !mText.includes('1st half')) {
+    if (lm) {
       const dir = lm[1]
       const line = parseFloat(lm[2])
-      if (Number.isInteger(line) && total === line) {
-        return { status: 'void', reason: `Total ${total} matched exact line ${line} (${h}-${a} FT) — Void/Refund (1.00x).` }
-      }
-      const won = dir === 'over' ? total > line : total < line
-      return won
-        ? { status: 'won', reason: `Total ${total} (${h}-${a} FT) cleared ${lm[0]} Green!` }
-        : { status: 'lost', reason: `Total ${total} (${h}-${a} FT) missed ${lm[0]}.` }
+      const status = settleOverUnderLine(total, line, dir)
+      return { status, reason: formatLineSettlementReason('Total goals', total, dir, line, status, scoreStr) }
     }
   }
 
-  // 8) Multigoals e.g. "Multigoals 1-3"
-  if (mText.includes('multigoal')) {
+  // 13) Specials: Multigoals, Goal in Both Halves, Odd/Even, Correct Score, HT/FT
+  if (mText.includes('multigoal') || ['548', '549', '550'].includes(mId)) {
     const mg = marketOnly.match(/(\d+)\s*[-–]\s*(\d+)/)
     if (mg) {
       const lo = parseInt(mg[1], 10)
       const hi = parseInt(mg[2], 10)
-      return total >= lo && total <= hi
-        ? { status: 'won', reason: `FT ${h}-${a} (${total} goals) landed in ${lo}-${hi} range — Green!` }
-        : { status: 'lost', reason: `FT ${h}-${a} (${total} goals) outside ${lo}-${hi} range.` }
+      const actual = mId === '549' || (mentionsHome && !mentionsAway) ? h : mId === '550' || (mentionsAway && !mentionsHome) ? a : total
+      return actual >= lo && actual <= hi
+        ? { status: 'won', reason: `${scoreStr} (${actual} goals) landed in ${lo}-${hi} range — Green!` }
+        : { status: 'lost', reason: `${scoreStr} (${actual} goals) outside ${lo}-${hi} range.` }
+    }
+  }
+  if (mId === '900984' || mText.includes('goal in both halves')) {
+    if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Goal in Both Halves.` }
+    const ok = (halfScores.htH + halfScores.htA >= 1) && (halfScores.shH + halfScores.shA >= 1)
+    const wantsNo = /\bno\b/.test(marketOnly)
+    const won = wantsNo ? !ok : ok
+    return won ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Goal in Both Halves Won.` } : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Goal in Both Halves missed.` }
+  }
+  if (mText.includes('odd/even') || mText.includes('odd or even')) {
+    const isOdd = total % 2 === 1
+    if (marketOnly.includes('odd')) return isOdd ? { status: 'won', reason: `${scoreStr} (${total} goals) is Odd — Won.` } : { status: 'lost', reason: `${scoreStr} (${total} goals) is Even.` }
+    if (marketOnly.includes('even')) return !isOdd ? { status: 'won', reason: `${scoreStr} (${total} goals) is Even — Won.` } : { status: 'lost', reason: `${scoreStr} (${total} goals) is Odd.` }
+  }
+  if (mText.includes('correct score')) {
+    const cs = marketOnly.match(/(\d+)\s*[:\-]\s*(\d+)/)
+    if (cs) {
+      const ok = h === parseInt(cs[1], 10) && a === parseInt(cs[2], 10)
+      return ok ? { status: 'won', reason: `${scoreStr} matched Correct Score ${cs[1]}-${cs[2]} — Won.` } : { status: 'lost', reason: `${scoreStr} missed Correct Score ${cs[1]}-${cs[2]}.` }
+    }
+  }
+  if (mId === '47' || mText.includes('ht/ft') || mText.includes('halftime/fulltime')) {
+    if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle HT/FT.` }
+    const htRes = halfScores.htH > halfScores.htA ? '1' : halfScores.htH === halfScores.htA ? 'x' : '2'
+    const ftRes = h > a ? '1' : h === a ? 'x' : '2'
+    const htftMatch = marketOnly.match(/\b(home|draw|away|1|x|2)\s*\/\s*(home|draw|away|1|x|2)\b/)
+    if (htftMatch) {
+      const toCode = (s) => (s === 'home' || s === '1' ? '1' : s === 'away' || s === '2' ? '2' : 'x')
+      const ok = toCode(htftMatch[1]) === htRes && toCode(htftMatch[2]) === ftRes
+      return ok ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — HT/FT Won.` } : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — HT/FT missed.` }
     }
   }
 
-  // 9) Straight Win / 1X2 / Basketball Moneyline
+  // 14) Straight Win / 1X2
   if (
+    mId === '1' ||
     mText.includes('1x2') ||
     mText.includes('straight win') ||
-    mText.includes('winner') ||
-    mText.includes('moneyline')
+    mText.includes('winner')
   ) {
     if (marketOnly.includes('draw') || marketOnly === 'x') {
-      return h === a ? { status: 'won', reason: `Draw ${h}-${a} FT — Green!` } : { status: 'lost', reason: `FT ${h}-${a} — Draw missed.` }
+      return h === a ? { status: 'won', reason: `Draw ${h}-${a} FT — Green!` } : { status: 'lost', reason: `${scoreStr} — Draw missed.` }
     }
     if (mentionsHome) {
       return h > a
@@ -418,9 +814,12 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
   if (!Array.isArray(legs) || legs.length === 0) {
     return {
       overallStatus: 'IN_PROGRESS',
+      effectiveOdds: 1,
       results: [],
       wonCount: 0,
       lostCount: 0,
+      halfWonCount: 0,
+      halfLostCount: 0,
       voidCount: 0,
       pendingCount: 0,
     }
@@ -458,7 +857,7 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
       }
     }
 
-    // Merge SportyBet & ESPN records cleanly (prefer finished + timeline/corners)
+    // Merge SportyBet & ESPN records cleanly (prefer finished + timeline/corners/cards/shots)
     let resolved = bestEspn || sb
     if (sb && bestEspn) {
       resolved = {
@@ -505,16 +904,19 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
 
   const wonCount = results.filter((r) => r.status === 'won').length
   const lostCount = results.filter((r) => r.status === 'lost').length
+  const halfWonCount = results.filter((r) => r.status === 'half_won').length
+  const halfLostCount = results.filter((r) => r.status === 'half_lost').length
   const voidCount = results.filter((r) => r.status === 'void').length
   const pendingCount = results.filter((r) => r.status === 'pending').length
 
   let overallStatus = 'IN_PROGRESS'
   if (lostCount > 0) overallStatus = 'CUT'
-  else if (pendingCount === 0 && wonCount + voidCount === results.length && wonCount > 0) overallStatus = 'WON'
+  else if (pendingCount === 0 && voidCount === results.length) overallStatus = 'VOID'
+  else if (pendingCount === 0 && (wonCount + halfWonCount + halfLostCount) > 0) overallStatus = 'WON'
 
   const effectiveOdds = Number(
     results
-      .reduce((acc, r) => acc * (r.status === 'void' ? 1.0 : Number(r.odds) || 1), 1)
+      .reduce((acc, r) => acc * getLegEffectiveOddsMultiplier(r.status, r.odds), 1)
       .toFixed(2)
   )
 
@@ -523,6 +925,8 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
     effectiveOdds,
     wonCount,
     lostCount,
+    halfWonCount,
+    halfLostCount,
     voidCount,
     pendingCount,
     results,

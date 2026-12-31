@@ -260,10 +260,15 @@ async function handleAuditCode(rawCode) {
     const ev = evals.find((e) => e.legId === leg.id)
     const icon = ev?.status === 'RISKY' ? '⚠️' : ev?.status === 'VERIFIED' ? '✅' : 'ℹ️'
     if (ev?.status === 'RISKY') riskyCount++
-    const probText = typeof ev?.trueProbability === 'number' ? ` · ${Math.round(ev.trueProbability * 100)}%` : ''
+    const probLabel = formatPickProbabilityLabel({
+      ...leg,
+      probability: typeof ev?.trueProbability === 'number' ? ev.trueProbability : null,
+      rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+      ofiVersion: ev?.ofiVersion || null,
+    })
     lines.push(
       `${icon} *${idx + 1}. ${leg.matchLabel}*`,
-      `   ▸ ${leg.market} *@${leg.odds.toFixed(2)}*${probText}`
+      `   ▸ ${leg.market} *@${leg.odds.toFixed(2)}* · ${probLabel}`
     )
     if (ev?.closestSwap?.market) {
       lines.push(`   💡 Lower-odds option: *${ev.closestSwap.market}* (@${Number(ev.closestSwap.odds).toFixed(2)})`)

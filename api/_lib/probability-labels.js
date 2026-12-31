@@ -15,11 +15,21 @@ const UNMODELLED_FAMILIES = new Set([
   'shots',
   'combos',
   'specials',
+  'early_payout',
+  'handicap',
+  'team_goals',
 ])
 
 const UNMODELLED_MARKET_IDS = new Set([
+  '14', '16',
+  '19', '20', '69', '70', '91', '92',
+  '31', '32', '33', '34', '35', '36', '37', '47', '50', '51', '56', '57', '58', '79',
+  '60', '63', '75', '83', '85', '90',
   '136', '137', '138',
   '166', '177', '900300', '900301', '900302', '900303',
+  '540', '541', '544', '546', '547', '548', '549', '550', '552', '553',
+  '854', '858', '860', '862', '1179', '900042', '900043', '900984',
+  '60000', '60100', '60110', '60180', '60200', '60210', '60300', '60301', '60303', '60304', '60306', '60307',
   '900393', '900394', '900546', '900547', '900552', '900553',
 ])
 
@@ -29,19 +39,32 @@ export function isUnmodelledMarket(pick = {}) {
   const mId = String(pick?.marketId ?? '').trim()
   if (mId && UNMODELLED_MARKET_IDS.has(mId)) return true
   const txt = `${pick?.marketName || ''} ${pick?.market || ''}`.toLowerCase()
-  return /\b(corner|corners|card|cards|booking|bookings|shot|shots|sot|multigoal|streak)\b/.test(txt)
+  return /\b(corner|corners|card|cards|booking|bookings|shot|shots|sot|multigoal|streak|1up|2up|handicap|asian\s+handicap|team\s+goals?|win\s+to\s+nil|clean\s+sheet)\b/.test(txt)
 }
 
 export function getPickRatingSource(pick = {}) {
   if (typeof pick?.rawModelProbability === 'number' && Number.isFinite(pick.rawModelProbability) && pick.rawModelProbability > 0) {
     return 'model'
   }
+  if (pick?.ratingSource === 'model' || pick?.probabilitySource === 'model') {
+    return 'model'
+  }
   if (isUnmodelledMarket(pick)) {
+    return 'market-based'
+  }
+  if (pick?.ratingSource === 'market-based' || pick?.probabilitySource === 'market-based') {
     return 'market-based'
   }
   if (typeof pick?.probability === 'number' && Number.isFinite(pick.probability) && pick.probability > 0 && pick?.probabilitySource !== 'market-based') {
     return pick?.ofiVersion ? 'model' : 'market-based'
   }
+  return 'not rated'
+}
+
+export function getPickRatingLabel(pick = {}) {
+  const src = getPickRatingSource(pick)
+  if (src === 'model') return 'model-rated'
+  if (src === 'market-based') return 'market-based'
   return 'not rated'
 }
 
@@ -52,7 +75,7 @@ export function formatPickProbabilityLabel(pick = {}) {
   }
   if (!hasProb) return 'not rated'
   const pct = `${Math.round(pick.probability * 100)}%`
-  return pick?.probabilitySource === 'market-based' ? `${pct} (market-based)` : pct
+  return pick?.probabilitySource === 'market-based' || pick?.ratingSource === 'market-based' ? `${pct} (market-based)` : pct
 }
 
 export function computeSlipWinChancePct(picks = []) {

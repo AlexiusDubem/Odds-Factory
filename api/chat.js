@@ -17,8 +17,8 @@ import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
-import { computeSlipWinChancePct, formatPickProbabilityLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
-import { validateLlmNumberGrounding } from './_lib/probability-engine.js'
+import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel, getPickRatingLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
+import { evaluateSelectionProbability, validateLlmNumberGrounding } from './_lib/probability-engine.js'
 import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
@@ -32,6 +32,7 @@ import {
   buildOptaPunditRationale,
   buildMarketDerivedFootballProfile,
   getEspnMatchesWindow,
+  getSportyMarketFamily,
   teamsMatch,
 } from './_lib/opta-engine.js'
 
@@ -136,34 +137,84 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
       const label = `${mDesc}: ${oDesc}`
 
       let score = 0
-      // Check Over/Under lines
-      const numMatch = w.match(/(\d+(?:\.\d+)?)/)
+      // Extract decimal/integer line from raw wantedText (preserving dots and ignoring 1h/2h/1x2/1up/2up)
+      const cleanedRawForLine = String(wantedText || '')
+        .toLowerCase()
+        .replace(/\b(?:1st|2nd|first|second)\s+half\b/g, ' ')
+        .replace(/\b[12]h\b/g, ' ')
+        .replace(/\b[12]up\b/g, ' ')
+        .replace(/\b1\s*[*×x]\s*2\b/g, ' ')
+        .replace(/\b(?:1x|x2|12)\b/g, ' ')
+      const numMatch = cleanedRawForLine.match(/(\d+(?:\.\d+)?)/)
       const lineNum = numMatch ? numMatch[1] : null
 
-      if (w.includes('over 1 5') || w.includes('o1 5') || w.includes('over 1.5') || (w.includes('over') && lineNum === '1.5')) {
+      if (w.includes('1h') || w.includes('1st half') || w.includes('first half') || w.includes('2h') || w.includes('2nd half') || w.includes('second half') || w.includes('halves')) {
+        const is2H = w.includes('2h') || w.includes('2nd half') || w.includes('second half')
+        if (w.includes('corner')) {
+          if ((mId === '177' || mId === '900302' || mId === '900303' || mLower.includes('1st half') && mLower.includes('corner')) && (!lineNum || spec.includes(lineNum) || oLower.includes(lineNum))) score = 96
+        } else if (w.includes('over') || w.includes('under')) {
+          const targetId = is2H ? '90' : '68'
+          const side = w.includes('under') ? 'under' : 'over'
+          if (mId === targetId && (!lineNum || spec.includes(lineNum) || oLower.includes(lineNum)) && oLower.includes(side)) score = 98
+        } else if (w.includes('btts') || w.includes('gg') || w.includes('ng')) {
+          const wantNo = /\bno\b|\bng\b/.test(w)
+          if (mId === '75' && (wantNo ? (oLower === 'no' || oLower.includes('ng')) : (oLower === 'yes' || oLower.includes('gg')))) score = 98
+        } else if (w.includes('double chance') || w.includes('1x') || w.includes('x2') || w.includes('12')) {
+          const targetId = is2H ? '85' : '63'
+          if (mId === targetId) score = 96
+        } else {
+          const targetId = is2H ? '83' : '60'
+          if (mId === targetId) {
+            if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 98
+            else if ((w.includes('draw') || /\bx\b/.test(w)) && (oLower === 'draw' || o.id === '2')) score = 98
+            else if (oLower === 'home' || o.id === '1') score = 95
+          }
+        }
+      } else if (w.includes('team goal') || w.includes('team total') || ((w.includes('home over') || w.includes('home under') || w.includes('away over') || w.includes('away under')) && !w.includes('corner') && !w.includes('card'))) {
+        const wantAway = w.includes('away')
+        const wantUnder = w.includes('under')
+        const targetId = wantAway ? '20' : '19'
+        if ((mId === targetId || (mId === '19' || mId === '20')) && (!lineNum || spec.includes(lineNum) || oLower.includes(lineNum)) && (wantUnder ? oLower.includes('under') : oLower.includes('over'))) {
+          score = mId === targetId ? 98 : 88
+        }
+      } else if (w.includes('shot') || /\bsot\b/.test(w)) {
+        const shotIds = new Set(['900393', '900394', '900546', '900547', '900552', '900553'])
+        if (shotIds.has(mId) || mLower.includes('shot')) {
+          score = (!lineNum || spec.includes(lineNum) || oLower.includes(lineNum)) ? 96 : 86
+        }
+      } else if (w.includes('combo') || w.includes('&') || w.includes('win to nil') || w.includes('clean sheet') || w.includes('win either half') || w.includes('and over') || w.includes('and gg')) {
+        const comboIds = new Set(['31', '32', '33', '34', '35', '36', '37', '50', '51', '56', '57', '58', '546', '547', '854', '858', '860', '862'])
+        if (comboIds.has(mId) || mLower.includes('&')) score = 92
+      } else if (w.includes('multigoal') || w.includes('special') || w.includes('odd even') || w.includes('correct score') || w.includes('ht ft') || w.includes('both halves')) {
+        const specIds = new Set(['47', '548', '549', '550', '552', '553', '60000', '60180', '60210', '60300', '60301', '900984'])
+        if (specIds.has(mId) || mLower.includes('multigoal') || mLower.includes('odd/even') || mLower.includes('correct score')) score = 92
+      } else if (w.includes('over 1 5') || w.includes('o1 5') || w.includes('over 1.5') || (w.includes('over') && lineNum === '1.5')) {
         if (mId === '18' && spec === 'total=1.5' && oLower.includes('over')) score = 100
       } else if (w.includes('over 2 5') || w.includes('o2 5') || w.includes('over 2.5') || (w.includes('over') && lineNum === '2.5')) {
         if (mId === '18' && spec === 'total=2.5' && oLower.includes('over')) score = 100
       } else if (w.includes('over 0 5') || w.includes('o0 5') || w.includes('over 0.5') || (w.includes('over') && lineNum === '0.5')) {
         if (mId === '18' && spec === 'total=0.5' && oLower.includes('over')) score = 100
       } else if (w.includes('corner') && lineNum) {
-        if (mLower.includes('corner') && (spec.includes(lineNum) || oLower.includes(lineNum)) && oLower.includes('over')) score = 95
+        const side = w.includes('under') ? 'under' : 'over'
+        if (mLower.includes('corner') && (spec.includes(lineNum) || oLower.includes(lineNum)) && oLower.includes(side)) score = 95
       } else if (w.includes('corner')) {
-        if (mId === '166' && oLower.includes('over 8.5')) score = 80
+        if (mId === '166' && oLower.includes('over 8.5')) score = 90
+        else if (mId === '166' || mId === '177' || mLower.includes('corner')) score = 80
       } else if (wantsBothTeamsCard) {
         if (mLower.includes('both') && (mLower.includes('card') || mLower.includes('booking')) && (oLower === 'yes' || oLower.includes('yes'))) score = 100
       } else if (w.includes('card') || w.includes('booking')) {
-        if (mId === '136' || mId === '137' || mLower.includes('card') || mLower.includes('booking')) score = 90
-      } else if (w.includes('btts') || w === 'gg' || w.includes('both teams to score') || (w.includes('both teams') && !w.includes('card') && !w.includes('booking'))) {
-        if ((mId === '29' || mLower.includes('gg/ng')) && oLower === 'yes') score = 100
+        if (mId === '136' || mId === '137' || mId === '138' || mLower.includes('card') || mLower.includes('booking')) score = 90
+      } else if (w.includes('btts') || w === 'gg' || w === 'ng' || w.includes('both teams to score') || (w.includes('both teams') && !w.includes('card') && !w.includes('booking'))) {
+        const wantNo = /\bno\b|\bng\b/.test(w)
+        if ((mId === '29' || mId === '30' || mLower.includes('gg/ng')) && (wantNo ? (oLower === 'no' || oLower.includes('ng')) : (oLower === 'yes' || oLower.includes('gg')))) score = 100
       } else if (w.includes('1up')) {
         if (mId === '60200') {
           if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 100
           else if ((w.includes('home') || (hNorm && w.includes(hNorm))) && (oLower === 'home' || o.id === '1')) score = 100
           else if (!w.includes('away') && (oLower === 'home' || o.id === '1')) score = 85
         }
-      } else if (w.includes('2up')) {
-        if (mId === '60100') {
+      } else if (w.includes('2up') || w.includes('early payout')) {
+        if (mId === '60100' || mId === '60200') {
           if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 100
           else if (oLower === 'home' || o.id === '1') score = 90
         }
@@ -179,17 +230,17 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
           else if (oLower === 'home' || o.id === '1') score = 95
         }
       } else if (w.includes('handicap') || w.includes('spread') || /[+-]\d+(?:\.\d+)?/.test(wantedText)) {
-        if ((mId === '16' || mId === '223') && lineNum && oLower.includes(lineNum)) score = 90
+        if (mId === '14' || mId === '16' || mLower.includes('handicap')) {
+          score = lineNum && (oLower.includes(lineNum) || spec.includes(lineNum)) ? 96 : 86
+        }
       } else if (w.includes('over') && lineNum) {
-        if ((mId === '18' || mId === '225') && spec.includes(lineNum) && oLower.includes('over')) score = 92
+        if (mId === '18' && spec.includes(lineNum) && oLower.includes('over')) score = 92
       } else if (w.includes('under') && lineNum) {
-        if ((mId === '18' || mId === '225') && spec.includes(lineNum) && oLower.includes('under')) score = 92
-      } else if (w === '1' || w === 'home' || w.includes('home win') || w.includes('straight win') || w === 'win' || (hNorm && w.includes(hNorm) && !w.includes('over') && !w.includes('corner'))) {
+        if (mId === '18' && spec.includes(lineNum) && oLower.includes('under')) score = 92
+      } else if (w === '1' || w === 'home' || w.includes('home win') || w.includes('straight win') || w === 'win' || w.includes('match result') || w.includes('1x2') || (hNorm && w.includes(hNorm) && !w.includes('over') && !w.includes('corner'))) {
         if (mId === '1' && (oLower === 'home' || o.id === '1')) score = 96
-        else if (mId === '219' && (oLower === 'home' || o.id === '1')) score = 96
       } else if (w === '2' || w === 'away' || w.includes('away win') || (aNorm && w.includes(aNorm) && !w.includes('over') && !w.includes('corner'))) {
         if (mId === '1' && (oLower === 'away' || o.id === '3')) score = 96
-        else if (mId === '219' && (oLower === 'away' || o.id === '2')) score = 96
       } else if (w === 'x' || w === 'draw') {
         if (mId === '1' && (oLower === 'draw' || o.id === '2')) score = 96
       }
@@ -209,6 +260,7 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
           score,
           marketId: mId,
           marketName: mDesc,
+          marketFamily: getSportyMarketFamily(mId, mDesc),
           outcomeId: String(o.id),
           outcomeDesc: oDesc,
           specifier: spec,
@@ -315,7 +367,9 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     : 1.38
 
   const scoreCandidate = (p) => {
-    const prob = p.probability || 0.65
+    const prob = typeof p.probability === 'number' && Number.isFinite(p.probability)
+      ? p.probability
+      : (typeof p.marketProbability === 'number' && Number.isFinite(p.marketProbability) ? p.marketProbability : 0.5)
     const edge = Math.max(-0.02, Math.min(0.16, p.edge || 0))
     const oddsRatio = Math.abs(Math.log(Math.max(1.05, p.odds) / Math.max(1.12, idealPerLeg)))
     const oddsFit = Math.max(0, 1 - oddsRatio / 0.72)
@@ -367,7 +421,14 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       }
       if (p.optaStats?.trapWarning) return false
       if (typeof p.edge === 'number' && p.edge < -0.015) return false
-      if (!exactPhrase && (p.probability || 0) < minQualityProb) return false
+      const effectiveProb = typeof p.probability === 'number' && Number.isFinite(p.probability)
+        ? p.probability
+        : (typeof p.marketProbability === 'number' && Number.isFinite(p.marketProbability) ? p.marketProbability : (p.odds > 1 ? 1 / p.odds : 0))
+      const explicitlyRequestedFamily = !wantedMarkets.includes('ALL') && wantedMarkets.some((w) => w.toLowerCase() === String(p.marketFamily || '').toLowerCase())
+      const minProbRequired = explicitlyRequestedFamily
+        ? (intent.riskProfile === 'safe' ? minQualityProb : (isUnmodelledMarket(p) ? Math.min(minQualityProb, 0.35) : Math.min(minQualityProb, 0.42)))
+        : minQualityProb
+      if (!exactPhrase && effectiveProb < minProbRequired) return false
       if (intent.riskProfile === 'safe' && p.odds > 1.75) return false
       return p.odds >= floorOdds && p.odds <= maxLegOdds
     })
@@ -594,11 +655,11 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     prompt: `User asked: "${userMessage}"
 You are the translator for Odds Factory Intelligence (OFI) ML picks.
 
-OFI Built Ticket: ${selected.length} legs, Total Odds ${combinedOdds}x, Survival ${survivalProb}%:
+OFI Built Ticket: ${selected.length} legs, Total Odds ${combinedOdds}x, Survival ${survivalLabel}:
 ${legSummary}
 
 Provide:
-1. "reply": A crisp 2-sentence plain-text overview (NO asterisks or markdown) citing total odds (${combinedOdds}x), hit chance (${survivalProb}%), and honoring strict user constraints${strictOnly ? ' (strictly matched requested market only)' : ''}.
+1. "reply": A crisp 2-sentence plain-text overview (NO asterisks or markdown) citing total odds (${combinedOdds}x), hit chance (${survivalLabel}), and honoring strict user constraints${strictOnly ? ' (strictly matched requested market only)' : ''}.
 2. "reasons": Map of leg ID -> clear 1-2 sentence human explanation citing only supplied OFI facts & News (never mention "Opta" or "FotMob", prefix with "⚠️ Risky (Consider Swapping): " if WinProb < 55% or odds >= 2.15).
 
 Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
@@ -628,10 +689,12 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     const cleanReason = (typeof gemReason === 'string' && gemReason.length > 12 && !/opta/i.test(gemReason) && groundingCheck.valid)
       ? gemReason
       : (p.modelRationale || `${p.matchLabel}: ${ratingLabel}.`)
+    const probabilitySource = p.probabilitySource || (isUnmodelledMarket(p) ? 'market-based' : (p.rawModelProbability != null ? 'model' : 'not rated'))
     return {
       ...p,
       probability: typeof p.probability === 'number' && Number.isFinite(p.probability) ? p.probability : null,
-      probabilitySource: p.probabilitySource || (isUnmodelledMarket(p) ? 'market-based' : (p.rawModelProbability != null ? 'model' : 'not rated')),
+      probabilitySource,
+      ratingLabel: getPickRatingLabel({ ...p, probabilitySource }),
       isRisky,
       riskNote: isRisky ? 'Consider removing or swapping for lower odds if chasing higher ticket safety.' : null,
       modelRationale: isRisky && !cleanReason.startsWith('⚠️') ? `⚠️ Risky (Suggest Remove): ${cleanReason}` : cleanReason,
@@ -652,7 +715,7 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     targetReached,
     reply: shortfallNote
       ? [shortfallNote, autoExtendedNote].filter(Boolean).join(' ')
-      : [autoExtendedNote, gem?.reply || `Built a ${formattedLegs.length}-leg ticket at @${combinedOdds.toFixed(2)}x combined odds (${survivalProb}% ticket win probability). Review any flagged legs below or hit Get SportyBet Code.`].filter(Boolean).join(' '),
+      : [autoExtendedNote, gem?.reply || `Built a ${formattedLegs.length}-leg ticket at @${combinedOdds.toFixed(2)}x combined odds (${survivalLabel} ticket win probability). Review any flagged legs below or hit Get SportyBet Code.`].filter(Boolean).join(' '),
     slip: {
       title: `Chat Builder · ${combinedOdds.toFixed(2)}x (${formattedLegs.length} Legs)`,
       combinedOdds,
@@ -799,10 +862,19 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
         trapWarning: evalRes.trapWarning,
       }
     } else {
-      rationale = `OFI market check @${matchedLine.odds.toFixed(2)} (~${Math.round(prob * 100)}% implied hit rate).`
+      const mktPct = matchedLine.odds > 1 ? Math.round((1 / matchedLine.odds) * 100) : null
+      rationale = mktPct != null
+        ? `SportyBet line @${matchedLine.odds.toFixed(2)} (~${mktPct}% implied, market-based; not model-rated).`
+        : `SportyBet line @${matchedLine.odds.toFixed(2)} (not rated).`
     }
 
-    const isRisky = Boolean(trapWarning) || edge < -0.04 || prob < 0.50 || (matchedLine.odds >= 2.25 && prob < 0.56)
+    const fam = matchedLine.marketFamily || getSportyMarketFamily(matchedLine.marketId, matchedLine.marketName)
+    const rawOfi = optaStats?.rawOfiProb ?? null
+    const probabilitySource = rawOfi != null
+      ? 'model'
+      : (isUnmodelledMarket({ marketFamily: fam, marketName: matchedLine.marketName, market: matchedLine.label, marketId: matchedLine.marketId }) || matchedLine.odds > 1 ? 'market-based' : 'not rated')
+    const hasNumProb = typeof prob === 'number' && Number.isFinite(prob) && prob > 0
+    const isRisky = Boolean(trapWarning) || (typeof edge === 'number' && edge < -0.04) || (hasNumProb && prob < 0.50) || (matchedLine.odds >= 2.25 && (!hasNumProb || prob < 0.56))
     resolvedPicks.push({
       id: `chat-${matchedEv.eventId}-${matchedLine.marketId}-${matchedLine.outcomeId}-${matchedLine.specifier || '0'}`,
       eventId: matchedEv.eventId,
@@ -814,20 +886,22 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       kickoff: 'Upcoming',
       estimateStartTime: matchedEv.estimateStartTime || fullEvData.estimateStartTime || null,
       ofiVersion: profile?.ofiProfile?.version || null,
-      rawModelProbability: optaStats?.rawOfiProb ?? null,
-      marketProbability: Number((1 / matchedLine.odds).toFixed(6)),
+      rawModelProbability: rawOfi,
+      marketProbability: matchedLine.odds > 1 ? Number((1 / matchedLine.odds).toFixed(6)) : null,
+      probabilitySource,
+      ratingLabel: getPickRatingLabel({ rawModelProbability: rawOfi, probabilitySource, marketFamily: fam, marketId: matchedLine.marketId, probability: hasNumProb ? prob : null }),
       market: matchedLine.label,
       marketName: matchedLine.marketName,
-      marketFamily: 'other',
+      marketFamily: fam,
       marketId: matchedLine.marketId,
       outcomeId: matchedLine.outcomeId,
       specifier: matchedLine.specifier,
       odds: matchedLine.odds,
-      probability: prob,
+      probability: hasNumProb ? prob : null,
       edge,
-      ev: Number((prob * matchedLine.odds - 1).toFixed(3)),
-      confidenceScore: Math.round(prob * 100),
-      confidenceTier: prob >= 0.72 ? 1 : prob >= 0.55 ? 2 : 3,
+      ev: hasNumProb ? Number((prob * matchedLine.odds - 1).toFixed(3)) : null,
+      confidenceScore: hasNumProb ? Math.round(prob * 100) : null,
+      confidenceTier: hasNumProb ? (prob >= 0.72 ? 1 : prob >= 0.55 ? 2 : 3) : 3,
       optaStats,
       isRisky,
       riskNote: isRisky ? 'High risk detected — consider removing this leg before booking.' : null,
@@ -845,7 +919,8 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
   }
 
   const combinedOdds = Number(resolvedPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
-  const survivalProb = Number((resolvedPicks.reduce((a, p) => a * p.probability, 1) * 100).toFixed(1))
+  const survivalProb = computeSlipWinChancePct(resolvedPicks)
+  const survivalLabel = formatSlipWinChanceLabel(survivalProb)
   const riskyCount = resolvedPicks.filter((p) => p.isRisky).length
 
   await logPicksToLedger(resolvedPicks, 'chat-parse').catch(() => {})
@@ -853,7 +928,7 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
   return {
     success: true,
     mode: 'parse_slip',
-    reply: `Matched and audited ${resolvedPicks.length} live SportyBet game${resolvedPicks.length > 1 ? 's' : ''}${unmatched.length > 0 ? ` (${unmatched.length} unavailable: ${unmatched.join('; ')})` : ''}. Combined odds: @${combinedOdds.toFixed(2)}x (${survivalProb}% ticket win chance). ${riskyCount > 0 ? `⚠️ ${riskyCount} risky pick${riskyCount > 1 ? 's' : ''} flagged for removal before generating your booking code.` : 'Every leg looks clean — ready to generate your SportyBet booking code!'}`,
+    reply: `Matched and audited ${resolvedPicks.length} live SportyBet game${resolvedPicks.length > 1 ? 's' : ''}${unmatched.length > 0 ? ` (${unmatched.length} unavailable: ${unmatched.join('; ')})` : ''}. Combined odds: @${combinedOdds.toFixed(2)}x (${survivalLabel} ticket win chance). ${riskyCount > 0 ? `⚠️ ${riskyCount} risky pick${riskyCount > 1 ? 's' : ''} flagged for removal before generating your booking code.` : 'Every leg looks clean — ready to generate your SportyBet booking code!'}`,
     slip: {
       title: `Audited Custom Slip · ${combinedOdds.toFixed(2)}x`,
       combinedOdds,
@@ -965,7 +1040,8 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
 
   if (hasMarketChange) {
     const hasSpecificTarget = intent.targetLegIndex !== null || Boolean(intent.targetTeam)
-    const wantedDesc = exactPhrase || wantedMarkets.join(' ')
+    const toPhraseMatch = String(userMessage || '').match(/\b(?:to|into)\s+(.+)$/i)
+    const wantedDesc = exactPhrase || (toPhraseMatch ? toPhraseMatch[1].trim() : '') || wantedMarkets.join(' ')
     const converted = await Promise.all(
       workingLegs.map(async (leg, idx) => {
         if (hasSpecificTarget && !matchesTargetLeg(leg, idx, workingLegs.length)) return leg
@@ -990,20 +1066,37 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
               return hasSpecificTarget ? leg : null
             }
           }
+          const newFam = matchedLine.marketFamily || getSportyMarketFamily(matchedLine.marketId, matchedLine.marketName)
+          const probEval = evaluateSelectionProbability({
+            homeTeam: leg.homeTeam,
+            awayTeam: leg.awayTeam,
+            leagueKey: leg.league || 'GLOBAL',
+            marketId: matchedLine.marketId,
+            marketName: matchedLine.marketName,
+            marketFamily: newFam,
+            outcomeDesc: matchedLine.outcomeDesc,
+            specifier: matchedLine.specifier,
+            bookOdds: matchedLine.odds,
+          })
           return {
             ...leg,
             market: matchedLine.label,
             marketName: matchedLine.marketName,
+            marketFamily: newFam,
             marketId: matchedLine.marketId,
             outcomeId: matchedLine.outcomeId,
             specifier: matchedLine.specifier,
             odds: matchedLine.odds,
-            probability: null,
-            rawModelProbability: null,
-            marketProbability: matchedLine.odds > 1 ? Number((1 / matchedLine.odds).toFixed(6)) : null,
-            probabilitySource: 'market-based',
+            probability: probEval.modelProbability,
+            rawModelProbability: probEval.modelProbability,
+            marketProbability: probEval.marketProbability,
+            probabilitySource: probEval.ratingSource,
+            ratingLabel: probEval.ratingLabel,
+            ofiVersion: probEval.modelVersion,
+            drawRefundProb: probEval.drawRefundProb,
+            settlementRule: probEval.settlementRule,
             isRisky: false,
-            modelRationale: `Updated to ${matchedLine.label} (@${matchedLine.odds.toFixed(2)}, market-based) as requested.`,
+            modelRationale: `Updated to ${matchedLine.label} (@${matchedLine.odds.toFixed(2)}, ${probEval.ratingLabel}) as requested.`,
           }
         } catch {
           return hasSpecificTarget ? leg : null
@@ -1054,13 +1147,14 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
 
   const combinedOdds = Number(workingLegs.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
   const survivalProb = computeSlipWinChancePct(workingLegs)
+  const survivalLabel = formatSlipWinChanceLabel(survivalProb)
 
   await logPicksToLedger(workingLegs, 'chat-edit').catch(() => {})
 
   return {
     success: true,
     mode: 'edit_slip',
-    reply: `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ~${survivalProb}% hit chance)${exactPhrase ? ` strictly using ${exactPhrase}` : ''}. Ready to book on SportyBet!`,
+    reply: `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ${survivalLabel} hit chance)${exactPhrase ? ` strictly using ${exactPhrase}` : ''}. Ready to book on SportyBet!`,
     slip: {
       title: `Edited Slip · ${combinedOdds.toFixed(2)}x`,
       combinedOdds,
@@ -1177,7 +1271,7 @@ Return ONLY valid JSON matching the selected mode fields.`,
 
     // Conversational QA grounded in active slip / live picks
     const contextPicks = Array.isArray(currentPicks) && currentPicks.length > 0
-      ? currentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${Math.round((p.probability || 0.65) * 100)}% win chance) — ${p.modelRationale || ''}`).join('\n')
+      ? currentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${formatPickProbabilityLabel(p)}) — ${p.modelRationale || ''}`).join('\n')
       : 'No active slip attached.'
 
     const qaAnswer = await callGemini({

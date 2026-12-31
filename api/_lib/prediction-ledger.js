@@ -27,6 +27,8 @@ export const SETTLEMENTS_COLLECTION = 'ofi_prediction_settlements'
 const FINAL_SETTLEMENT_STATUSES = new Set([
   'won',
   'lost',
+  'half_won',
+  'half_lost',
   'void',
   'postponed',
   'draw_refund',
@@ -472,6 +474,28 @@ export function computeSettlementMetrics(prediction, status) {
     }
   }
 
+  if (status === 'half_won') {
+    return {
+      actualOutcome: null,
+      profitUnits: Number(((price - 1) / 2).toFixed(4)),
+      brierScore: null,
+      logLoss: null,
+      finalBrierScore: null,
+      finalLogLoss: null,
+    }
+  }
+
+  if (status === 'half_lost') {
+    return {
+      actualOutcome: null,
+      profitUnits: -0.5,
+      brierScore: null,
+      logLoss: null,
+      finalBrierScore: null,
+      finalLogLoss: null,
+    }
+  }
+
   if (status !== 'won' && status !== 'lost') {
     return {
       actualOutcome: null,
@@ -734,6 +758,8 @@ export function summarizeLedgerPerformance(predictions = [], settlements = []) {
 
   let wonCount = 0
   let lostCount = 0
+  let halfWonCount = 0
+  let halfLostCount = 0
   let voidCount = 0
   let postponedCount = 0
   let drawRefundCount = 0
@@ -758,6 +784,14 @@ export function summarizeLedgerPerformance(predictions = [], settlements = []) {
       lostCount++
       totalStakedUnits += 1
       totalProfitUnits += Number(st.profitUnits || -1)
+    } else if (st.status === 'half_won') {
+      halfWonCount++
+      totalStakedUnits += 1
+      totalProfitUnits += Number(st.profitUnits || 0)
+    } else if (st.status === 'half_lost') {
+      halfLostCount++
+      totalStakedUnits += 1
+      totalProfitUnits += Number(st.profitUnits ?? -0.5)
     } else if (st.status === 'void') {
       voidCount++
     } else if (st.status === 'postponed') {
@@ -773,17 +807,19 @@ export function summarizeLedgerPerformance(predictions = [], settlements = []) {
     }
   }
 
-  const gradedCount = wonCount + lostCount
+  const gradedCount = wonCount + lostCount + halfWonCount + halfLostCount
   return {
     totalLogged: predictions.length,
     gradedCount,
     wonCount,
     lostCount,
+    halfWonCount,
+    halfLostCount,
     voidCount,
     postponedCount,
     drawRefundCount,
     pendingCount,
-    hitRate: gradedCount > 0 ? Number((wonCount / gradedCount).toFixed(4)) : null,
+    hitRate: wonCount + lostCount > 0 ? Number((wonCount / (wonCount + lostCount)).toFixed(4)) : null,
     totalStakedUnits,
     totalProfitUnits: Number(totalProfitUnits.toFixed(4)),
     roi: totalStakedUnits > 0 ? Number((totalProfitUnits / totalStakedUnits).toFixed(4)) : null,

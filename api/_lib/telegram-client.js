@@ -6,6 +6,7 @@
 import { loadAdminApp } from './firebase-admin-app.js'
 import { isAllowedSportyMarketId } from './allowed-markets.js'
 import { loadBookingCache, saveBookingCache } from './bot-state-store.js'
+import { computeSlipWinChancePct } from './probability-labels.js'
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org'
 const BOOK_CACHE_TTL_MS = 15 * 60 * 1000
@@ -321,7 +322,7 @@ export function assembleSlipNearTarget(
     return {
       legs: selected,
       combinedOdds: Number(combined.toFixed(2)),
-      survivalPct: Number((selected.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)),
+      survivalPct: computeSlipWinChancePct(selected),
     }
   }
 

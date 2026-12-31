@@ -14,6 +14,7 @@
 
 import { predictFixtureWithOFI } from './ofi-runtime.js'
 import { ALLOWED_SPORTYBET_MARKET_IDS, isAllowedSportyMarketId } from './allowed-markets.js'
+import { isUnmodelledMarket } from './probability-labels.js'
 
 const HDRS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -1870,10 +1871,11 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
       else if (spec === 'total=2.5' || oLower.includes('2.5')) overOfi = ofiProbs.over25
       else if (spec === 'total=3.5' || oLower.includes('3.5')) overOfi = ofiProbs.over35
       if (overOfi != null) ofiProb = isUnder ? Math.max(0.05, 1 - overOfi) : overOfi
-    } else if ((mId === '29' || mId === '30') && (oLower === 'yes' || oLower.includes('gg'))) {
-      ofiProb = ofiProbs.bttsYes
+    } else if (mId === '29' || mId === '30') {
+      if (oLower === 'yes' || oLower.includes('gg')) ofiProb = ofiProbs.bttsYes
+      else if (oLower === 'no' || oLower.includes('ng')) ofiProb = ofiProbs.bttsYes != null ? 1 - ofiProbs.bttsYes : null
     } else if (mId === '68' && (spec.includes('0.5') || oLower.includes('0.5'))) {
-      ofiProb = ofiProbs.htOver05
+      ofiProb = oLower.includes('under') ? (ofiProbs.htOver05 != null ? 1 - ofiProbs.htOver05 : null) : ofiProbs.htOver05
     }
     if (ofiProb != null && !isNaN(ofiProb)) {
       rawOfiProb = Number(Math.max(0.01, Math.min(0.99, ofiProb)).toFixed(6))
@@ -2528,6 +2530,11 @@ export function scoreSportyOutcomeWithOpta(
   }
 
   const rationale = buildOptaPunditRationale(opta, mDesc, oDesc, home, away, tournamentName, specifier, odds)
+  const unmodelled = isUnmodelledMarket({ marketFamily: family, marketName: mDesc, market: formattedPickLabel, marketId: mIdStr })
+  const probabilitySource = optaEval.rawOfiProb != null
+    ? 'model'
+    : (unmodelled || odds > 1 ? 'market-based' : 'not rated')
+  const ratingLabel = probabilitySource === 'model' ? 'model-rated' : probabilitySource
 
   return {
     market: formattedPickLabel,
@@ -2540,6 +2547,10 @@ export function scoreSportyOutcomeWithOpta(
     probability: Number(prob.toFixed(3)),
     rawModelProbability: optaEval.rawOfiProb ?? null,
     marketProbability: Number((1 / odds).toFixed(6)),
+    probabilitySource,
+    ratingLabel,
+    drawRefundProb: optaEval.drawRefundProb ?? null,
+    settlementRule: optaEval.settlementRule ?? null,
     ev: Number((prob * odds - 1).toFixed(3)),
     confidenceScore: Math.round(prob * 100),
     confidenceTier: riskTier,

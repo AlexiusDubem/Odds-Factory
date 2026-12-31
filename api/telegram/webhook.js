@@ -30,7 +30,7 @@ import {
   isUserFrustrated,
 } from '../_lib/bot-ux.js'
 import { getBotSession, saveBotSession } from '../_lib/bot-state-store.js'
-import { formatPickProbabilityLabel } from '../_lib/probability-labels.js'
+import { formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../_lib/probability-labels.js'
 import {
   answerTelegramCallback,
   assembleSlipNearTarget,
@@ -308,7 +308,7 @@ async function handleBuildAndBook(
   const booked = await bookSelectionsList(assembled.legs.map(toBookSelection))
   const lines = [
     `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Lower-Odds' ? '🛡️' : '⚡'} ${escapeHtml(modeLabel.toUpperCase())} SLIP</b>`,
-    `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit: <b>${assembled.survivalPct}%</b>`,
+    `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit: <b>${escapeHtml(formatSlipWinChanceLabel(assembled.survivalPct))}</b>`,
     '━━━━━━━━━━━━━━━━━━━━',
   ]
 
@@ -477,13 +477,18 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
 
   legs.slice(0, 14).forEach((leg, idx) => {
     const ev = evalById.get(leg.id)
-    const probPct = ev?.trueProbability != null ? Math.round(ev.trueProbability * 100) : null
     const isRisky = Boolean(ev?.shouldDrop || ev?.status === 'RISKY')
     if (isRisky) riskyCount++
     const icon = ev?.status === 'NO_DATA' ? '⚪' : isRisky ? '⚠️' : '✅'
+    const probLabel = formatPickProbabilityLabel({
+      ...leg,
+      probability: typeof ev?.trueProbability === 'number' ? ev.trueProbability : null,
+      rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+      ofiVersion: ev?.ofiVersion || null,
+    })
     lines.push(
       `${icon} <b>${idx + 1}. ${escapeHtml(leg.matchLabel)}</b>`,
-      `   ${escapeHtml(leg.market)} @${leg.odds.toFixed(2)}${probPct != null ? ` · <b>${probPct}%</b>` : ''}`
+      `   ${escapeHtml(leg.market)} @${leg.odds.toFixed(2)} · <b>${escapeHtml(probLabel)}</b>`
     )
     if (isRisky && ev?.closestSwap) {
       swappableCount++

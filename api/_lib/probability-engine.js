@@ -12,6 +12,45 @@
 import { predictFixtureWithOFI } from './ofi-runtime.js'
 import { isUnmodelledMarket } from './probability-labels.js'
 
+function detectSettlementRule(marketId = '', marketName = '', outcomeDesc = '', specifier = '') {
+  const mId = String(marketId || '').trim()
+  const txt = `${marketName || ''} ${outcomeDesc || ''} ${specifier || ''}`.toLowerCase()
+  if (mId === '11' || txt.includes('draw no bet') || /\bdnb\b/.test(txt)) {
+    return 'Draw = Refund (stake returned)'
+  }
+  if (mId === '60200' || txt.includes('1up')) {
+    return 'Early Payout if team leads by 1+ goal'
+  }
+  if (mId === '60100' || txt.includes('2up')) {
+    return 'Early Payout if team leads by 2+ goals'
+  }
+  if (mId === '16' || txt.includes('asian handicap')) {
+    const m = txt.match(/([+-]?\d+(?:\.\d+)?)/)
+    const line = m ? parseFloat(m[1]) : null
+    if (line !== null) {
+      const frac = Math.abs(line % 1)
+      if (Math.abs(frac - 0.25) < 0.01 || Math.abs(frac - 0.75) < 0.01) {
+        return 'Asian quarter line: Split stake (Half-Win / Half-Loss possible)'
+      }
+      if (frac < 0.01) {
+        return 'Asian whole line: Exact margin = Void/Refund (1.00x)'
+      }
+    }
+  }
+  const totMatch = (specifier || outcomeDesc || '').toLowerCase().match(/(?:total=|over\s*|under\s*)(\d+(?:\.\d+)?)/)
+  if (totMatch) {
+    const line = parseFloat(totMatch[1])
+    const frac = Math.abs(line % 1)
+    if (Math.abs(frac - 0.25) < 0.01 || Math.abs(frac - 0.75) < 0.01) {
+      return 'Asian quarter total: Split stake (Half-Win / Half-Loss possible)'
+    }
+    if (frac < 0.01) {
+      return `Whole-line total: Exact ${line} = Void/Refund (1.00x)`
+    }
+  }
+  return null
+}
+
 export function evaluateSelectionProbability({
   homeTeam = '',
   awayTeam = '',
@@ -27,16 +66,19 @@ export function evaluateSelectionProbability({
 } = {}) {
   const odds = typeof bookOdds === 'number' && Number.isFinite(bookOdds) && bookOdds > 1 ? bookOdds : null
   const marketProbability = odds ? Number((1 / odds).toFixed(6)) : null
+  const settlementRule = detectSettlementRule(marketId, marketName, outcomeDesc, specifier)
 
   if (isUnmodelledMarket({ marketFamily, marketName, market: outcomeDesc, marketId })) {
+    const src = marketProbability !== null ? 'market-based' : 'not rated'
     return {
       modelProbability: null,
       marketProbability,
       modelVsMarketDiff: null,
-      ratingSource: 'market-based',
+      ratingSource: src,
+      ratingLabel: src,
       modelVersion: null,
       drawRefundProb: null,
-      settlementRule: null,
+      settlementRule,
     }
   }
 
@@ -47,9 +89,10 @@ export function evaluateSelectionProbability({
       marketProbability,
       modelVsMarketDiff: null,
       ratingSource: 'not rated',
+      ratingLabel: 'not rated',
       modelVersion: null,
       drawRefundProb: null,
-      settlementRule: null,
+      settlementRule,
     }
   }
 
@@ -62,7 +105,6 @@ export function evaluateSelectionProbability({
 
   let modelProbability = null
   let drawRefundProb = null
-  let settlementRule = null
 
   if (mId === '1') {
     if (oLow === 'home' || oLow === '1' || (hLow && oLow.includes(hLow))) modelProbability = p.homeWin
@@ -76,7 +118,6 @@ export function evaluateSelectionProbability({
         : p.awayWin / denom
     }
     drawRefundProb = Number((p.draw || 0).toFixed(6))
-    settlementRule = 'Draw = Refund (stake returned)'
   } else if (mId === '10') {
     if (oLow.includes('home or draw') || oLow === '1x' || oLow === 'home/draw') modelProbability = p.dc1X
     else if (oLow.includes('draw or away') || oLow.includes('away or draw') || oLow === 'x2' || oLow === 'draw/away') modelProbability = p.dcX2
@@ -97,11 +138,13 @@ export function evaluateSelectionProbability({
   }
 
   if (typeof modelProbability !== 'number' || !Number.isFinite(modelProbability)) {
+    const fallbackSrc = marketProbability !== null && (mId === '18' || mId === '68') ? 'market-based' : 'not rated'
     return {
       modelProbability: null,
       marketProbability,
       modelVsMarketDiff: null,
-      ratingSource: 'not rated',
+      ratingSource: fallbackSrc,
+      ratingLabel: fallbackSrc,
       modelVersion: null,
       drawRefundProb,
       settlementRule,
@@ -116,6 +159,7 @@ export function evaluateSelectionProbability({
     marketProbability,
     modelVsMarketDiff: diff,
     ratingSource: 'model',
+    ratingLabel: 'model-rated',
     modelVersion: pred.version || null,
     drawRefundProb,
     settlementRule,
