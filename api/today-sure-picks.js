@@ -708,7 +708,33 @@ export default async function handler(req, res) {
         }
       }
 
-      return { extractedPicks, verifiedCompCounts, dynamicMarketMap, verifiedCount, skippedNoDataFixtures, auditCollector }
+      const enrichmentCounts = {
+        totalFixtures: jobs.length,
+        espnMatched: 0,
+        fotmobMatched: 0,
+        h2hMatched: 0,
+        webScrapedMatched: 0,
+        eloFallbackOnly: 0,
+        skippedNoData: skippedNoDataFixtures,
+      }
+      for (const [, optaVal] of optaMap.entries()) {
+        const src = String(optaVal?.source || '').toUpperCase()
+        if (src.includes('ESPN')) enrichmentCounts.espnMatched++
+        else if (src.includes('FOTMOB')) enrichmentCounts.fotmobMatched++
+        else if (src.includes('SCRAP') || src.includes('WEB') || src.includes('SOFASCORE') || src.includes('FBREF')) enrichmentCounts.webScrapedMatched++
+        else enrichmentCounts.eloFallbackOnly++
+        if (optaVal?.h2h || optaVal?.matchDossier?.h2h || optaVal?.h2hSummary) {
+          enrichmentCounts.h2hMatched++
+        }
+      }
+      const liveMatched = enrichmentCounts.espnMatched + enrichmentCounts.fotmobMatched + enrichmentCounts.webScrapedMatched
+      const enrichmentHealth = {
+        ...enrichmentCounts,
+        liveEnrichmentRatePct: jobs.length > 0 ? Number(((liveMatched / jobs.length) * 100).toFixed(1)) : 0,
+        h2hCoveragePct: jobs.length > 0 ? Number(((enrichmentCounts.h2hMatched / jobs.length) * 100).toFixed(1)) : 0,
+      }
+
+      return { extractedPicks, verifiedCompCounts, dynamicMarketMap, verifiedCount, skippedNoDataFixtures, auditCollector, enrichmentHealth }
     }
 
     let result = await scoreJobs(validEventJobs)
@@ -742,6 +768,7 @@ export default async function handler(req, res) {
       count: rankedPicks.length,
       optaVerifiedFixtures: result.verifiedCount,
       skippedNoDataFixtures: result.skippedNoDataFixtures,
+      enrichmentHealth: result.enrichmentHealth || null,
       competitionsCount: discoveredCompetitions.length,
       competitions: discoveredCompetitions,
       discoveredMarkets,
