@@ -122,6 +122,50 @@ export function computeRestDays(lastDate = '', matchDate = '') {
 }
 
 /**
+ * Exact mirror of `ofi_ml.features.compute_matches_in_window`.
+ */
+export function computeMatchesInWindow(recentDates = [], matchDate = '', windowDays = 14) {
+  const d2Str = String(matchDate || '').slice(0, 10)
+  if (!Array.isArray(recentDates) || recentDates.length === 0 || !/^\d{4}-\d{2}-\d{2}$/.test(d2Str)) {
+    return 0.0
+  }
+  const target = Date.parse(`${d2Str}T00:00:00Z`)
+  if (!Number.isFinite(target)) return 0.0
+  let count = 0
+  for (const raw of recentDates) {
+    const s = String(raw || '').slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) continue
+    const dt = Date.parse(`${s}T00:00:00Z`)
+    if (!Number.isFinite(dt)) continue
+    const delta = Math.trunc((target - dt) / 86400000)
+    if (delta >= 1 && delta <= windowDays) count += 1
+  }
+  return Math.min(6, count)
+}
+
+/**
+ * Exact mirror of `ofi_ml.features.extract_fatigue_vector`.
+ */
+export function extractFatigueVector(hc = null, ac = null, matchDate = '') {
+  const h = hc || {}
+  const a = ac || {}
+  const homeRestDays = computeRestDays(h.last_date, matchDate)
+  const awayRestDays = computeRestDays(a.last_date, matchDate)
+  const restDiff = Math.max(-6.0, Math.min(6.0, homeRestDays - awayRestDays))
+  const homeMatches14d = computeMatchesInWindow(h.recent_dates, matchDate, 14)
+  const awayMatches14d = computeMatchesInWindow(a.recent_dates, matchDate, 14)
+  const matches14dDiff = Math.max(-5.0, Math.min(5.0, homeMatches14d - awayMatches14d))
+  return {
+    homeRestDays,
+    awayRestDays,
+    restDiff,
+    homeMatches14d,
+    awayMatches14d,
+    matches14dDiff,
+  }
+}
+
+/**
  * Exact mirror of `ofi_ml.features.build_feature_vector_from_profiles`.
  */
 export function buildFeatureVectorFromProfiles(hc = null, ac = null, lgGoals = 2.62, matchDate = '', homeEloAdv = 55.0) {
@@ -161,9 +205,10 @@ export function buildFeatureVectorFromProfiles(hc = null, ac = null, lgGoals = 2
   const hPts = h.pts != null ? Number(h.pts) : 1.45
   const aPts = a.pts != null ? Number(a.pts) : 1.25
 
-  const hRest = computeRestDays(h.last_date, matchDate)
-  const aRest = computeRestDays(a.last_date, matchDate)
-  const restDiff = Math.max(-6.0, Math.min(6.0, hRest - aRest))
+  const fatigue = extractFatigueVector(hc, ac, matchDate)
+  const hRest = fatigue.homeRestDays
+  const aRest = fatigue.awayRestDays
+  const restDiff = fatigue.restDiff
 
   const hVenueElo = h.elo_home != null ? Number(h.elo_home) : hElo
   const aVenueElo = a.elo_away != null ? Number(a.elo_away) : aElo
@@ -210,6 +255,9 @@ export function buildFeatureVectorFromProfiles(hc = null, ac = null, lgGoals = 2
       homeRestDays: hRest,
       awayRestDays: aRest,
       restDiff,
+      homeMatches14d: fatigue.homeMatches14d,
+      awayMatches14d: fatigue.awayMatches14d,
+      matches14dDiff: fatigue.matches14dDiff,
     },
   }
 }
@@ -321,6 +369,14 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
     expectedTotalGoals: Number((meta.expHomeGoals + meta.expAwayGoals).toFixed(2)),
     projectedCorners: Number((meta.homeCorners + meta.awayCorners).toFixed(1)),
     projectedCards: Number((meta.homeCards + meta.awayCards).toFixed(1)),
+    fatigue: {
+      homeRestDays: meta.homeRestDays,
+      awayRestDays: meta.awayRestDays,
+      restDiff: meta.restDiff,
+      homeMatches14d: meta.homeMatches14d,
+      awayMatches14d: meta.awayMatches14d,
+      matches14dDiff: meta.matches14dDiff,
+    },
     features: vecUsed,
     probs: {
       homeWin: Number(pH.toFixed(6)),

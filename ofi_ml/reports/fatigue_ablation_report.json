@@ -1,0 +1,113 @@
+{
+  "evaluated_at": "2026-12-31T09:49:05Z",
+  "fatigue_features_tested": [
+    "home_rest_days",
+    "away_rest_days",
+    "home_matches_14d",
+    "away_matches_14d",
+    "matches_14d_diff"
+  ],
+  "note": "Baseline already includes clamped rest_diff (index 17). Tested adding individual rest days and 14-day match congestion counts from domestic league warehouse.",
+  "validation_split_20240701_to_20251017": {
+    "train_matches": 66769,
+    "val_matches": 15584,
+    "res_1x2": {
+      "baseline": {
+        "logloss": 1.02845,
+        "brier": 0.61709,
+        "ece": 0.00978
+      },
+      "with_fatigue": {
+        "logloss": 1.02842,
+        "brier": 0.61704,
+        "ece": 0.00967
+      },
+      "delta_logloss": -3e-05,
+      "delta_brier": -5e-05,
+      "delta_ece": -0.00011,
+      "passed_strict_gate": true
+    },
+    "o25": {
+      "baseline": {
+        "logloss": 0.68269,
+        "brier": 0.24483,
+        "ece": 0.00819
+      },
+      "with_fatigue": {
+        "logloss": 0.68261,
+        "brier": 0.24479,
+        "ece": 0.00863
+      },
+      "delta_logloss": -8e-05,
+      "delta_brier": -4e-05,
+      "delta_ece": 0.00044
+    },
+    "btts": {
+      "baseline": {
+        "logloss": 0.6874,
+        "brier": 0.24714,
+        "ece": 0.00239
+      },
+      "with_fatigue": {
+        "logloss": 0.68736,
+        "brier": 0.24712,
+        "ece": 0.00297
+      },
+      "delta_logloss": -4e-05,
+      "delta_brier": -2e-05,
+      "delta_ece": 0.00058
+    }
+  },
+  "unseen_holdout_post_20251017": {
+    "train_matches": 82353,
+    "val_matches": 14609,
+    "res_1x2": {
+      "baseline": {
+        "logloss": 1.02002,
+        "brier": 0.61126,
+        "ece": 0.00592
+      },
+      "with_fatigue": {
+        "logloss": 1.02,
+        "brier": 0.61126,
+        "ece": 0.00563
+      },
+      "delta_logloss": -2e-05,
+      "delta_brier": 0.0,
+      "delta_ece": -0.00029,
+      "passed_strict_gate": true
+    },
+    "o25": {
+      "baseline": {
+        "logloss": 0.6787,
+        "brier": 0.24293,
+        "ece": 0.0184
+      },
+      "with_fatigue": {
+        "logloss": 0.6788,
+        "brier": 0.24298,
+        "ece": 0.01849
+      },
+      "delta_logloss": 0.0001,
+      "delta_brier": 5e-05,
+      "delta_ece": 9e-05
+    },
+    "btts": {
+      "baseline": {
+        "logloss": 0.68348,
+        "brier": 0.24521,
+        "ece": 0.01776
+      },
+      "with_fatigue": {
+        "logloss": 0.68346,
+        "brier": 0.2452,
+        "ece": 0.01773
+      },
+      "delta_logloss": -2e-05,
+      "delta_brier": -1e-05,
+      "delta_ece": -3e-05
+    }
+  },
+  "adopted_into_live_weights": false,
+  "decision_reason": "NOT adopted into live model weights: 1X2 logloss delta (-0.00003 val / -0.00002 unseen) is statistical noise below the -0.0005 threshold and O2.5 slightly regressed (+0.00010 unseen), likely because rest_diff is already live and football-data.co.uk lacks UEFA/cup congestion. Exact Python/Node fatigue features (rest days + matches_14d) are wired and exported in club profiles for parity and shadow analysis."
+}

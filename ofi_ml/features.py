@@ -66,6 +66,60 @@ def compute_rest_days(last_date: Optional[str], match_date: Optional[str]) -> fl
         return 7.0
 
 
+def compute_matches_in_window(
+    recent_dates: Optional[List[str]],
+    match_date: Optional[str],
+    window_days: int = 14,
+) -> float:
+    """
+    Strictly pre-match count of matches played in [match_date - window_days, match_date - 1d],
+    clamped to [0, 6]. Identical in Python and Node (`computeMatchesInWindow`).
+    """
+    if not recent_dates or not match_date:
+        return 0.0
+    try:
+        target = datetime.strptime(str(match_date)[:10], "%Y-%m-%d")
+    except ValueError:
+        return 0.0
+    count = 0
+    for raw in recent_dates:
+        s = str(raw or "")[:10]
+        if len(s) != 10:
+            continue
+        try:
+            dt = datetime.strptime(s, "%Y-%m-%d")
+        except ValueError:
+            continue
+        delta = (target - dt).days
+        if 1 <= delta <= window_days:
+            count += 1
+    return float(min(6, count))
+
+
+def extract_fatigue_vector(
+    hc: Optional[Dict[str, Any]],
+    ac: Optional[Dict[str, Any]],
+    match_date: str = "",
+) -> Dict[str, float]:
+    """Return canonical pre-match fatigue features (rest days & 14-day match congestion)."""
+    hc = hc or {}
+    ac = ac or {}
+    h_rest = compute_rest_days(hc.get("last_date"), match_date)
+    a_rest = compute_rest_days(ac.get("last_date"), match_date)
+    rest_diff = max(-6.0, min(6.0, h_rest - a_rest))
+    h_m14 = compute_matches_in_window(hc.get("recent_dates"), match_date, 14)
+    a_m14 = compute_matches_in_window(ac.get("recent_dates"), match_date, 14)
+    m14_diff = max(-5.0, min(5.0, h_m14 - a_m14))
+    return {
+        "home_rest_days": h_rest,
+        "away_rest_days": a_rest,
+        "rest_diff": rest_diff,
+        "home_matches_14d": h_m14,
+        "away_matches_14d": a_m14,
+        "matches_14d_diff": m14_diff,
+    }
+
+
 def build_feature_vector_from_profiles(
     hc: Optional[Dict[str, Any]],
     ac: Optional[Dict[str, Any]],
@@ -74,7 +128,7 @@ def build_feature_vector_from_profiles(
     home_elo_adv: float = HOME_ELO_ADV,
 ) -> Tuple[List[float], Dict[str, Any]]:
     """
-    Compute the exact 18-element OFI pre-match feature vector from club profiles
+    Compute the canonical OFI pre-match feature vector from club profiles
     and league baseline. Identical in training, Python server, and Node runtime.
     """
     hc = hc or {}
@@ -114,9 +168,10 @@ def build_feature_vector_from_profiles(
     h_pts = float(hc["pts"]) if hc.get("pts") is not None else 1.45
     a_pts = float(ac["pts"]) if ac.get("pts") is not None else 1.25
 
-    h_rest = compute_rest_days(hc.get("last_date"), match_date)
-    a_rest = compute_rest_days(ac.get("last_date"), match_date)
-    rest_diff = max(-6.0, min(6.0, h_rest - a_rest))
+    fatigue = extract_fatigue_vector(hc, ac, match_date)
+    h_rest = fatigue["home_rest_days"]
+    a_rest = fatigue["away_rest_days"]
+    rest_diff = fatigue["rest_diff"]
 
     h_venue_elo = float(hc["elo_home"]) if hc.get("elo_home") is not None else h_elo
     a_venue_elo = float(ac["elo_away"]) if ac.get("elo_away") is not None else a_elo
@@ -163,6 +218,9 @@ def build_feature_vector_from_profiles(
         "home_rest_days": h_rest,
         "away_rest_days": a_rest,
         "rest_diff": rest_diff,
+        "home_matches_14d": fatigue["home_matches_14d"],
+        "away_matches_14d": fatigue["away_matches_14d"],
+        "matches_14d_diff": fatigue["matches_14d_diff"],
     }
     return vec, meta
 
@@ -190,6 +248,7 @@ class ChronologicalStateTracker:
         self.corners_hist: Dict[str, Deque[float]] = defaultdict(lambda: deque(maxlen=10))
         self.cards_hist: Dict[str, Deque[float]] = defaultdict(lambda: deque(maxlen=10))
         self.last_date: Dict[str, str] = {}
+        self.recent_dates: Dict[str, Deque[str]] = defaultdict(lambda: deque(maxlen=10))
 
         # League rolling baselines
         self.league_goals: Dict[str, Deque[float]] = defaultdict(lambda: deque(maxlen=400))
@@ -217,6 +276,7 @@ class ChronologicalStateTracker:
             "crn": self._mean(self.corners_hist[team_key], 4.8) if self.corners_hist[team_key] else None,
             "crd": self._mean(self.cards_hist[team_key], 2.0) if self.cards_hist[team_key] else None,
             "last_date": self.last_date.get(team_key, ""),
+            "recent_dates": list(self.recent_dates[team_key]),
         }
 
     def extract_pre_match_features(
@@ -318,8 +378,11 @@ class ChronologicalStateTracker:
             self.cards_hist[ak].append(float(match["ay"]) + 2.0 * float(match.get("ar") or 0.0))
 
         if match.get("match_date"):
-            self.last_date[hk] = str(match["match_date"])[:10]
-            self.last_date[ak] = str(match["match_date"])[:10]
+            d_str = str(match["match_date"])[:10]
+            self.last_date[hk] = d_str
+            self.last_date[ak] = d_str
+            self.recent_dates[hk].append(d_str)
+            self.recent_dates[ak].append(d_str)
 
     def export_club_profiles(self, min_matches: int = 4) -> Dict[str, Any]:
         clubs = {}
@@ -343,6 +406,7 @@ class ChronologicalStateTracker:
                 "crn": round(self._mean(self.corners_hist[k], 4.8), 2) if self.corners_hist[k] else None,
                 "crd": round(self._mean(self.cards_hist[k], 2.0), 2) if self.cards_hist[k] else None,
                 "last_date": self.last_date.get(k, ""),
+                "recent_dates": list(self.recent_dates[k]),
             }
         return clubs
 
