@@ -20,6 +20,7 @@ import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel, getPickRatingLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
 import { evaluateSelectionProbability, validateLlmNumberGrounding } from './_lib/probability-engine.js'
 import { attachShadowReviewsToPicks } from './_lib/shadow-llm-review.js'
+import { attachShadowNewsTagsToPicks } from './_lib/prematch-news-tags.js'
 import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
@@ -703,7 +704,8 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   })
 
   await logPicksToLedger(formattedLegs, 'chat-build').catch(() => {})
-  const shadowReviewedLegs = await attachShadowReviewsToPicks(formattedLegs, { maxLlmPicks: 4 }).catch(() => formattedLegs)
+  const newsTaggedLegs = await attachShadowNewsTagsToPicks(formattedLegs, { fetchImpl }).catch(() => formattedLegs)
+  const shadowReviewedLegs = await attachShadowReviewsToPicks(newsTaggedLegs, { maxLlmPicks: 4 }).catch(() => newsTaggedLegs)
 
   const targetReached = !targetOdds || combinedOdds >= targetOdds * 0.85
   const strictScopeLabel = intent.exactMarketPhrase || (wantedMarkets[0] !== 'ALL' ? wantedMarkets.join(', ') : 'your requested filters')
