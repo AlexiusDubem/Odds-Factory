@@ -21,6 +21,7 @@ import { callGemini } from './_lib/gemini-client.js'
 import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
+import { generateShadowLlmReview } from './_lib/shadow-llm-review.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -454,6 +455,24 @@ export default async function handler(req, res) {
     if (ledgerCandidates.length > 0) {
       await logPicksToLedger(ledgerCandidates, 'eval-legs').catch(() => {})
     }
+
+    // Shadow-mode LLM review (strictly observational: never alters status, shouldDrop, probabilities, or swaps)
+    await Promise.all(
+      evals.map(async (evItem, idx) => {
+        const legObj = legs.find((x) => x.id === evItem.legId) || {}
+        evItem.shadowReview = await generateShadowLlmReview(
+          {
+            ...legObj,
+            odds: parseFloat(legObj.odds) || null,
+            rawModelProbability: evItem.rawModelProbability ?? null,
+            marketProbability: evItem.marketProbability ?? null,
+            probability: evItem.trueProbability ?? null,
+            optaStats: evItem.optaStats || null,
+          },
+          { useLlm: idx < 4 }
+        ).catch(() => null)
+      })
+    )
 
     return res.status(200).json({ success: true, evals })
   } catch (err) {

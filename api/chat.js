@@ -19,6 +19,7 @@ import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel, getPickRatingLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
 import { evaluateSelectionProbability, validateLlmNumberGrounding } from './_lib/probability-engine.js'
+import { attachShadowReviewsToPicks } from './_lib/shadow-llm-review.js'
 import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
@@ -702,6 +703,7 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   })
 
   await logPicksToLedger(formattedLegs, 'chat-build').catch(() => {})
+  const shadowReviewedLegs = await attachShadowReviewsToPicks(formattedLegs, { maxLlmPicks: 4 }).catch(() => formattedLegs)
 
   const targetReached = !targetOdds || combinedOdds >= targetOdds * 0.85
   const strictScopeLabel = intent.exactMarketPhrase || (wantedMarkets[0] !== 'ALL' ? wantedMarkets.join(', ') : 'your requested filters')
@@ -720,7 +722,7 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
       title: `Chat Builder · ${combinedOdds.toFixed(2)}x (${formattedLegs.length} Legs)`,
       combinedOdds,
       survivalProb,
-      picks: formattedLegs,
+      picks: shadowReviewedLegs,
     },
   }
 }
@@ -924,6 +926,7 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
   const riskyCount = resolvedPicks.filter((p) => p.isRisky).length
 
   await logPicksToLedger(resolvedPicks, 'chat-parse').catch(() => {})
+  const shadowReviewedPicks = await attachShadowReviewsToPicks(resolvedPicks, { maxLlmPicks: 4 }).catch(() => resolvedPicks)
 
   return {
     success: true,
@@ -933,7 +936,7 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       title: `Audited Custom Slip · ${combinedOdds.toFixed(2)}x`,
       combinedOdds,
       survivalProb,
-      picks: resolvedPicks,
+      picks: shadowReviewedPicks,
     },
   }
 }
