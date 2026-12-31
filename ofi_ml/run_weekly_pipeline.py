@@ -28,55 +28,115 @@ from .train import LIVE_PROFILES_PATH
 REPORTS_DIR = BASE_DIR / "reports"
 
 
-def collect_settled_prediction_accuracy() -> Dict[str, Any]:
-    """Optional Firestore settled-prediction accuracy summary (graceful no-op without credentials)."""
-    raw_sa = (os.getenv("FIREBASE_SERVICE_ACCOUNT") or "").strip()
-    if not raw_sa:
-        return {
-            "available": False,
-            "reason": "FIREBASE_SERVICE_ACCOUNT not configured",
-            "settled_count": 0,
-            "won": 0,
-            "lost": 0,
-            "void": 0,
-            "hit_rate": None,
-        }
-    try:
-        import firebase_admin
-        from firebase_admin import credentials, firestore
+PREDICTIONS_COLLECTION = "ofi_predictions"
+SETTLEMENTS_COLLECTION = "ofi_prediction_settlements"
 
-        if not firebase_admin._apps:
-            sa_dict = json.loads(raw_sa)
-            firebase_admin.initialize_app(credentials.Certificate(sa_dict))
-        db = firestore.client()
-        docs = list(db.collection("prediction_settlements").limit(1000).stream())
-        won = lost = void = 0
+
+def collect_settled_prediction_accuracy(firestore_client: Any = None) -> Dict[str, Any]:
+    """Optional Firestore settled-prediction accuracy summary (graceful no-op without credentials)."""
+    db = firestore_client
+    if db is None:
+        raw_sa = (os.getenv("FIREBASE_SERVICE_ACCOUNT") or "").strip()
+        if not raw_sa:
+            return {
+                "available": False,
+                "reason": "FIREBASE_SERVICE_ACCOUNT not configured",
+                "predictions_collection": PREDICTIONS_COLLECTION,
+                "settlements_collection": SETTLEMENTS_COLLECTION,
+                "logged_predictions_count": 0,
+                "settled_count": 0,
+                "won": 0,
+                "lost": 0,
+                "half_won": 0,
+                "half_lost": 0,
+                "void": 0,
+                "hit_rate": None,
+                "avg_brier": None,
+                "avg_log_loss": None,
+            }
+        try:
+            import firebase_admin
+            from firebase_admin import credentials, firestore
+
+            if not firebase_admin._apps:
+                sa_dict = json.loads(raw_sa)
+                firebase_admin.initialize_app(credentials.Certificate(sa_dict))
+            db = firestore.client()
+        except Exception as exc:
+            return {
+                "available": False,
+                "reason": str(exc)[:200],
+                "predictions_collection": PREDICTIONS_COLLECTION,
+                "settlements_collection": SETTLEMENTS_COLLECTION,
+                "logged_predictions_count": 0,
+                "settled_count": 0,
+                "won": 0,
+                "lost": 0,
+                "half_won": 0,
+                "half_lost": 0,
+                "void": 0,
+                "hit_rate": None,
+                "avg_brier": None,
+                "avg_log_loss": None,
+            }
+
+    try:
+        pred_docs = list(db.collection(PREDICTIONS_COLLECTION).limit(2000).stream())
+        docs = list(db.collection(SETTLEMENTS_COLLECTION).limit(2000).stream())
+        won = lost = half_won = half_lost = void = 0
+        briers = []
+        lls = []
         for d in docs:
-            st = str((d.to_dict() or {}).get("status") or "").lower()
+            row = d.to_dict() or {}
+            st = str(row.get("status") or "").lower()
             if st == "won":
                 won += 1
             elif st == "lost":
                 lost += 1
-            elif st in ("void", "refund", "postponed"):
+            elif st == "half_won":
+                half_won += 1
+            elif st == "half_lost":
+                half_lost += 1
+            elif st in ("void", "refund", "draw_refund", "postponed"):
                 void += 1
+            brier = row.get("brierScore")
+            ll = row.get("logLoss")
+            if isinstance(brier, (int, float)):
+                briers.append(float(brier))
+            if isinstance(ll, (int, float)):
+                lls.append(float(ll))
         decided = won + lost
         return {
             "available": True,
+            "predictions_collection": PREDICTIONS_COLLECTION,
+            "settlements_collection": SETTLEMENTS_COLLECTION,
+            "logged_predictions_count": len(pred_docs),
             "settled_count": len(docs),
             "won": won,
             "lost": lost,
+            "half_won": half_won,
+            "half_lost": half_lost,
             "void": void,
             "hit_rate": round(won / decided, 4) if decided > 0 else None,
+            "avg_brier": round(sum(briers) / len(briers), 5) if briers else None,
+            "avg_log_loss": round(sum(lls) / len(lls), 5) if lls else None,
         }
     except Exception as exc:
         return {
             "available": False,
             "reason": str(exc)[:200],
+            "predictions_collection": PREDICTIONS_COLLECTION,
+            "settlements_collection": SETTLEMENTS_COLLECTION,
+            "logged_predictions_count": 0,
             "settled_count": 0,
             "won": 0,
             "lost": 0,
+            "half_won": 0,
+            "half_lost": 0,
             "void": 0,
             "hit_rate": None,
+            "avg_brier": None,
+            "avg_log_loss": None,
         }
 
 
@@ -85,6 +145,7 @@ def run_weekly_pipeline(
     db_path: Path = DB_PATH,
     profiles_output_path: Path = LIVE_PROFILES_PATH,
     reports_dir: Path = REPORTS_DIR,
+    firestore_client: Any = None,
 ) -> Dict[str, Any]:
     reports_dir.mkdir(parents=True, exist_ok=True)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -113,7 +174,7 @@ def run_weekly_pipeline(
             profiles_output_path=profiles_output_path,
         )
 
-    settled = collect_settled_prediction_accuracy()
+    settled = collect_settled_prediction_accuracy(firestore_client=firestore_client)
     report = {
         "run_at": now_iso,
         "status": "ok",
@@ -130,7 +191,8 @@ def run_weekly_pipeline(
         f"- **Matches in warehouse:** {report['warehouse']['total_matches']} across {report['warehouse']['leagues_count']} leagues",
         f"- **Date range:** {report['warehouse']['min_date']} to {report['warehouse']['max_date']}",
         f"- **Live clubs refreshed:** {report['live_profiles']['clubs_count']} (newest match: {report['live_profiles']['newest_match_date']})",
-        f"- **Settled predictions:** {settled['settled_count']} (Won: {settled['won']}, Lost: {settled['lost']}, Void: {settled['void']}, Hit rate: {settled['hit_rate'] if settled['hit_rate'] is not None else 'N/A'})",
+        f"- **Logged predictions (`{PREDICTIONS_COLLECTION}`):** {settled['logged_predictions_count']}",
+        f"- **Settled predictions (`{SETTLEMENTS_COLLECTION}`):** {settled['settled_count']} (Won: {settled['won']}, Lost: {settled['lost']}, Half-Won: {settled['half_won']}, Half-Lost: {settled['half_lost']}, Void/Refund: {settled['void']}, Hit rate: {settled['hit_rate'] if settled['hit_rate'] is not None else 'N/A'})",
     ]
     (reports_dir / "weekly_report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
     return report

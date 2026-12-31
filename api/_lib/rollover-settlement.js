@@ -899,6 +899,7 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
       status: evalRes.status,
       scoreText,
       reason: evalRes.reason,
+      matchResult: resolved,
     }
   })
 

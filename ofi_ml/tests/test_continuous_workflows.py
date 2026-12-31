@@ -148,5 +148,67 @@ class TestContinuousWorkflows(unittest.TestCase):
         self.assertTrue((self.reports_dir / "monthly_retrain_report.md").exists())
 
 
+    def test_weekly_pipeline_reads_ofi_prediction_settlements_collection(self) -> None:
+        from ofi_ml.run_weekly_pipeline import (
+            PREDICTIONS_COLLECTION,
+            SETTLEMENTS_COLLECTION,
+            collect_settled_prediction_accuracy,
+        )
+
+        class _FakeDoc:
+            def __init__(self, data):
+                self._data = data
+
+            def to_dict(self):
+                return self._data
+
+        class _FakeQuery:
+            def __init__(self, docs):
+                self._docs = docs
+
+            def limit(self, _n):
+                return self
+
+            def stream(self):
+                return iter(self._docs)
+
+        class _FakeDB:
+            def __init__(self):
+                self.queried = []
+
+            def collection(self, name):
+                self.queried.append(name)
+                if name == PREDICTIONS_COLLECTION:
+                    return _FakeQuery([_FakeDoc({"id": i}) for i in range(6)])
+                if name == SETTLEMENTS_COLLECTION:
+                    return _FakeQuery([
+                        _FakeDoc({"status": "won", "brierScore": 0.12, "logLoss": 0.35}),
+                        _FakeDoc({"status": "won", "brierScore": 0.08, "logLoss": 0.25}),
+                        _FakeDoc({"status": "lost", "brierScore": 0.40, "logLoss": 0.90}),
+                        _FakeDoc({"status": "half_won"}),
+                        _FakeDoc({"status": "half_lost"}),
+                        _FakeDoc({"status": "draw_refund"}),
+                    ])
+                return _FakeQuery([])
+
+        fake_db = _FakeDB()
+        summary = collect_settled_prediction_accuracy(firestore_client=fake_db)
+        self.assertTrue(summary["available"])
+        self.assertIn("ofi_predictions", fake_db.queried)
+        self.assertIn("ofi_prediction_settlements", fake_db.queried)
+        self.assertNotIn("prediction_settlements", fake_db.queried)
+        self.assertEqual(summary["logged_predictions_count"], 6)
+        self.assertEqual(summary["settled_count"], 6)
+        self.assertEqual(summary["won"], 2)
+        self.assertEqual(summary["lost"], 1)
+        self.assertEqual(summary["half_won"], 1)
+        self.assertEqual(summary["half_lost"], 1)
+        self.assertEqual(summary["void"], 1)
+        self.assertAlmostEqual(summary["hit_rate"], 0.6667, places=4)
+        self.assertAlmostEqual(summary["avg_brier"], 0.2, places=5)
+        self.assertAlmostEqual(summary["avg_log_loss"], 0.5, places=5)
+
+
 if __name__ == "__main__":
     unittest.main()
+
