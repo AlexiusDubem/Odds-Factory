@@ -773,45 +773,162 @@ function extractH2HFromEspnSchedule(allCompleted = [], homeTeam = '', awayTeam =
   return parseH2H({ matches }, null, null, homeTeam, awayTeam)
 }
 
+function parseEspnLastFiveBlock(teamBlock, isTargetHome) {
+  const events = Array.isArray(teamBlock?.events) ? teamBlock.events : []
+  if (events.length === 0) return null
+  const teamId = String(teamBlock?.team?.id || '')
+  let w = 0, d = 0, l = 0, gf = 0, ga = 0, btts = 0, over15 = 0, over25 = 0, cs = 0, concededIn = 0
+  let vW = 0, vD = 0, vL = 0, vGf = 0, vGa = 0, vGames = 0
+  const letters = []
+  const venueLetters = []
+
+  for (const ev of events.slice(0, 5)) {
+    const hs = Number(ev.homeTeamScore)
+    const as = Number(ev.awayTeamScore)
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) continue
+    const wasHome =
+      (teamId && String(ev.homeTeamId || '') === teamId) ||
+      String(ev.atVs || '').toLowerCase() === 'vs'
+    const myG = wasHome ? hs : as
+    const oppG = wasHome ? as : hs
+    const res = myG > oppG ? 'W' : myG === oppG ? 'D' : 'L'
+    letters.push(res)
+    if (res === 'W') w++
+    else if (res === 'D') d++
+    else l++
+    gf += myG
+    ga += oppG
+    if (myG > 0 && oppG > 0) btts++
+    if (myG + oppG >= 2) over15++
+    if (myG + oppG >= 3) over25++
+    if (oppG === 0) cs++
+    else concededIn++
+
+    if ((isTargetHome && wasHome) || (!isTargetHome && !wasHome)) {
+      vGames++
+      vGf += myG
+      vGa += oppG
+      venueLetters.push(res)
+      if (res === 'W') vW++
+      else if (res === 'D') vD++
+      else vL++
+    }
+  }
+
+  const n = letters.length
+  if (n === 0) return null
+  const venueStats = vGames > 0
+    ? {
+        games: vGames,
+        wins: vW,
+        draws: vD,
+        losses: vL,
+        gfPerGame: Number((vGf / vGames).toFixed(2)),
+        gaPerGame: Number((vGa / vGames).toFixed(2)),
+        formStr: venueLetters.join('-'),
+      }
+    : null
+
+  return {
+    games: n,
+    wins: w,
+    draws: d,
+    losses: l,
+    gfPerGame: Number((gf / n).toFixed(2)),
+    gaPerGame: Number((ga / n).toFixed(2)),
+    bttsRate: Number((btts / n).toFixed(2)),
+    over15Rate: Number((over15 / n).toFixed(2)),
+    over25Rate: Number((over25 / n).toFixed(2)),
+    cleanSheetRate: Number((cs / n).toFixed(2)),
+    concededInCount: concededIn,
+    formStr: letters.join('-'),
+    ...(isTargetHome ? { homeVenue: venueStats } : { awayVenue: venueStats }),
+  }
+}
+
 async function getEspnMatchH2H(leagueCode, espnEventId, homeTeam = '', awayTeam = '') {
-  if (!leagueCode || !espnEventId) return null
-  const key = `${leagueCode}-${espnEventId}`
+  if (!espnEventId) return null
+  const slug = leagueCode || 'all'
+  const key = `${slug}-${espnEventId}`
   const now = Date.now()
   const cached = cache.espnMatchH2H.get(key)
-  if (cached && now - cached.ts < MATCH_DETAIL_TTL) return cached.h2h
+  if (cached && now - cached.ts < MATCH_DETAIL_TTL) return cached.intel
 
   const json = await fetchJsonSafe(
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueCode}/summary?event=${espnEventId}`,
-    3000
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/summary?event=${espnEventId}`,
+    3200
   )
-  const games = json?.headToHeadGames?.[0]?.events || json?.headToHeadGames || []
-  const matches = (Array.isArray(games) ? games : [])
-    .map((g) => {
+  if (!json) {
+    cache.espnMatchH2H.set(key, { ts: now, intel: null })
+    return null
+  }
+
+  // 1. Live Head-to-Head from ESPN `seasonseries` (primary on soccer/all) OR `headToHeadGames` (backup)
+  const matches = []
+  const seriesList = Array.isArray(json.seasonseries) ? json.seasonseries : []
+  const h2hSeries = seriesList.find((s) => /head[- ]?to[- ]?head/i.test(String(s?.type || s?.seriesLabel || ''))) || seriesList[0]
+  if (h2hSeries && Array.isArray(h2hSeries.events)) {
+    for (const ev of h2hSeries.events) {
+      const isCompleted =
+        ev?.status === 'post' ||
+        ev?.statusType?.completed === true ||
+        String(ev?.statusType?.state || '').toLowerCase() === 'post'
+      if (!isCompleted) continue
+      const comps = Array.isArray(ev.competitors) ? ev.competitors : []
+      const hc = comps.find((c) => c.homeAway === 'home') || comps[0]
+      const ac = comps.find((c) => c.homeAway === 'away') || comps[1]
+      const hs = Number(hc?.score?.value ?? hc?.score ?? NaN)
+      const as = Number(ac?.score?.value ?? ac?.score ?? NaN)
+      if (!Number.isFinite(hs) || !Number.isFinite(as)) continue
+      matches.push({
+        status: { finished: true, scoreStr: `${hs}-${as}` },
+        home: { name: hc?.team?.displayName || '' },
+        away: { name: ac?.team?.displayName || '' },
+      })
+    }
+  }
+
+  if (matches.length === 0) {
+    const games = json?.headToHeadGames?.[0]?.events || json?.headToHeadGames || []
+    for (const g of (Array.isArray(games) ? games : [])) {
       const scoreStr = g.score || ''
       const m = String(scoreStr).match(/(\d+)\s*[-:]\s*(\d+)/)
       const hName = g.homeTeam?.displayName || g.competitors?.find?.((c) => c.homeAway === 'home')?.team?.displayName || ''
       const aName = g.awayTeam?.displayName || g.competitors?.find?.((c) => c.homeAway === 'away')?.team?.displayName || ''
       if (m) {
-        return {
+        matches.push({
           status: { finished: true, scoreStr: `${m[1]}-${m[2]}` },
           home: { name: hName },
           away: { name: aName },
-        }
-      }
-      if (g.homeTeamScore != null && g.awayTeamScore != null) {
-        return {
+        })
+      } else if (g.homeTeamScore != null && g.awayTeamScore != null) {
+        matches.push({
           status: { finished: true, scoreStr: `${g.homeTeamScore}-${g.awayTeamScore}` },
           home: { name: hName },
           away: { name: aName },
-        }
+        })
       }
-      return null
-    })
-    .filter(Boolean)
+    }
+  }
 
   const h2h = matches.length > 0 ? parseH2H({ matches }, null, null, homeTeam, awayTeam) : null
-  cache.espnMatchH2H.set(key, { ts: now, h2h })
-  return h2h
+
+  // 2. Live Last-5 Form + Home/Away Venue Splits from ESPN `lastFiveGames` in the SAME single HTTP call!
+  let homeForm = null
+  let awayForm = null
+  const l5List = Array.isArray(json.lastFiveGames) ? json.lastFiveGames : []
+  for (const blk of l5List) {
+    const tName = blk?.team?.displayName || ''
+    if (!homeForm && teamsMatch(homeTeam, tName, blk?.team?.abbreviation || '')) {
+      homeForm = parseEspnLastFiveBlock(blk, true)
+    } else if (!awayForm && teamsMatch(awayTeam, tName, blk?.team?.abbreviation || '')) {
+      awayForm = parseEspnLastFiveBlock(blk, false)
+    }
+  }
+
+  const intel = { h2h, homeForm, awayForm }
+  cache.espnMatchH2H.set(key, { ts: now, intel })
+  return intel
 }
 
 async function getEspnTeamRecentForm(leagueCode, teamId, teamName = '', { opponentName = '' } = {}) {
@@ -1216,18 +1333,28 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
   }
   let espnH2H = null
   if (!skipDetails && (homeLeague?.espnId || awayLeague?.espnId || espnMatch?.espnId)) {
-    const leagueCode = homeLeague?.leagueCode || awayLeague?.leagueCode || espnMatch?.leagueCode || null
+    const leagueCode = homeLeague?.leagueCode || awayLeague?.leagueCode || espnMatch?.leagueCode || 'all'
+    const needEspnSummary = Boolean(espnMatch?.espnId) && ((!matchDetail?.h2h || (matchDetail.h2h.sampleSize || 0) === 0) || !hForm?.homeVenue || !aForm?.awayVenue)
+    const summaryIntel = needEspnSummary
+      ? await getEspnMatchH2H(leagueCode, espnMatch.espnId, homeTeam, awayTeam).catch(() => null)
+      : null
+
+    if (summaryIntel?.homeForm) {
+      hForm = hForm ? { ...hForm, ...summaryIntel.homeForm } : summaryIntel.homeForm
+    }
+    if (summaryIntel?.awayForm) {
+      aForm = aForm ? { ...aForm, ...summaryIntel.awayForm } : summaryIntel.awayForm
+    }
+
     const needHForm = !hForm?.homeVenue && homeLeague?.espnId
     const needAForm = !aForm?.awayVenue && awayLeague?.espnId
-    const needEspnH2H = (!matchDetail?.h2h || (matchDetail.h2h.sampleSize || 0) === 0) && leagueCode && espnMatch?.espnId
-    const [espnHForm, espnAForm, fetchedH2H] = await Promise.all([
+    const [espnHForm, espnAForm] = await Promise.all([
       needHForm ? getEspnTeamRecentForm(homeLeague.leagueCode, homeLeague.espnId, homeTeam, { opponentName: awayTeam }).catch(() => null) : Promise.resolve(null),
       needAForm ? getEspnTeamRecentForm(awayLeague.leagueCode, awayLeague.espnId, awayTeam, { opponentName: homeTeam }).catch(() => null) : Promise.resolve(null),
-      needEspnH2H ? getEspnMatchH2H(leagueCode, espnMatch.espnId, homeTeam, awayTeam).catch(() => null) : Promise.resolve(null),
     ])
     if (espnHForm) hForm = hForm ? { ...hForm, homeVenue: espnHForm.homeVenue, seasonH2H: espnHForm.seasonH2H, concededInCount: espnHForm.concededInCount } : espnHForm
     if (espnAForm) aForm = aForm ? { ...aForm, awayVenue: espnAForm.awayVenue, seasonH2H: espnAForm.seasonH2H, concededInCount: espnAForm.concededInCount } : espnAForm
-    espnH2H = fetchedH2H || espnHForm?.seasonH2H || espnAForm?.seasonH2H || null
+    espnH2H = summaryIntel?.h2h || espnHForm?.seasonH2H || espnAForm?.seasonH2H || null
   }
   const h2h = (matchDetail?.h2h && (matchDetail.h2h.sampleSize || 0) > 0) ? matchDetail.h2h : (espnH2H || matchDetail?.h2h || null)
 
@@ -2371,35 +2498,37 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
 
   for (const ev of eventsList) {
     const fmMatch = findFotMobMatch(ev.homeTeam, ev.awayTeam, fmMatches)
+    const espnMatch = findEspnMatch(ev.homeTeam, ev.awayTeam, espnMatches)
     if (fmMatch) uniqueLeagueIds.add(fmMatch.leagueId)
     if (ev.leagueName) {
       const hasMapping = ESPN_LEAGUE_MAPPINGS.some((m) => m.keywords.some((k) => ev.leagueName.toLowerCase().includes(k)))
       if (hasMapping) uniqueEspnLeagueNames.add(ev.leagueName)
     }
-    matchedPairs.push({ ev, fmMatch })
+    matchedPairs.push({ ev, fmMatch, espnMatch })
   }
 
-  // Pre-warm FotMob + ESPN standings tables concurrently with bounded 3.5s timeout
+  // Pre-warm FotMob + ESPN standings tables concurrently with bounded 3.0s timeout
   await Promise.race([
     Promise.all([
       ...[...uniqueLeagueIds].slice(0, 60).map((lid) => getOptaLeagueData(lid).catch(() => null)),
       ...[...uniqueEspnLeagueNames].slice(0, 24).map((ln) => getEspnStandings(ln).catch(() => [])),
     ]),
-    new Promise((resolve) => setTimeout(resolve, 3500)),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
   ])
 
-  // Pull detailed match insights/injuries/H2H + ESPN Last-5 form for top matched fixtures
-  const batchSize = 12
+  // Pull detailed match insights/H2H + ESPN Last-5 venue form for top matched fixtures (own 5.2s budget!)
+  const batchSize = 14
   const detailedTargets = matchedPairs
     .filter((p) => {
-      if (p.fmMatch) return true
+      if (p.fmMatch || p.espnMatch) return true
       const ln = (p.ev.leagueName || '').toLowerCase()
       return ESPN_LEAGUE_MAPPINGS.some((m) => m.keywords.some((k) => ln.includes(k)))
     })
     .slice(0, Math.min(48, maxDetailedFixtures))
 
+  const detailStartMs = Date.now()
   for (let i = 0; i < detailedTargets.length; i += batchSize) {
-    if (Date.now() - startMs > 4800) break
+    if (Date.now() - detailStartMs > 5200) break
     const chunk = detailedTargets.slice(i, i + batchSize)
     await Promise.race([
       Promise.all(
@@ -2410,7 +2539,7 @@ export async function enrichEventsWithOpta(eventsList = [], daysAhead = 4, maxDe
           } catch {}
         })
       ),
-      new Promise((resolve) => setTimeout(resolve, 2600)),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
     ])
   }
 

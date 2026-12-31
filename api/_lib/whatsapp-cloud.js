@@ -84,20 +84,19 @@ async function handleTodayPicks(waId) {
   await setSession(waId, { step: 'viewed_picks', lastPicks: top, lastCommand: '1' })
 
   const lines = [
-    `*🎯 TODAY'S TOP PICKS* (${picks.length} lines)`,
-    '━━━━━━━━━━━━━━━',
+    `*Today's Top Picks* (${picks.length} live lines)`,
+    '',
   ]
 
   top.forEach((p, idx) => {
     const probText = formatPickProbabilityLabel(p)
     lines.push(
-      `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ *${p.market}* @*${Number(p.odds).toFixed(2)}* · ${probText}`,
+      `*${idx + 1}. ${p.matchLabel}* — ${p.market} *@${Number(p.odds).toFixed(2)}* (${probText})`,
       `   _${p.league} · ${p.kickoff || 'Today'}_`
     )
   })
 
-  lines.push('', 'Reply *B* to book these on SportyBet, or *0* for Menu.')
+  lines.push('', '_Reply *B* to book these on SportyBet, or tell me what odds/sport you want instead._')
   return lines.join('\n')
 }
 

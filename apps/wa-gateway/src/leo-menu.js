@@ -28,6 +28,9 @@ import {
   getDetailedTaskLink,
   isUserFrustrated,
 } from '../../../api/_lib/bot-ux.js'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { computeSlipMetrics, computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipMetricsSummary, formatSlipWinChanceLabel } from '../../../api/_lib/probability-labels.js'
 import {
   appendTurnHistory,
@@ -38,7 +41,53 @@ import {
 } from '../../../api/_lib/bot-brain.js'
 
 const SESSION_TTL_MS = 25 * 60 * 1000
+const IS_TEST_ENV = Boolean(process.env.NODE_TEST_CONTEXT || process.env.VITEST || process.env.NODE_ENV === 'test')
+const SESSION_STORE_PATH =
+  process.env.WA_SESSIONS_FILE || path.join(os.homedir(), '.odds-factory-wa-sessions.json')
+
 const userSessions = new Map()
+
+function loadPersistedSessions() {
+  if (IS_TEST_ENV) return
+  try {
+    if (!fs.existsSync(SESSION_STORE_PATH)) return
+    const raw = fs.readFileSync(SESSION_STORE_PATH, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return
+    const now = Date.now()
+    for (const [jid, sess] of Object.entries(parsed)) {
+      if (sess && typeof sess === 'object' && now - Number(sess.updatedAt || 0) < SESSION_TTL_MS) {
+        userSessions.set(jid, sess)
+      }
+    }
+  } catch {
+    // Non-fatal: start with clean in-memory map
+  }
+}
+
+let flushTimer = null
+function scheduleSessionPersist() {
+  if (IS_TEST_ENV) return
+  if (flushTimer) return
+  flushTimer = setTimeout(() => {
+    flushTimer = null
+    try {
+      const now = Date.now()
+      const snapshot = {}
+      for (const [jid, sess] of userSessions.entries()) {
+        if (sess && now - Number(sess.updatedAt || 0) < SESSION_TTL_MS) {
+          snapshot[jid] = sess
+        }
+      }
+      fs.writeFileSync(SESSION_STORE_PATH, JSON.stringify(snapshot), 'utf8')
+    } catch {
+      // Non-fatal
+    }
+  }, 250)
+  if (typeof flushTimer.unref === 'function') flushTimer.unref()
+}
+
+loadPersistedSessions()
 
 function getSession(jid) {
   const now = Date.now()
@@ -67,6 +116,7 @@ function setSession(jid, patch) {
   const cur = getSession(jid)
   const next = { ...cur, ...patch, updatedAt: Date.now() }
   userSessions.set(jid, next)
+  scheduleSessionPersist()
   return next
 }
 
@@ -88,7 +138,7 @@ async function handleTodayPicks(jid) {
   const data = await fetchTodayPicks('today')
   const picks = data?.picks || []
   if (!data?.success || picks.length === 0) {
-    return '⚠️ No qualifying matches found right now. Reply *0* for Menu.'
+    return 'No qualifying matches popped up right now — try again in a bit or ask for Basketball / Ice Hockey.'
   }
 
   const seen = new Set()
@@ -103,20 +153,19 @@ async function handleTodayPicks(jid) {
   setSession(jid, { step: 'viewed_picks', lastPicks: top, lastCommand: '1' })
 
   const lines = [
-    `*🎯 TODAY'S TOP PICKS* (${picks.length} lines)`,
-    '━━━━━━━━━━━━━━━',
+    `*Today's Top Picks* (${picks.length} live lines)`,
+    '',
   ]
 
   top.forEach((p, idx) => {
     const probText = formatPickProbabilityLabel(p)
     lines.push(
-      `*${idx + 1}. ${p.matchLabel}*`,
-      `   ▸ *${p.market}* @*${Number(p.odds).toFixed(2)}* · ${probText}`,
+      `*${idx + 1}. ${p.matchLabel}* — ${p.market} *@${Number(p.odds).toFixed(2)}* (${probText})`,
       `   _${p.league} · ${p.kickoff || 'Today'}_`
     )
   })
 
-  lines.push('', 'Reply *B* to book these on SportyBet, or *0* for Menu.')
+  lines.push('', '_Reply *B* to book these on SportyBet, or tell me what odds/sport you want instead._')
   return lines.join('\n')
 }
 

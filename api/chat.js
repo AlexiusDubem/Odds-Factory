@@ -49,6 +49,7 @@ import {
   getSportyMarketFamily,
   teamsMatch,
 } from './_lib/opta-engine.js'
+import { isInMidnightWindow } from './_lib/multi-sport-feed.js'
 
 const SB_HEADERS = {
   'Accept': 'application/json, text/plain, */*',
@@ -72,12 +73,11 @@ function teamNameMatchesEvent(queryTeam = '', evHome = '', evAway = '') {
 }
 
 async function fetchLiveSportyEventsDirectory() {
-  const fetchPage = async (pageNum = 1) => {
+  const fetchSportPage = async (sportId, sportKey, marketIdParam, pageNum = 1) => {
     try {
-      const mId = CORE_SPORTYBET_MARKET_IDS.join('%2C')
       const resp = await fetch(
-        `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${mId}&pageSize=100&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
-        { headers: SB_HEADERS, signal: AbortSignal.timeout(9000) }
+        `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=${encodeURIComponent(sportId)}&marketId=${marketIdParam}&pageSize=100&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
+        { headers: SB_HEADERS, signal: AbortSignal.timeout(8500) }
       )
       const txt = await resp.text()
       if (!txt || !txt.trim().startsWith('{')) return { list: [], totalNum: 0 }
@@ -91,7 +91,7 @@ async function fetchLiveSportyEventsDirectory() {
             homeTeam: ev.homeTeamName,
             awayTeam: ev.awayTeamName,
             league: cat && !String(t.name || '').toLowerCase().includes(cat.toLowerCase()) ? `${cat} · ${t.name}` : (t.name || ''),
-            sport: 'football',
+            sport: sportKey,
             estimateStartTime: ev.estimateStartTime,
             markets: ev.markets || [],
           })
@@ -103,14 +103,22 @@ async function fetchLiveSportyEventsDirectory() {
     }
   }
 
-  const p1 = await fetchPage(1)
-  const totalPages = p1.totalNum > 0 ? Math.min(50, Math.max(1, Math.ceil(p1.totalNum / 100))) : 6
-  const allLists = [p1.list]
-  const BATCH_SIZE = 10
+  const fbMkt = CORE_SPORTYBET_MARKET_IDS.join('%2C')
+  const [p1, bb1, bb2, hk1, hk2] = await Promise.all([
+    fetchSportPage('sr:sport:1', 'football', fbMkt, 1),
+    fetchSportPage('sr:sport:2', 'basketball', '219%2C223%2C225%2C227%2C228', 1),
+    fetchSportPage('sr:sport:2', 'basketball', '219%2C223%2C225%2C227%2C228', 2),
+    fetchSportPage('sr:sport:4', 'ice_hockey', '406%2C1%2C10%2C18%2C19%2C20', 1),
+    fetchSportPage('sr:sport:4', 'ice_hockey', '406%2C1%2C10%2C18%2C19%2C20', 2),
+  ])
+
+  const totalPages = p1.totalNum > 0 ? Math.min(20, Math.max(1, Math.ceil(p1.totalNum / 100))) : 5
+  const allLists = [p1.list, bb1.list, bb2.list, hk1.list, hk2.list]
+  const BATCH_SIZE = 6
   for (let startPg = 2; startPg <= totalPages; startPg += BATCH_SIZE) {
     const reqs = []
     for (let pg = startPg; pg < Math.min(totalPages + 1, startPg + BATCH_SIZE); pg++) {
-      reqs.push(fetchPage(pg))
+      reqs.push(fetchSportPage('sr:sport:1', 'football', fbMkt, pg))
     }
     const resList = await Promise.all(reqs)
     for (const r of resList) {
@@ -283,17 +291,17 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
           else if (oLower === 'home' || o.id === '1') score = 95
         }
       } else if (w.includes('handicap') || w.includes('spread') || /[+-]\d+(?:\.\d+)?/.test(wantedText)) {
-        if (mId === '14' || mId === '16' || mLower.includes('handicap')) {
+        if (mId === '14' || mId === '16' || mId === '223' || mLower.includes('handicap')) {
           score = lineNum && (oLower.includes(lineNum) || spec.includes(lineNum)) ? 96 : 86
         }
       } else if (w.includes('over') && lineNum) {
-        if (mId === '18' && spec.includes(lineNum) && oLower.includes('over')) score = 92
+        if ((mId === '18' || mId === '225' || mId === '227' || mId === '228') && spec.includes(lineNum) && oLower.includes('over')) score = 92
       } else if (w.includes('under') && lineNum) {
-        if (mId === '18' && spec.includes(lineNum) && oLower.includes('under')) score = 92
-      } else if (w === '1' || w === 'home' || w.includes('home win') || w.includes('straight win') || w === 'win' || w.includes('match result') || w.includes('1x2') || (hNorm && w.includes(hNorm) && !w.includes('over') && !w.includes('corner'))) {
-        if (mId === '1' && (oLower === 'home' || o.id === '1')) score = 96
+        if ((mId === '18' || mId === '225' || mId === '227' || mId === '228') && spec.includes(lineNum) && oLower.includes('under')) score = 92
+      } else if (w === '1' || w === 'home' || w.includes('home win') || w.includes('straight win') || w.includes('winner') || w.includes('moneyline') || w === 'win' || w.includes('match result') || w.includes('1x2') || (hNorm && w.includes(hNorm) && !w.includes('over') && !w.includes('corner'))) {
+        if ((mId === '1' || mId === '219' || mId === '406') && (oLower === 'home' || o.id === '1' || o.id === '4')) score = 96
       } else if (w === '2' || w === 'away' || w.includes('away win') || (aNorm && w.includes(aNorm) && !w.includes('over') && !w.includes('corner'))) {
-        if (mId === '1' && (oLower === 'away' || o.id === '3')) score = 96
+        if ((mId === '1' || mId === '219' || mId === '406') && (oLower === 'away' || o.id === '3' || o.id === '5')) score = 96
       } else if (w === 'x' || w === 'draw') {
         if (mId === '1' && (oLower === 'draw' || o.id === '2')) score = 96
       }
@@ -943,27 +951,32 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       continue
     }
 
+    const evSport = matchedEv.sport || 'football'
     let prob = null
     let edge = null
     let trapWarning = null
     let rationale = ''
     let optaStats = null
+    let profile = null
 
-    let profile = await buildFixtureOptaProfile(
-      { homeTeam: matchedEv.homeTeam, awayTeam: matchedEv.awayTeam, leagueName: matchedEv.league },
-      [],
-      false,
-      espnMatches
-    ).catch(() => null)
-    if (!profile) {
-      profile = buildMarketDerivedFootballProfile({
-        homeTeam: matchedEv.homeTeam,
-        awayTeam: matchedEv.awayTeam,
-        leagueName: matchedEv.league,
-        eventObj: fullEvData,
-      })
+    if (evSport === 'football') {
+      profile = await buildFixtureOptaProfile(
+        { homeTeam: matchedEv.homeTeam, awayTeam: matchedEv.awayTeam, leagueName: matchedEv.league },
+        [],
+        false,
+        espnMatches
+      ).catch(() => null)
+      if (!profile) {
+        profile = buildMarketDerivedFootballProfile({
+          homeTeam: matchedEv.homeTeam,
+          awayTeam: matchedEv.awayTeam,
+          leagueName: matchedEv.league,
+          eventObj: fullEvData,
+        })
+      }
     }
-    if (profile) {
+
+    if (profile && evSport === 'football') {
       const evalRes = evaluateMarketWithOpta(
         profile,
         matchedLine.marketId,
@@ -1001,17 +1014,20 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
         trapWarning: evalRes.trapWarning,
       }
     } else {
-      const mktPct = matchedLine.odds > 1 ? Math.round((1 / matchedLine.odds) * 100) : null
+      const fairImplied = matchedLine.odds > 1 ? Number(Math.min(0.95, Math.max(0.05, (1 / matchedLine.odds) * 0.95)).toFixed(6)) : null
+      prob = fairImplied
+      const mktPct = fairImplied != null ? Math.round(fairImplied * 100) : null
+      const sportTag = evSport === 'basketball' ? 'Basketball' : evSport === 'ice_hockey' ? 'Ice Hockey' : 'SportyBet'
       rationale = mktPct != null
-        ? `SportyBet line @${matchedLine.odds.toFixed(2)} (~${mktPct}% implied, market-based; not model-rated).`
-        : `SportyBet line @${matchedLine.odds.toFixed(2)} (not rated).`
+        ? `${sportTag} line @${matchedLine.odds.toFixed(2)} (~${mktPct}% implied, market-based; not model-rated).`
+        : `${sportTag} line @${matchedLine.odds.toFixed(2)} (not rated).`
     }
 
     const fam = matchedLine.marketFamily || getSportyMarketFamily(matchedLine.marketId, matchedLine.marketName)
-    const rawOfi = optaStats?.rawOfiProb ?? null
+    const rawOfi = evSport === 'football' ? (optaStats?.rawOfiProb ?? null) : null
     const probabilitySource = rawOfi != null
       ? 'model'
-      : (isUnmodelledMarket({ marketFamily: fam, marketName: matchedLine.marketName, market: matchedLine.label, marketId: matchedLine.marketId }) || matchedLine.odds > 1 ? 'market-based' : 'not rated')
+      : (evSport !== 'football' || isUnmodelledMarket({ sport: evSport, marketFamily: fam, marketName: matchedLine.marketName, market: matchedLine.label, marketId: matchedLine.marketId }) || matchedLine.odds > 1 ? 'market-based' : 'not rated')
     const hasNumProb = typeof prob === 'number' && Number.isFinite(prob) && prob > 0
     const isRisky = Boolean(trapWarning) || (typeof edge === 'number' && edge < -0.04) || (hasNumProb && prob < 0.50) || (matchedLine.odds >= 2.25 && (!hasNumProb || prob < 0.56))
     resolvedPicks.push({
@@ -1021,14 +1037,14 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       homeTeam: matchedEv.homeTeam,
       awayTeam: matchedEv.awayTeam,
       league: matchedEv.league,
-      sport: 'football',
+      sport: evSport,
       kickoff: 'Upcoming',
       estimateStartTime: matchedEv.estimateStartTime || fullEvData.estimateStartTime || null,
       ofiVersion: profile?.ofiProfile?.version || null,
       rawModelProbability: rawOfi,
       marketProbability: matchedLine.odds > 1 ? Number((1 / matchedLine.odds).toFixed(6)) : null,
       probabilitySource,
-      ratingLabel: getPickRatingLabel({ rawModelProbability: rawOfi, probabilitySource, marketFamily: fam, marketId: matchedLine.marketId, probability: hasNumProb ? prob : null }),
+      ratingLabel: getPickRatingLabel({ sport: evSport, rawModelProbability: rawOfi, probabilitySource, marketFamily: fam, marketId: matchedLine.marketId, probability: hasNumProb ? prob : null }),
       market: matchedLine.label,
       marketName: matchedLine.marketName,
       marketFamily: fam,
@@ -1037,8 +1053,8 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       specifier: matchedLine.specifier,
       odds: matchedLine.odds,
       probability: hasNumProb ? prob : null,
-      edge,
-      ev: hasNumProb ? Number((prob * matchedLine.odds - 1).toFixed(3)) : null,
+      edge: evSport === 'football' ? edge : null,
+      ev: evSport === 'football' && hasNumProb && rawOfi != null ? Number((prob * matchedLine.odds - 1).toFixed(3)) : null,
       confidenceScore: hasNumProb ? Math.round(prob * 100) : null,
       confidenceTier: hasNumProb ? (prob >= 0.72 ? 1 : prob >= 0.55 ? 2 : 3) : 3,
       optaStats,
@@ -1162,14 +1178,25 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
     }
   }
 
-  // 1b. If swapping legs, fetch fresh non-duplicate replacement(s)
+  // 1b. If swapping legs, fetch fresh non-duplicate replacement(s) in the SAME sport(s) & window!
   if (intent.editAction === 'swap' && swappedOutCount > 0) {
     const existingIds = new Set(baseLegs.map((l) => String(l.eventId || '')))
+    const inferredSports = [...new Set(baseLegs.map((l) => String(l.sport || 'football').toLowerCase()).filter(Boolean))]
+    const swapSports = inferredSports.length > 0 ? inferredSports : ['football']
+    const swapSportKey = swapSports.length >= 3 ? 'all' : swapSports.length === 1 ? swapSports[0] : 'mixed'
+    const nowMs = Date.now()
+    const timedLegs = baseLegs.filter((l) => typeof l.estimateStartTime === 'number' && l.estimateStartTime > 0)
+    const slipIsMidnight =
+      (timedLegs.length > 0 && timedLegs.every((l) => isInMidnightWindow(l.estimateStartTime, nowMs))) ||
+      (timedLegs.length === 0 && baseLegs.every((l) => /^0[0-9]:\d{2}\s*WAT$/i.test(String(l.kickoff || ''))))
+
     const replacementRes = await runBuildTicket(
       {
         mode: 'build_ticket',
+        sport: swapSportKey,
+        sports: swapSports,
         numGames: Math.max(2, swappedOutCount + 2),
-        duration: 'today_tomorrow',
+        duration: slipIsMidnight ? 'midnight' : (intent.duration || 'today_tomorrow'),
         markets: Array.isArray(intent.markets) && intent.markets[0] !== 'ALL' ? intent.markets : ['ALL'],
         strictMarketIds: intent.strictMarketIds || [],
         strictMarketsOnly: Boolean(intent.exactMarketPhrase) || (Array.isArray(intent.markets) && intent.markets[0] !== 'ALL'),
@@ -1377,37 +1404,41 @@ export default async function handler(req, res, deps = {}) {
       (heurIntent.targetOdds !== null ||
         (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') ||
         (Array.isArray(heurIntent.excludedMarkets) && heurIntent.excludedMarkets.length > 0))
+    const isUnambiguousQa = heurIntent.mode === 'qa' && Boolean(heurIntent.conversationalQa)
 
-    // Use AI intent parser ONLY when deterministic intent is ambiguous (always PII-stripped)
-    const aiIntent = isUnambiguousBuild
+    // Use AI intent parser ONLY when deterministic intent is genuinely ambiguous (always PII-stripped)
+    const aiIntent = isUnambiguousBuild || isUnambiguousQa
       ? null
       : await geminiImpl({
-          prompt: `You are the smart natural-language intent parser for Odds Factory (pure Football intelligence).
+          prompt: `You are the smart natural-language intent parser for Odds Factory (Football, Basketball & Ice Hockey intelligence).
 Understand casual human phrasing, slang, typos, and multi-market requests — never take phrasing overly literally.
+CRITICAL: If the user is just chatting, asking for your opinion, reacting to a past slip, or asking a general question (e.g. "yo bro what do you think about high odds midnight games?", "haha I lost my slip"), ALWAYS classify as "qa" — NEVER force "build_ticket"!
 NEVER invent or treat a sentence (e.g. "Both team to recieve a card I need 20 odd") as team names in parse_slip.
 Examples:
+- "yo bro what do you think about betting high odds midnight games?" -> mode:"qa"
 - "book 100 odds with markets options, over goals, 1 X2, double chance and etc" -> mode:"build_ticket", targetOdds:100, markets:["goals","match_result","double_chance"], strictMarketsOnly:false
+- "200 odds basketball and ice hockey midnight games with overs, unders and individual overs" -> mode:"build_ticket", targetOdds:200, duration:"midnight", markets:["goals","team_goals"], strictMarketsOnly:false
 - "Both team to recieve a card I need 20 odd" -> mode:"build_ticket", targetOdds:20, markets:["cards"], exactMarketPhrase:"Both Teams to Receive a Card", strictMarketsOnly:true
 - "only 1*2" or "1x2 only" -> mode:"build_ticket", markets:["match_result"], strictMarketIds:["1"], strictMarketsOnly:true
 - "safe 5 odds" -> mode:"build_ticket", targetOdds:5, riskProfile:"safe", markets:["ALL"], strictMarketsOnly:false
 
 Classify the user's latest message into ONE of 3 modes:
-1. "parse_slip": ONLY if the user pasted specific football club names and markets (to audit or book). Extract "legs": [{ "homeTeam": "...", "awayTeam": "...", "wantedMarket": "..." }]. Never put sentences or market phrases into homeTeam/awayTeam.
-2. "build_ticket": The user wants Odds Factory to build/book/adjust picks.
+1. "parse_slip": ONLY if the user pasted specific team names (Football, Basketball, or Ice Hockey) and markets (to audit or book). Extract "legs": [{ "homeTeam": "...", "awayTeam": "...", "wantedMarket": "..." }]. Never put sentences or market phrases into homeTeam/awayTeam.
+2. "build_ticket": ONLY when the user is actively asking Odds Factory to build/book/generate a slip or picks right now.
    CRITICAL: Only set strictMarketsOnly=true when the user clearly says "only", "just", "strictly", or names ONE single exact market without "etc/options/mixed". If they list multiple markets or say "etc/options/mixed", include ALL named markets and set strictMarketsOnly=false!
    Extract:
    - targetOdds (number|null — expand shorthand: "2k" = 2000, "1.5k" = 1500, "500 odds" = 500, "10x" = 10, "book 100" = 100)
    - numGames (number|null)
-   - duration ("today"|"today_tomorrow"|"weekend"|"3days"|"1week")
-   - markets (array from ["ALL","match_result","early_payout","double_chance","goals","btts","dnb","handicap","corners","halves","team_goals","cards","shots","combos","specials"] — ALL SportyBet football markets are supported!)
+   - duration ("today"|"today_tomorrow"|"midnight"|"weekend"|"3days"|"1week")
+   - markets (array from ["ALL","match_result","early_payout","double_chance","goals","btts","dnb","handicap","corners","halves","team_goals","cards","shots","combos","specials"])
    - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2 straight win only; ["10"] ONLY if strictly Double Chance only; ["60"] ONLY if strictly 1H 1X2 only; ["166"] ONLY if strictly full-match Corners only; ["177"] ONLY if strictly 1H Corners only; ["29"] ONLY if strictly BTTS/GG only; ["11"] ONLY if strictly Draw No Bet only; ["136","137"] ONLY if strictly Cards/Bookings only; else [])
    - strictMarketsOnly (boolean)
-   - leagueFilters (array of lowercase country/league names if user asked for specific league(s), e.g. ["turkey", "super lig"] for "Turkish League", ["england", "premier league"] for "EPL", ["saudi"] for "Saudi League"; [] if no specific league requested)
+   - leagueFilters (array of lowercase country/league names if user asked for specific league(s), else [])
    - teamFilters (array of lowercase team names if user asked for specific team(s) in a build request, else [])
    - top10Only (boolean — true ONLY if user specifically requests Top 10 / major leagues)
    - exactMarketPhrase (e.g. "Over 1.5" or "Both Teams to Receive a Card" ONLY if user asked for an exact line/market, else "")
    - riskProfile ("safe"|"balanced"|"booming")
-3. "qa": User asks a question or explanation.
+3. "qa": User is chatting, reacting, asking for opinions, or asking a question.
 
 Recent conversation context:
 ${sanitizedHistory || 'None'}

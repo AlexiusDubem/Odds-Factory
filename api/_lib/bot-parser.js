@@ -767,17 +767,38 @@ export function parseBotIntent(message = '', options = {}) {
     }
   }
 
-  // 5. Build-ticket detection
-  const isQuestion = /^(why|what|how|explain|is\s+|can\s+you\s+explain|should\s+i|do\s+you\s+support)/i.test(lower)
+  // 5. Build-ticket vs conversational QA detection
+  // Prevent casual banter or opinion questions (e.g. "yo bro, what do you think about betting high odds midnight games?")
+  // from hijacking into build_ticket when the user is just talking!
+  const hasExplicitBuildVerb =
+    /\b(give\s+me|build(?:\s+me)?|generate(?:\s+me)?|create(?:\s+me)?|book(?:\s+me)?|drop(?:\s+me)?|send(?:\s+me)?|make(?:\s+me|\s+it)?|i\s+need|i\s+want|get\s+me|find\s+me)\b/i.test(lower)
+  const isQuestionOrBanter =
+    /\b(what\s+do\s+you\s+think|what\s+are\s+your\s+thoughts|do\s+you\s+think|should\s+i|would\s+you|how\s+does|how\s+do|why\s+did|why\s+do|why\s+is|explain|tell\s+me\s+about|do\s+you\s+support|do\s+you\s+cover|do\s+you\s+do|how\s+are\s+you)\b/i.test(lower) ||
+    /^(why|what|how|explain|is\s+|are\s+|can\s+you\s+explain|should\s+i|do\s+you)\b/i.test(lower) ||
+    (lower.endsWith('?') && !hasExplicitBuildVerb && parsedTargetOdds === null)
+  const isCasualReaction =
+    !hasExplicitBuildVerb &&
+    parsedTargetOdds === null &&
+    !gamesMatch &&
+    /\b(haha|lol|lmao|bro|mate|buddy|honestly|yesterday|last\s+night|lost\s+my|won\s+my|crazy|wild|insane|thanks|thank\s+you|nice\s+one|appreciate|cheers)\b/i.test(lower)
+
+  const hasBuildNoun =
+    /\b(acca|accumulator|ticket|slip|odds?|picks?|games?|matches?|legs?|rollover|banker|midnight|overnight|safe|booming|sure)\b/i.test(lower)
+  const isStandaloneBuildPhrase =
+    /^(rollover|safe\s+banker|banker|midnight\s+games?|overnight\s+games?|today'?s?\s+picks?|sure\s+picks?|acca|accumulator|booming\s+odds?|only\s+\S+)\b/i.test(lower)
+
   const isAskForSlip =
-    !isQuestion &&
+    !(isQuestionOrBanter && !hasExplicitBuildVerb && parsedTargetOdds === null) &&
+    !isCasualReaction &&
     (parsedTargetOdds !== null ||
-      /\b(give me|build|generate|create|find|drop|book|boom|booming|acca|ticket|slip|odds?|picks|sure|make it|rollover|i need|i want)\b/i.test(lower) ||
-      (markets[0] !== 'ALL' && Boolean(gamesMatch)))
+      (hasExplicitBuildVerb && (hasBuildNoun || markets[0] !== 'ALL' || leagueFilters.length > 0)) ||
+      isStandaloneBuildPhrase ||
+      (markets[0] !== 'ALL' && (Boolean(gamesMatch) || /\b(today|tomorrow|midnight|overnight|weekend|games?|picks?|slip|ticket|only|strictly)\b/i.test(lower))))
 
   if (!isAskForSlip) {
     return {
       mode: 'qa',
+      conversationalQa: Boolean(isQuestionOrBanter || isCasualReaction),
       sport: sportInfo.sport,
       sports: sportInfo.sports,
       sportLabel: sportInfo.label,

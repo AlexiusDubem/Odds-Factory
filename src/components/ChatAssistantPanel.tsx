@@ -113,19 +113,19 @@ interface Props {
 
 const STARTER_PROMPTS: Array<{ label: string; icon: SemanticIconName; text: string }> = [
   {
-    label: '100x Over 1.5',
+    label: 'Midnight NBA & NHL',
     icon: 'flame',
-    text: 'Build a 100 odds Over 1.5 analytical slip for today',
+    text: 'Give me 50 odds basketball and ice hockey midnight games with overs, unders and individual overs',
   },
   {
-    label: '2k Weekend Acca',
-    icon: 'lightning',
-    text: 'Build a 2k odds accumulator for the weekend',
-  },
-  {
-    label: '10 odds Safe',
+    label: '10 odds Safe Football',
     icon: 'shield_check',
-    text: 'Give me 10 odds safe Double Chance and 1UP football games today',
+    text: 'Give me 10 odds safe Double Chance and Over 1.5 football games today',
+  },
+  {
+    label: '100x Balanced Acca',
+    icon: 'lightning',
+    text: 'Build a 100 odds balanced football slip for today, no handicap',
   },
   {
     label: '5 odds 1X2',
@@ -143,7 +143,7 @@ const WELCOME_MSG: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   text:
-    'Ask for any slip (e.g. "5 odds safe today", "10 odds corners & 1X2") or paste matches / a booking code to audit.',
+    'Ask me anything or build a Football, Basketball, or Ice Hockey slip (including strict 00:00–09:30 WAT midnight games) — or paste a SportyBet code to audit.',
 }
 
 export function ChatAssistantPanel({ onSendToAudit }: Props) {

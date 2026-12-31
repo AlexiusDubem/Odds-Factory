@@ -40,6 +40,19 @@ export default defineConfig({
       }
     })
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-firebase', test: /node_modules\/(@?firebase)/ },
+            { name: 'vendor-react', test: /node_modules\/(react|react-dom|scheduler)/ },
+            { name: 'vendor-icons', test: /node_modules\/(lucide-react)/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: true,
     proxy: {
@@ -53,13 +66,7 @@ export default defineConfig({
           'Referer': 'https://www.sportybet.com/ng/',
         },
       },
-      // Proxies SportMonks API calls to bypass CORS
-      '/api/sportmonks': {
-        target: 'https://api.sportmonks.com',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/sportmonks/, ''),
-      },
-      // Proxies booking requests to the local Playwright server (booking-server.mjs)
+      // Proxies booking requests to local dev server
       '/api/local': {
         target: 'http://localhost:3001',
         changeOrigin: true,

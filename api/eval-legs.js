@@ -222,19 +222,38 @@ export default async function handler(req, res) {
   }
 
   try {
-    const footballJobs = legs.map((l) => {
-      const parts = (l.matchLabel || '').split(' vs ')
-      return {
-        eventId: l.id,
-        homeTeam: l.homeTeam || parts[0]?.trim() || '',
-        awayTeam: l.awayTeam || parts[1]?.trim() || '',
-        leagueName: l.league || 'Football',
-      }
-    })
+    const detectLegSport = (l) => {
+      const explicit = String(l?.sport || '').toLowerCase().trim()
+      if (explicit === 'basketball' || explicit === 'ice_hockey' || explicit === 'football') return explicit
+      const mId = String(l?.rawSelection?.marketId || l?.marketId || '')
+      if (['219', '223', '225', '227', '228'].includes(mId)) return 'basketball'
+      if (mId === '406') return 'ice_hockey'
+      const txt = `${l?.league || ''} ${l?.market || ''} ${l?.marketName || ''}`.toLowerCase()
+      if (/\b(nba|ncaab|euroleague|nbl|kbl|basketball|points\s*\(incl\.?\s*ot\))\b/.test(txt)) return 'basketball'
+      if (/\b(nhl|khl|ahl|ohl|whl|iihf|ice\s+hockey|hockey|incl\.?\s*ot\s*&\s*so)\b/.test(txt)) return 'ice_hockey'
+      return 'football'
+    }
+
+    const legSportMap = new Map()
+    for (const l of legs) {
+      legSportMap.set(l.id, detectLegSport(l))
+    }
+
+    const footballJobs = legs
+      .filter((l) => legSportMap.get(l.id) === 'football')
+      .map((l) => {
+        const parts = (l.matchLabel || '').split(' vs ')
+        return {
+          eventId: l.id,
+          homeTeam: l.homeTeam || parts[0]?.trim() || '',
+          awayTeam: l.awayTeam || parts[1]?.trim() || '',
+          leagueName: l.league || 'Football',
+        }
+      })
 
     const [optaMap, newsMap] = await Promise.all([
       footballJobs.length > 0 ? enrichEventsWithOpta(footballJobs, 5, footballJobs.length) : new Map(),
-      batchAnalyzeWithOFIAndScraper(footballJobs, { maxFixtures: Math.min(12, footballJobs.length), timeoutMs: 2600 }).catch(() => new Map()),
+      footballJobs.length > 0 ? batchAnalyzeWithOFIAndScraper(footballJobs, { maxFixtures: Math.min(12, footballJobs.length), timeoutMs: 2600 }).catch(() => new Map()) : new Map(),
     ])
 
     // Before returning NO_DATA on missing table legs, enrich via OFI historical club priors + HTML Web Scraper
@@ -308,6 +327,37 @@ export default async function handler(req, res) {
       const parts = (l.matchLabel || '').split(' vs ')
       const home = l.homeTeam || parts[0]?.trim() || 'Home'
       const away = l.awayTeam || parts[1]?.trim() || 'Away'
+      const legSport = legSportMap.get(l.id) || 'football'
+
+      if (legSport === 'basketball' || legSport === 'ice_hockey') {
+        const sportLabel = legSport === 'basketball' ? 'Basketball' : 'Ice Hockey'
+        const impliedProb = typeof l.marketProbability === 'number' && Number.isFinite(l.marketProbability)
+          ? l.marketProbability
+          : (odds > 1 ? Number(Math.min(0.95, Math.max(0.05, (1 / odds) * 0.95)).toFixed(3)) : null)
+        const impliedPct = impliedProb !== null ? Math.round(impliedProb * 100) : null
+        const isHighVariance = odds >= 2.35 || (impliedProb !== null && impliedProb < 0.42)
+        return {
+          legId: l.id,
+          hasOptaData: false,
+          sportAudited: sportLabel,
+          status: isHighVariance ? 'RISKY' : 'VERIFIED',
+          trueProbability: impliedProb,
+          rawModelProbability: null,
+          marketProbability: impliedProb,
+          probabilitySource: 'market-based',
+          ratingLabel: 'market-based',
+          ofiVersion: null,
+          ev: null,
+          edge: null,
+          volatility: odds >= 2.35 ? 0.72 : odds >= 1.75 ? 0.48 : 0.28,
+          shouldDrop: isHighVariance,
+          suggestedAlternative: null,
+          closestSwap: null,
+          rationale: impliedPct !== null
+            ? `${sportLabel} market-based line (${l.market || 'selection'} @${odds.toFixed(2)}, ~${impliedPct}% implied; no ML rating).`
+            : `${sportLabel} market-based line (${l.market || 'selection'} @${odds.toFixed(2)}; no ML rating).`,
+        }
+      }
 
       const opta = optaMap.get(l.id)
       const webCtx = webScrapeMap.get(l.id) || null

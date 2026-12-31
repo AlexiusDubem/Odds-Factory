@@ -18,7 +18,7 @@ export function buildMainMenuText(name = '') {
   const greeting = cleanName ? `Welcome to Odds Factory, ${cleanName} 👋` : 'Welcome to Odds Factory 👋'
   return [
     greeting,
-    'Your football slip assistant.',
+    'Your Football, Basketball & Ice Hockey slip assistant.',
     '',
     "1. Today's Picks",
     '2. Build a Slip',
@@ -39,7 +39,7 @@ export function buildTelegramMenuHtml(name = '') {
   const greeting = cleanName ? `Welcome to Odds Factory, ${cleanName} 👋` : 'Welcome to Odds Factory 👋'
   return [
     `<b>${greeting}</b>`,
-    'Your football slip assistant.',
+    'Your Football, Basketball &amp; Ice Hockey slip assistant.',
     '',
     "1. Today's Picks",
     '2. Build a Slip',

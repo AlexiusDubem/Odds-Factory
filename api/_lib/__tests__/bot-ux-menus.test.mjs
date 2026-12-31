@@ -24,7 +24,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 test('5-option menu matches exact spec on WhatsApp gateway, WhatsApp Cloud, and Telegram', async () => {
   const expectedMenu = [
     'Welcome to Odds Factory, Alex 👋',
-    'Your football slip assistant.',
+    'Your Football, Basketball & Ice Hockey slip assistant.',
     '',
     "1. Today's Picks",
     '2. Build a Slip',

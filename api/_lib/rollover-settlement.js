@@ -795,28 +795,30 @@ export function evaluateLegAgainstResult(leg, matchRes) {
       : { status: 'lost', reason: `${scoreStr} — at least one side failed to score (GG missed).` }
   }
 
-  // 11) Team Goals Over/Under (supports half, whole=void, quarter=half_won/half_lost)
-  if (mId === '19' || mId === '20' || ((mentionsHome || mentionsAway) && (marketOnly.includes('over') || marketOnly.includes('under')) && !mentionsAway !== !mentionsHome)) {
+  // 11) Team Goals / Team Points Over/Under (supports half, whole=void, quarter=half_won/half_lost)
+  if (mId === '19' || mId === '20' || mId === '227' || mId === '228' || ((mentionsHome || mentionsAway) && (marketOnly.includes('over') || marketOnly.includes('under')) && !mentionsAway !== !mentionsHome)) {
     const lm = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
     if (lm) {
       const dir = lm[1]
       const line = parseFloat(lm[2])
-      const isHomeTeam = mId === '19' || (mentionsHome && !mentionsAway)
-      const teamGoals = isHomeTeam ? h : a
+      const isHomeTeam = mId === '19' || mId === '227' || (mentionsHome && !mentionsAway)
+      const teamScore = isHomeTeam ? h : a
       const teamLabel = isHomeTeam ? home : away
-      const status = settleOverUnderLine(teamGoals, line, dir)
-      return { status, reason: formatLineSettlementReason(`${teamLabel} goals`, teamGoals, dir, line, status, scoreStr) }
+      const unitLabel = mId === '227' || mId === '228' || marketOnly.includes('point') ? 'points' : 'goals'
+      const status = settleOverUnderLine(teamScore, line, dir)
+      return { status, reason: formatLineSettlementReason(`${teamLabel} ${unitLabel}`, teamScore, dir, line, status, scoreStr) }
     }
   }
 
-  // 12) Full-Time Match Over/Under Goals (supports half, whole=void, quarter=half_won/half_lost)
-  if (mId === '18' || marketOnly.includes('over') || marketOnly.includes('under')) {
+  // 12) Full-Time Match Over/Under Goals or Points (supports half, whole=void, quarter=half_won/half_lost)
+  if (mId === '18' || mId === '225' || marketOnly.includes('over') || marketOnly.includes('under')) {
     const lm = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
     if (lm) {
       const dir = lm[1]
       const line = parseFloat(lm[2])
+      const unitLabel = mId === '225' || marketOnly.includes('point') ? 'Total points' : 'Total goals'
       const status = settleOverUnderLine(total, line, dir)
-      return { status, reason: formatLineSettlementReason('Total goals', total, dir, line, status, scoreStr) }
+      return { status, reason: formatLineSettlementReason(unitLabel, total, dir, line, status, scoreStr) }
     }
   }
 
@@ -863,9 +865,11 @@ export function evaluateLegAgainstResult(leg, matchRes) {
     }
   }
 
-  // 14) Straight Win / 1X2
+  // 14) Straight Win / 1X2 / Basketball & Ice Hockey Winner (incl. OT/SO)
   if (
     mId === '1' ||
+    mId === '219' ||
+    mId === '406' ||
     mText.includes('1x2') ||
     mText.includes('straight win') ||
     mText.includes('winner')
@@ -917,14 +921,39 @@ export async function verifyRolloverLegsResults(legs = [], issuedDate = null) {
   }
   const dates = [...dateSet]
 
-  const [soccerBoards, sbResults] = await Promise.all([
-    Promise.all(dates.map((d) => fetchEspnBoard('soccer/all', d))).then((a) => a.flat()),
+  const detectSettlementSport = (l) => {
+    const s = String(l?.sport || '').toLowerCase()
+    if (s === 'basketball' || s === 'ice_hockey' || s === 'football') return s
+    const mId = String(l?.marketId || l?.rawSelection?.marketId || '')
+    if (['219', '223', '225', '227', '228'].includes(mId)) return 'basketball'
+    if (mId === '406') return 'ice_hockey'
+    const txt = `${l?.league || ''} ${l?.market || ''}`.toLowerCase()
+    if (/\b(nba|ncaa|basketball|points\s*\(incl\.?\s*ot\))\b/.test(txt)) return 'basketball'
+    if (/\b(nhl|hockey|iihf|incl\.?\s*ot\s*&\s*so)\b/.test(txt)) return 'ice_hockey'
+    return 'football'
+  }
+
+  const legSports = legs.map(detectSettlementSport)
+  const needFootball = legSports.includes('football')
+  const needBasketball = legSports.includes('basketball')
+  const needHockey = legSports.includes('ice_hockey')
+
+  const [soccerBoards, basketballBoards, hockeyBoards, sbResults] = await Promise.all([
+    needFootball ? Promise.all(dates.map((d) => fetchEspnBoard('soccer/all', d))).then((a) => a.flat()) : Promise.resolve([]),
+    needBasketball
+      ? Promise.all([
+          ...dates.map((d) => fetchEspnBoard('basketball/nba', d)),
+          ...dates.map((d) => fetchEspnBoard('basketball/mens-college-basketball', d)),
+        ]).then((a) => a.flat())
+      : Promise.resolve([]),
+    needHockey ? Promise.all(dates.map((d) => fetchEspnBoard('hockey/nhl', d))).then((a) => a.flat()) : Promise.resolve([]),
     Promise.all(legs.map((l) => fetchSportyBetEventResult(l.eventId))),
   ])
 
   const results = legs.map((leg, i) => {
     const sb = sbResults[i]
-    const pool = soccerBoards
+    const sp = legSports[i]
+    const pool = sp === 'basketball' ? basketballBoards : sp === 'ice_hockey' ? hockeyBoards : soccerBoards
 
     let bestEspn = null
     let bestScore = 0

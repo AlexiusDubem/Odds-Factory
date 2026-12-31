@@ -92,6 +92,12 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '60100', // 1X2 - 2UP
   '60200', // 1X2 - 1UP
   '800833', // GG or Over 2.5 Goals
+  '219',   // Basketball Winner (incl. OT)
+  '223',   // Basketball Handicap (incl. OT)
+  '225',   // Basketball Over/Under Points (incl. OT)
+  '227',   // Basketball Home Team Total Points
+  '228',   // Basketball Away Team Total Points
+  '406',   // Ice Hockey Winner (incl. OT & SO)
   '900393', // Shots on Target O/U
   '900394', // Shots O/U
   '900546', // Home SOT O/U
@@ -104,6 +110,7 @@ export const ALLOWED_MARKET_ID_LIST = [
   1, 10, 11, 14, 16, 18, 19, 20, 29, 30, 31, 32, 33, 34, 35, 36, 37,
   50, 51, 56, 57, 58, 60, 63, 68, 69, 70, 75, 76, 77, 78, 79,
   83, 85, 90, 91, 92, 95, 96, 97, 136, 137, 166, 177,
+  219, 223, 225, 227, 228, 406,
   540, 541, 542, 543, 544, 545, 546, 547,
   854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865,
   1179, 60000, 60100, 60200, 800833,
@@ -211,7 +218,8 @@ export function isAllowedSportyMarketId(marketId?: string | number | null): bool
 }
 
 /**
- * Checks whether a football market is permitted (rejects only non-football markets like moneyline/points/sets).
+ * Checks whether a market belongs to our 3 supported sports (Football, Basketball, Ice Hockey).
+ * Rejects unsupported sports markets (tennis sets/games, cricket wickets, NFL touchdowns).
  */
 export function isAllowedMarket(
   marketName: string = '',
@@ -220,7 +228,7 @@ export function isAllowedMarket(
   selectionText?: string | null
 ): boolean {
   const m = `${marketName || ''} ${selectionText || ''}`.toLowerCase().trim()
-  if (m.includes('total points') || m.includes('total games') || m.includes('moneyline')) {
+  if (m.includes('total games') || m.includes('sets betting') || m.includes('wickets') || m.includes('touchdown')) {
     return false
   }
   const fam = (marketFamily || '').toLowerCase().trim()
