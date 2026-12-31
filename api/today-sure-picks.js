@@ -24,6 +24,12 @@ import {
   EXPANDED_SCAN_MARKET_IDS,
   ALLOWED_MARKET_FAMILY_LABELS,
 } from './_lib/allowed-markets.js'
+import {
+  createMarketAuditCollector,
+  recordAvailableOutcome,
+  recordQualifiedPick,
+  summarizeMarketAudit,
+} from './_lib/market-audit.js'
 
 export const config = { maxDuration: 60 }
 
@@ -469,8 +475,9 @@ export default async function handler(req, res) {
     }
 
     const scoreJobs = async (jobs) => {
+      const auditCollector = createMarketAuditCollector()
       if (jobs.length === 0) {
-        return { extractedPicks: [], verifiedCompCounts: new Map(), dynamicMarketMap: new Map(), verifiedCount: 0, skippedNoDataFixtures: 0 }
+        return { extractedPicks: [], verifiedCompCounts: new Map(), dynamicMarketMap: new Map(), verifiedCount: 0, skippedNoDataFixtures: 0, auditCollector }
       }
       const daysAhead = Math.min(5, Math.max(2, Math.ceil(effectiveMaxHours / 24)))
       const optaMap = await enrichEventsWithOpta(jobs, daysAhead, 48)
@@ -589,6 +596,7 @@ export default async function handler(req, res) {
 
           for (const o of (m.outcomes || [])) {
             const odds = parseFloat(o.odds)
+            recordAvailableOutcome(auditCollector, { marketId: mId, marketName: mDesc, odds })
             const scored = scoreSportyOutcomeWithOpta(
               mId,
               mDesc,
@@ -604,6 +612,7 @@ export default async function handler(req, res) {
             )
             if (!scored) continue
 
+            recordQualifiedPick(auditCollector, scored)
             matchHadQualifiedPick = true
 
             const fam = scored.marketFamily
@@ -667,7 +676,7 @@ export default async function handler(req, res) {
         }
       }
 
-      return { extractedPicks, verifiedCompCounts, dynamicMarketMap, verifiedCount, skippedNoDataFixtures }
+      return { extractedPicks, verifiedCompCounts, dynamicMarketMap, verifiedCount, skippedNoDataFixtures, auditCollector }
     }
 
     let result = await scoreJobs(validEventJobs)
@@ -688,6 +697,7 @@ export default async function handler(req, res) {
     )
 
     const discoveredMarkets = rebuildDiscoveredMarkets(rankedPicks)
+    const marketAudit = summarizeMarketAudit(result.auditCollector, rankedPicks)
 
     const payload = {
       success: true,
@@ -703,6 +713,7 @@ export default async function handler(req, res) {
       competitionsCount: discoveredCompetitions.length,
       competitions: discoveredCompetitions,
       discoveredMarkets,
+      marketAudit,
       fetchedAt: new Date().toISOString(),
       picks: rankedPicks,
     }
