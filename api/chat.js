@@ -368,12 +368,27 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   let allPicks = await fetchSlate(effectiveDuration)
 
   const wantedMarkets = Array.isArray(intent.markets) && intent.markets.length > 0 ? intent.markets : ['ALL']
+  const excludedMarkets = new Set((Array.isArray(intent.excludedMarkets) ? intent.excludedMarkets : []).map((m) => String(m || '').toLowerCase()))
+  const excludedBalanceGroups = new Set((Array.isArray(intent.excludedBalanceGroups) ? intent.excludedBalanceGroups : []).map((g) => String(g || '').toLowerCase()))
   const strictIds = Array.isArray(intent.strictMarketIds) ? intent.strictMarketIds.map(String) : []
   const strictOnly = Boolean(intent.strictMarketsOnly) || strictIds.length > 0
   const exactPhrase = String(intent.exactMarketPhrase || '').toLowerCase().trim()
   const rawTargetOdds = intent.targetOdds || parseTargetOddsFromText(userMessage)
   const targetOdds = rawTargetOdds ? Math.max(1.5, Math.min(10000, Number(rawTargetOdds))) : null
   const targetLegs = intent.numGames ? Math.max(2, Math.min(35, Number(intent.numGames))) : null
+
+  const isPickExcluded = (p) => {
+    if (excludedMarkets.size === 0 && excludedBalanceGroups.size === 0) return false
+    const fam = String(p?.marketFamily || '').toLowerCase()
+    const mLow = `${p?.marketName || ''} ${p?.market || ''}`.toLowerCase()
+    const grp = getBalanceGroup(p)
+    if (excludedBalanceGroups.has(grp)) return true
+    if (excludedMarkets.has(fam)) return true
+    if (excludedMarkets.has('handicap') && /\b(handicap|asian\s+handicap|hcp)\b/.test(mLow)) return true
+    if (excludedMarkets.has('clean_sheet') && mLow.includes('clean sheet')) return true
+    if (excludedMarkets.has('halves') && (grp === 'first_half' || grp === 'second_half')) return true
+    return false
+  }
 
   const wantsMicroOdds =
     exactPhrase.includes('0.5') ||
@@ -436,6 +451,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   const groupEligibleByEvent = (sourcePicks, floorOdds, enforceStrict = strictOnly) => {
     const matches = sourcePicks.filter((p) => {
+      if (isPickExcluded(p)) return false
       if (intent.top10Only && !p.isTop10League && !isTopCompetitionName(p.league)) return false
       if (leagueFilters.length > 0 && !pickMatchesLeagueFilters(p, leagueFilters)) return false
       if (teamFilters.length > 0) {
@@ -587,7 +603,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       })
     )
     for (const item of fetchedFull) {
-      if (item) byEvent.set(item.eventId, [item])
+      if (item && !isPickExcluded(item)) byEvent.set(item.eventId, [item])
     }
   }
 
@@ -1056,6 +1072,22 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
     const hasSpecificTarget = intent.targetLegIndex !== null || Boolean(intent.targetTeam)
     if (hasSpecificTarget) {
       workingLegs = baseLegs.filter((leg, idx) => !matchesTargetLeg(leg, idx, baseLegs.length))
+    } else if (
+      (Array.isArray(intent.excludedMarkets) && intent.excludedMarkets.length > 0) ||
+      (Array.isArray(intent.excludedBalanceGroups) && intent.excludedBalanceGroups.length > 0)
+    ) {
+      const exM = new Set((intent.excludedMarkets || []).map((m) => String(m).toLowerCase()))
+      const exG = new Set((intent.excludedBalanceGroups || []).map((g) => String(g).toLowerCase()))
+      workingLegs = baseLegs.filter((leg) => {
+        const fam = String(leg?.marketFamily || '').toLowerCase()
+        const mLow = `${leg?.marketName || ''} ${leg?.market || ''}`.toLowerCase()
+        const grp = getBalanceGroup(leg)
+        if (exG.has(grp)) return false
+        if (exM.has(fam)) return false
+        if (exM.has('handicap') && /\b(handicap|asian\s+handicap|hcp)\b/.test(mLow)) return false
+        if (exM.has('clean_sheet') && mLow.includes('clean sheet')) return false
+        return true
+      })
     }
   } else if (intent.editAction === 'swap') {
     const hasSpecificTarget = intent.targetLegIndex !== null || Boolean(intent.targetTeam)

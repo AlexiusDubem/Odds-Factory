@@ -137,9 +137,63 @@ export function parseTargetOddsFromText(text = '') {
 const BOTH_TEAMS_CARD_RE =
   /\bboth\s+teams?\s+(?:to\s+)?(?:rec[ei]{1,2}ve|get|have|pick\s+up|see|be\s+shown|collect)\s+(?:a\s+|at\s+least\s+(?:a\s+|1\s+|one\s+)?)?(?:yellow\s+|red\s+)?cards?\b|\bboth\s+teams?\s+(?:card|cards|booked|booking|bookings)\b/i
 
-export function extractRequestedMarkets(text = '') {
-  const normalized = String(text || '')
+const EXCLUSION_RULES = [
+  { pattern: /\b(?:asian\s+handicaps?|handicaps?|hcp|ah)\b/i, markets: ['handicap'], groups: [] },
+  { pattern: /\b(?:1st\s+half|first\s+half|half\s*time|halftime|1h|ht)\b/i, markets: [], groups: ['first_half'] },
+  { pattern: /\b(?:2nd\s+half|second\s+half|2h)\b/i, markets: [], groups: ['second_half'] },
+  { pattern: /\b(?:halves|half\s+markets?)\b/i, markets: ['halves'], groups: ['first_half', 'second_half'] },
+  { pattern: /\b(?:corners?)\b/i, markets: ['corners'], groups: [] },
+  { pattern: /\b(?:cards?|bookings?)\b/i, markets: ['cards'], groups: [] },
+  { pattern: /\b(?:shots?|sot)\b/i, markets: ['shots'], groups: [] },
+  { pattern: /\b(?:gg|ng|btts|both\s+teams?(?:\s+to\s+score)?)\b/i, markets: ['btts'], groups: [] },
+  { pattern: /\b(?:double\s+chance|dc)\b/i, markets: ['double_chance'], groups: [] },
+  { pattern: /\b(?:1x2|straight\s+wins?|match\s+results?)\b/i, markets: ['match_result'], groups: [] },
+  { pattern: /\b(?:over\/?under|overs?|unders?|goals?)\b/i, markets: ['goals'], groups: [] },
+  { pattern: /\b(?:dnb|draw\s+no\s+bet)\b/i, markets: ['dnb'], groups: [] },
+  { pattern: /\b(?:1up|2up|early\s+payout)\b/i, markets: ['early_payout'], groups: [] },
+  { pattern: /\b(?:combos?|combinations?)\b/i, markets: ['combos'], groups: [] },
+  { pattern: /\b(?:clean\s+sheets?)\b/i, markets: ['clean_sheet'], groups: [] },
+  { pattern: /\b(?:team\s+goals?|team\s+totals?)\b/i, markets: ['team_goals'], groups: [] },
+]
+
+/**
+ * Extracts explicit market exclusions ("no handicap", "without 1st half", "exclude corners",
+ * "avoid cards", "don't add 1x2") and strips those phrases so positive market detection
+ * never misreads them as requested markets.
+ */
+export function parseExcludedMarketsFromText(raw = '') {
+  let cleanedText = String(raw || '')
     .toLowerCase()
+    .replace(/1\s*[*×x]\s*2/g, '1x2')
+  const excludedMarkets = []
+  const excludedBalanceGroups = []
+  const addUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val) }
+
+  // Match negation clause spanning up to 4 words after trigger, stopping at punctuation or positive conjunctions
+  const negRe = /\b(?:no|without|exclude|excluding|avoid|skip|minus|don'?t\s+(?:add|include|use|put))\s+(?:any\s+)?([a-z0-9/\s]{2,42}?)(?=\s*(?:,|;|\.|and\s+(?:no|without|exclude|avoid)|without\b|\bno\b|\bwith\b|\bfor\b|\btoday\b|\btomorrow\b|\bweekend\b|\b\d+\s*(?:odds?|x|games?|legs?)|$))/gi
+
+  cleanedText = cleanedText.replace(negRe, (full, phrase) => {
+    const p = String(phrase || '').trim()
+    // Preserve valid non-exclusion phrases like "draw no bet" (handled by skipping "no bet")
+    if (/^bet\b/i.test(p)) return full
+    let matchedAny = false
+    for (const rule of EXCLUSION_RULES) {
+      if (rule.pattern.test(p)) {
+        matchedAny = true
+        for (const m of rule.markets) addUnique(excludedMarkets, m)
+        for (const g of rule.groups) addUnique(excludedBalanceGroups, g)
+      }
+    }
+    return matchedAny ? ' ' : full
+  })
+
+  cleanedText = cleanedText.replace(/\s+/g, ' ').trim()
+  return { excludedMarkets, excludedBalanceGroups, cleanedText }
+}
+
+export function extractRequestedMarkets(text = '') {
+  const { excludedMarkets, excludedBalanceGroups, cleanedText } = parseExcludedMarketsFromText(text)
+  const normalized = cleanedText
     .replace(/1\s*[*×x]\s*2/g, '1x2')
     .replace(/\bover\s+goals\b/g, 'goals over')
 
@@ -306,17 +360,18 @@ export function extractRequestedMarkets(text = '') {
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine)\b/.test(normalized)
-  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bno\s+handicap\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?(?:market|options?)\b|\bkeep\s+(?:the\s+)?(?:market|options?)\b|\bnothing else\b/.test(normalized)
+  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?(?:market|options?)\b|\bkeep\s+(?:the\s+)?(?:market|options?)\b|\bnothing else\b/.test(normalized)
 
   const strictMarketsOnly =
-    explicitStrict ||
-    (markets.length === 1 && !openEndedMixed)
+    markets.length > 0 && (explicitStrict || (markets.length === 1 && !openEndedMixed))
 
   return {
     markets: markets.length > 0 ? markets : ['ALL'],
     exactMarketPhrase: markets.length === 1 ? exactMarketPhrase : '',
     strictMarketIds: strictMarketsOnly && markets.length === 1 ? [...new Set(strictMarketIds)] : [],
     strictMarketsOnly,
+    excludedMarkets,
+    excludedBalanceGroups,
   }
 }
 
@@ -496,7 +551,21 @@ export function parseEditCommand(message = '', hasCurrentPicks = false) {
     /\b(remove|delete|drop|take\s+out|cut)\s+(?:the\s+)?(?:leg|game|match|pick|#?\d+|first|second|third|last|final|[a-z]{3,})/i.test(lower)
   const isSwap =
     /\b(swap|replace)\b/i.test(lower)
-  const { markets, exactMarketPhrase, strictMarketIds } = extractRequestedMarkets(lower)
+  // Avoid treating "drop me 10 odds" / "drop 5 odds today" as a remove-leg edit command!
+  const isDropOddsBuild =
+    /\bdrop\s+(?:me\s+)?(?:\d+|some|a|safe|conservative|today|weekend|fresh|new|hot|nice)\b/i.test(lower) &&
+    !keepGreenOnly &&
+    !/\bdrop\s+(?:the\s+)?(?:leg|game|match|pick)\s*#?\d+\b/i.test(lower) &&
+    !/\bdrop\s+(?:risky|red|weak)\b/i.test(lower)
+  const effectiveRemove = isRemove && !isDropOddsBuild
+
+  const { markets, exactMarketPhrase, strictMarketIds, excludedMarkets, excludedBalanceGroups } = extractRequestedMarkets(lower)
+  const removeTargetAsExclusion =
+    effectiveRemove
+      ? parseExcludedMarketsFromText(lower.replace(/\b(?:remove|delete|drop|take\s+out|cut)\b/gi, 'exclude'))
+      : { excludedMarkets: [], excludedBalanceGroups: [] }
+  const mergedEditExcludedMarkets = [...new Set([...(excludedMarkets || []), ...(removeTargetAsExclusion.excludedMarkets || [])])]
+  const mergedEditExcludedGroups = [...new Set([...(excludedBalanceGroups || []), ...(removeTargetAsExclusion.excludedBalanceGroups || [])])]
   const hasExplicitMarket = markets[0] !== 'ALL' || Boolean(exactMarketPhrase)
   const isChangeMarket =
     /\b(change|switch|convert)\s+(?:the\s+)?(?:all\s+)?(?:market|markets|options?|leg\s*\d+|game\s*\d+|pick\s*\d+|.+?\s+to\b)/i.test(lower) ||
@@ -504,15 +573,6 @@ export function parseEditCommand(message = '', hasCurrentPicks = false) {
   const isGeneralSlipEdit =
     hasCurrentPicks &&
     /\b(edit|modify|adjust|update|don'?t\s+change\s+(?:the\s+)?(?:market|options?)|keep\s+(?:the\s+)?(?:same\s+)?(?:market|options?)|this\s+slip|game\s+i\s+sent|code\s+i\s+sent)\b/i.test(lower)
-
-  // Avoid treating "drop me 10 odds" / "drop 5 odds today" as a remove-leg edit command!
-  const isDropOddsBuild =
-    /\bdrop\s+(?:me\s+)?(?:\d+|some|a|safe|conservative|today|weekend|fresh|new|hot|nice)\b/i.test(lower) &&
-    !keepGreenOnly &&
-    !/\bdrop\s+(?:the\s+)?(?:leg|game|match|pick)\s*#?\d+\b/i.test(lower) &&
-    !/\bdrop\s+(?:risky|red|weak)\b/i.test(lower)
-
-  const effectiveRemove = isRemove && !isDropOddsBuild
 
   // Without an active slip, only trigger edit_slip on unmistakable edit verbs targeting a leg/swap/market-change
   const isExplicitEditWithoutSlip =
@@ -551,7 +611,7 @@ export function parseEditCommand(message = '', hasCurrentPicks = false) {
     sport: 'football',
     editAction,
     targetLegIndex,
-    targetTeam,
+    targetTeam: mergedEditExcludedMarkets.length > 0 || mergedEditExcludedGroups.length > 0 ? null : targetTeam,
     needsActiveSlip: !hasCurrentPicks,
     targetOdds: parseTargetOddsFromText(lower),
     keepGreenOnly,
@@ -560,6 +620,8 @@ export function parseEditCommand(message = '', hasCurrentPicks = false) {
     strictMarketIds,
     strictMarketsOnly: true,
     exactMarketPhrase,
+    excludedMarkets: mergedEditExcludedMarkets,
+    excludedBalanceGroups: mergedEditExcludedGroups,
     leagueFilters: extractRequestedLeagues(text),
   }
 }
@@ -587,10 +649,10 @@ export function parseBotIntent(message = '', options = {}) {
     return editIntent
   }
 
-  // 3. Extract markets, target odds, leg count, leagues
+  // 3. Extract markets, exclusions, target odds, leg count, leagues
   const parsedTargetOdds = parseTargetOddsFromText(lower)
   const gamesMatch = lower.match(/(\d+)\s*(?:games|legs|matches|picks)\b/)
-  const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly } = extractRequestedMarkets(lower)
+  const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly, excludedMarkets, excludedBalanceGroups } = extractRequestedMarkets(lower)
   const leagueFilters = extractRequestedLeagues(text)
 
   // 4. Pasted slip detection — ONLY when lines genuinely contain team names
@@ -644,6 +706,8 @@ export function parseBotIntent(message = '', options = {}) {
     strictMarketIds,
     strictMarketsOnly,
     exactMarketPhrase,
+    excludedMarkets,
+    excludedBalanceGroups,
     leagueFilters,
     top10Only: /top\s*10|major\s*leagues?/i.test(lower),
     riskProfile:
@@ -692,6 +756,11 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
   if (intent.mode === 'build_ticket') {
     if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
     if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
+    const heurExM = Array.isArray(heurIntent.excludedMarkets) ? heurIntent.excludedMarkets : []
+    const heurExG = Array.isArray(heurIntent.excludedBalanceGroups) ? heurIntent.excludedBalanceGroups : []
+    intent.excludedMarkets = [...new Set([...heurExM, ...(Array.isArray(intent.excludedMarkets) ? intent.excludedMarkets : [])])]
+    intent.excludedBalanceGroups = [...new Set([...heurExG, ...(Array.isArray(intent.excludedBalanceGroups) ? intent.excludedBalanceGroups : [])])]
+
     if (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') {
       const aiMarkets = Array.isArray(intent.markets) && intent.markets[0] !== 'ALL' ? intent.markets : []
       // If deterministic parser detected cards (e.g. "both teams to receive a card"), never let AI inject btts
@@ -699,6 +768,16 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
         ? aiMarkets.filter((m) => m !== 'btts')
         : aiMarkets
       intent.markets = [...new Set([...heurIntent.markets, ...filteredAi])]
+    } else if (heurExM.length > 0 || heurExG.length > 0) {
+      // Drop any excluded market that AI mistakenly returned as a positive request
+      intent.markets = (Array.isArray(intent.markets) ? intent.markets : ['ALL']).filter(
+        (m) => !intent.excludedMarkets.includes(m)
+      )
+      if (intent.markets.length === 0) intent.markets = ['ALL']
+      if (intent.markets[0] === 'ALL') {
+        intent.strictMarketsOnly = false
+        intent.strictMarketIds = []
+      }
     }
     if (heurIntent.markets?.length > 1 || /\b(etc|options|mixed|variety)\b/i.test(userText)) {
       intent.strictMarketsOnly = false
