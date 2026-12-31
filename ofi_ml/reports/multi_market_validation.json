@@ -1,0 +1,592 @@
+{
+  "evaluated_at": "2026-12-31T09:42:43Z",
+  "train_cutoff": "2025-10-17",
+  "total_eligible_matches": 96962,
+  "train_matches_total": 82353,
+  "unseen_test_matches_total": 14609,
+  "adoption_criteria": {
+    "min_coverage_pct": 34.0,
+    "min_train_samples": 20000,
+    "min_unseen_test_samples": 5000,
+    "min_logloss_gain_over_league_prior": 0.005,
+    "min_brier_gain_over_league_prior": 0.001,
+    "max_unseen_ece": 0.016,
+    "exact_18f_scaler_parity": true
+  },
+  "adopted_heads": [
+    "ah_away_m15",
+    "ah_home_m15",
+    "away_and_o15",
+    "away_o05",
+    "away_o15",
+    "away_wtn",
+    "dc_1x_and_o15",
+    "dc_x2_and_o15",
+    "home_and_o15",
+    "home_o05",
+    "home_o15",
+    "home_wtn",
+    "ht_1x2",
+    "ht_o15"
+  ],
+  "rejected_heads": [
+    "o25_and_btts",
+    "sh_o05",
+    "sh_o15",
+    "crn_o85",
+    "crn_o95",
+    "crd_o35",
+    "crd_o45",
+    "sot_o75"
+  ],
+  "results": [
+    {
+      "head": "home_o05",
+      "family": "team_goals",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.51914,
+        "brier": 0.16827,
+        "ece": 0.01853,
+        "pos_rate": 0.7855
+      },
+      "model_unseen": {
+        "logloss": 0.4992,
+        "brier": 0.16177,
+        "ece": 0.01234,
+        "pos_rate": 0.7855
+      },
+      "logloss_gain": 0.01994,
+      "brier_gain": 0.0065,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.01994 logloss, +0.00650 Brier vs league prior, ECE=0.01234)."
+    },
+    {
+      "head": "home_o15",
+      "family": "team_goals",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.68645,
+        "brier": 0.24666,
+        "ece": 0.02204,
+        "pos_rate": 0.4564
+      },
+      "model_unseen": {
+        "logloss": 0.66039,
+        "brier": 0.2341,
+        "ece": 0.01038,
+        "pos_rate": 0.4564
+      },
+      "logloss_gain": 0.02606,
+      "brier_gain": 0.01256,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02606 logloss, +0.01256 Brier vs league prior, ECE=0.01038)."
+    },
+    {
+      "head": "away_o05",
+      "family": "team_goals",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.60563,
+        "brier": 0.20758,
+        "ece": 0.01976,
+        "pos_rate": 0.7058
+      },
+      "model_unseen": {
+        "logloss": 0.59073,
+        "brier": 0.20162,
+        "ece": 0.01188,
+        "pos_rate": 0.7058
+      },
+      "logloss_gain": 0.0149,
+      "brier_gain": 0.00596,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.01490 logloss, +0.00596 Brier vs league prior, ECE=0.01188)."
+    },
+    {
+      "head": "away_o15",
+      "family": "team_goals",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.64898,
+        "brier": 0.22823,
+        "ece": 0.0238,
+        "pos_rate": 0.3538
+      },
+      "model_unseen": {
+        "logloss": 0.6278,
+        "brier": 0.21853,
+        "ece": 0.01298,
+        "pos_rate": 0.3538
+      },
+      "logloss_gain": 0.02118,
+      "brier_gain": 0.0097,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02118 logloss, +0.00970 Brier vs league prior, ECE=0.01298)."
+    },
+    {
+      "head": "ah_home_m15",
+      "family": "handicap",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.528,
+        "brier": 0.17209,
+        "ece": 0.00743,
+        "pos_rate": 0.221
+      },
+      "model_unseen": {
+        "logloss": 0.49675,
+        "brier": 0.16102,
+        "ece": 0.00489,
+        "pos_rate": 0.221
+      },
+      "logloss_gain": 0.03125,
+      "brier_gain": 0.01107,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.03125 logloss, +0.01107 Brier vs league prior, ECE=0.00489)."
+    },
+    {
+      "head": "ah_away_m15",
+      "family": "handicap",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.39471,
+        "brier": 0.1163,
+        "ece": 0.00518,
+        "pos_rate": 0.1343
+      },
+      "model_unseen": {
+        "logloss": 0.36902,
+        "brier": 0.11003,
+        "ece": 0.00493,
+        "pos_rate": 0.1343
+      },
+      "logloss_gain": 0.02569,
+      "brier_gain": 0.00627,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02569 logloss, +0.00627 Brier vs league prior, ECE=0.00493)."
+    },
+    {
+      "head": "home_wtn",
+      "family": "specials",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.53912,
+        "brier": 0.17701,
+        "ece": 0.01072,
+        "pos_rate": 0.2296
+      },
+      "model_unseen": {
+        "logloss": 0.52006,
+        "brier": 0.17046,
+        "ece": 0.00743,
+        "pos_rate": 0.2296
+      },
+      "logloss_gain": 0.01906,
+      "brier_gain": 0.00655,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.01906 logloss, +0.00655 Brier vs league prior, ECE=0.00743)."
+    },
+    {
+      "head": "away_wtn",
+      "family": "specials",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.42229,
+        "brier": 0.12738,
+        "ece": 0.00949,
+        "pos_rate": 0.1499
+      },
+      "model_unseen": {
+        "logloss": 0.40212,
+        "brier": 0.12222,
+        "ece": 0.00738,
+        "pos_rate": 0.1499
+      },
+      "logloss_gain": 0.02017,
+      "brier_gain": 0.00516,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02017 logloss, +0.00516 Brier vs league prior, ECE=0.00738)."
+    },
+    {
+      "head": "home_and_o15",
+      "family": "combos",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.64518,
+        "brier": 0.22641,
+        "ece": 0.01036,
+        "pos_rate": 0.3473
+      },
+      "model_unseen": {
+        "logloss": 0.60937,
+        "brier": 0.21036,
+        "ece": 0.00607,
+        "pos_rate": 0.3473
+      },
+      "logloss_gain": 0.03581,
+      "brier_gain": 0.01605,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.03581 logloss, +0.01605 Brier vs league prior, ECE=0.00607)."
+    },
+    {
+      "head": "away_and_o15",
+      "family": "combos",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.54352,
+        "brier": 0.17888,
+        "ece": 0.01047,
+        "pos_rate": 0.2329
+      },
+      "model_unseen": {
+        "logloss": 0.51285,
+        "brier": 0.16778,
+        "ece": 0.00928,
+        "pos_rate": 0.2329
+      },
+      "logloss_gain": 0.03067,
+      "brier_gain": 0.0111,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.03067 logloss, +0.01110 Brier vs league prior, ECE=0.00928)."
+    },
+    {
+      "head": "dc_1x_and_o15",
+      "family": "combos",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.6891,
+        "brier": 0.24798,
+        "ece": 0.01414,
+        "pos_rate": 0.5396
+      },
+      "model_unseen": {
+        "logloss": 0.66222,
+        "brier": 0.23509,
+        "ece": 0.00745,
+        "pos_rate": 0.5396
+      },
+      "logloss_gain": 0.02688,
+      "brier_gain": 0.01289,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02688 logloss, +0.01289 Brier vs league prior, ECE=0.00745)."
+    },
+    {
+      "head": "dc_x2_and_o15",
+      "family": "combos",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.68176,
+        "brier": 0.24432,
+        "ece": 0.01475,
+        "pos_rate": 0.4252
+      },
+      "model_unseen": {
+        "logloss": 0.65425,
+        "brier": 0.23126,
+        "ece": 0.01503,
+        "pos_rate": 0.4252
+      },
+      "logloss_gain": 0.02751,
+      "brier_gain": 0.01306,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02751 logloss, +0.01306 Brier vs league prior, ECE=0.01503)."
+    },
+    {
+      "head": "o25_and_btts",
+      "family": "combos",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 100.0,
+      "train_samples": 82353,
+      "test_samples": 14609,
+      "league_prior_baseline": {
+        "logloss": 0.68358,
+        "brier": 0.24521,
+        "ece": 0.0319,
+        "pos_rate": 0.4364
+      },
+      "model_unseen": {
+        "logloss": 0.67926,
+        "brier": 0.24312,
+        "ece": 0.01712,
+        "pos_rate": 0.4364
+      },
+      "logloss_gain": 0.00432,
+      "brier_gain": 0.00209,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00432, Brier gain +0.00209, ECE=0.01712, coverage=100.0%)."
+    },
+    {
+      "head": "ht_1x2",
+      "family": "halves",
+      "kind": "multiclass",
+      "feature_mode": "18f",
+      "coverage_pct": 34.7,
+      "train_samples": 24169,
+      "test_samples": 9453,
+      "league_prior_baseline": {
+        "logloss": 1.0825,
+        "brier": 0.65604,
+        "ece": 0.0047
+      },
+      "model_unseen": {
+        "logloss": 1.05456,
+        "brier": 0.63843,
+        "ece": 0.00522
+      },
+      "logloss_gain": 0.02794,
+      "brier_gain": 0.01761,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.02794 logloss, +0.01761 Brier vs league prior, ECE=0.00522)."
+    },
+    {
+      "head": "ht_o15",
+      "family": "halves",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 34.7,
+      "train_samples": 24169,
+      "test_samples": 9453,
+      "league_prior_baseline": {
+        "logloss": 0.65332,
+        "brier": 0.23019,
+        "ece": 0.01772,
+        "pos_rate": 0.3572
+      },
+      "model_unseen": {
+        "logloss": 0.64705,
+        "brier": 0.22737,
+        "ece": 0.01124,
+        "pos_rate": 0.3572
+      },
+      "logloss_gain": 0.00627,
+      "brier_gain": 0.00282,
+      "adopted": true,
+      "reason": "PASSED unseen validation (+0.00627 logloss, +0.00282 Brier vs league prior, ECE=0.01124)."
+    },
+    {
+      "head": "sh_o05",
+      "family": "halves",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 34.7,
+      "train_samples": 24169,
+      "test_samples": 9453,
+      "league_prior_baseline": {
+        "logloss": 0.50135,
+        "brier": 0.16048,
+        "ece": 0.01416,
+        "pos_rate": 0.7991
+      },
+      "model_unseen": {
+        "logloss": 0.49906,
+        "brier": 0.15976,
+        "ece": 0.00829,
+        "pos_rate": 0.7991
+      },
+      "logloss_gain": 0.00229,
+      "brier_gain": 0.00072,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00229, Brier gain +0.00072, ECE=0.00829, coverage=34.7%)."
+    },
+    {
+      "head": "sh_o15",
+      "family": "halves",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 34.7,
+      "train_samples": 24169,
+      "test_samples": 9453,
+      "league_prior_baseline": {
+        "logloss": 0.68969,
+        "brier": 0.24825,
+        "ece": 0.01936,
+        "pos_rate": 0.4681
+      },
+      "model_unseen": {
+        "logloss": 0.68485,
+        "brier": 0.24588,
+        "ece": 0.01214,
+        "pos_rate": 0.4681
+      },
+      "logloss_gain": 0.00484,
+      "brier_gain": 0.00237,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00484, Brier gain +0.00237, ECE=0.01214, coverage=34.7%)."
+    },
+    {
+      "head": "crn_o85",
+      "family": "corners",
+      "kind": "binary",
+      "feature_mode": "18f+stat",
+      "coverage_pct": 32.5,
+      "train_samples": 22412,
+      "test_samples": 9063,
+      "league_prior_baseline": {
+        "logloss": 0.65483,
+        "brier": 0.23117,
+        "ece": 0.00534,
+        "pos_rate": 0.6317
+      },
+      "model_unseen": {
+        "logloss": 0.65384,
+        "brier": 0.23071,
+        "ece": 0.00298,
+        "pos_rate": 0.6317
+      },
+      "logloss_gain": 0.00099,
+      "brier_gain": 0.00046,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00099, Brier gain +0.00046, ECE=0.00298, coverage=32.5%)."
+    },
+    {
+      "head": "crn_o95",
+      "family": "corners",
+      "kind": "binary",
+      "feature_mode": "18f+stat",
+      "coverage_pct": 32.5,
+      "train_samples": 22412,
+      "test_samples": 9063,
+      "league_prior_baseline": {
+        "logloss": 0.69073,
+        "brier": 0.24878,
+        "ece": 0.01191,
+        "pos_rate": 0.5187
+      },
+      "model_unseen": {
+        "logloss": 0.68872,
+        "brier": 0.24779,
+        "ece": 0.00866,
+        "pos_rate": 0.5187
+      },
+      "logloss_gain": 0.00201,
+      "brier_gain": 0.00099,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00201, Brier gain +0.00099, ECE=0.00866, coverage=32.5%)."
+    },
+    {
+      "head": "crd_o35",
+      "family": "cards",
+      "kind": "binary",
+      "feature_mode": "18f+stat",
+      "coverage_pct": 34.7,
+      "train_samples": 24169,
+      "test_samples": 9453,
+      "league_prior_baseline": {
+        "logloss": 0.66658,
+        "brier": 0.23686,
+        "ece": 0.01943,
+        "pos_rate": 0.5946
+      },
+      "model_unseen": {
+        "logloss": 0.66044,
+        "brier": 0.23412,
+        "ece": 0.00971,
+        "pos_rate": 0.5946
+      },
+      "logloss_gain": 0.00614,
+      "brier_gain": 0.00274,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00614, Brier gain +0.00274, ECE=0.00971, coverage=34.7%)."
+    },
+    {
+      "head": "crd_o45",
+      "family": "cards",
+      "kind": "binary",
+      "feature_mode": "18f+stat",
+      "coverage_pct": 34.7,
+      "train_samples": 24169,
+      "test_samples": 9453,
+      "league_prior_baseline": {
+        "logloss": 0.67055,
+        "brier": 0.23883,
+        "ece": 0.03628,
+        "pos_rate": 0.4155
+      },
+      "model_unseen": {
+        "logloss": 0.66349,
+        "brier": 0.23549,
+        "ece": 0.00946,
+        "pos_rate": 0.4155
+      },
+      "logloss_gain": 0.00706,
+      "brier_gain": 0.00334,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00706, Brier gain +0.00334, ECE=0.00946, coverage=34.7%)."
+    },
+    {
+      "head": "sot_o75",
+      "family": "shots",
+      "kind": "binary",
+      "feature_mode": "18f",
+      "coverage_pct": 32.5,
+      "train_samples": 22412,
+      "test_samples": 9063,
+      "league_prior_baseline": {
+        "logloss": 0.65708,
+        "brier": 0.23246,
+        "ece": 0.03179,
+        "pos_rate": 0.6257
+      },
+      "model_unseen": {
+        "logloss": 0.64815,
+        "brier": 0.22828,
+        "ece": 0.01725,
+        "pos_rate": 0.6257
+      },
+      "logloss_gain": 0.00893,
+      "brier_gain": 0.00418,
+      "adopted": false,
+      "reason": "REJECTED: weak signal vs league prior (logloss gain +0.00893, Brier gain +0.00418, ECE=0.01725, coverage=32.5%)."
+    }
+  ]
+}

@@ -1874,8 +1874,56 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     } else if (mId === '29' || mId === '30') {
       if (oLower === 'yes' || oLower.includes('gg')) ofiProb = ofiProbs.bttsYes
       else if (oLower === 'no' || oLower.includes('ng')) ofiProb = ofiProbs.bttsYes != null ? 1 - ofiProbs.bttsYes : null
-    } else if (mId === '68' && (spec.includes('0.5') || oLower.includes('0.5'))) {
-      ofiProb = oLower.includes('under') ? (ofiProbs.htOver05 != null ? 1 - ofiProbs.htOver05 : null) : ofiProbs.htOver05
+    } else if (mId === '68') {
+      const isUnder = oLower.includes('under') || oLower === 'u'
+      if (spec.includes('0.5') || oLower.includes('0.5')) {
+        ofiProb = isUnder ? (ofiProbs.htOver05 != null ? 1 - ofiProbs.htOver05 : null) : ofiProbs.htOver05
+      } else if (spec.includes('1.5') || oLower.includes('1.5')) {
+        ofiProb = isUnder ? (ofiProbs.htOver15 != null ? 1 - ofiProbs.htOver15 : null) : ofiProbs.htOver15
+      }
+    } else if (mId === '60') {
+      if (oLower === 'home' || oLower === '1' || oLower.includes(homeTeam.toLowerCase())) ofiProb = ofiProbs.htHomeWin
+      else if (oLower === 'draw' || oLower === 'x') ofiProb = ofiProbs.htDraw
+      else if (oLower === 'away' || oLower === '2' || oLower.includes(awayTeam.toLowerCase())) ofiProb = ofiProbs.htAwayWin
+    } else if (mId === '63') {
+      if (oLower.includes('home or draw') || oLower === '1x' || oLower === 'home/draw') ofiProb = ofiProbs.htDC1X
+      else if (oLower.includes('draw or away') || oLower === 'x2' || oLower === 'draw/away') ofiProb = ofiProbs.htDCX2
+      else if (oLower.includes('home or away') || oLower === '12' || oLower === 'home/away') ofiProb = ofiProbs.htDC12
+    } else if (mId === '19') {
+      const isUnder = oLower.includes('under') || oLower === 'u'
+      const base = (spec.includes('0.5') || oLower.includes('0.5')) ? ofiProbs.homeOver05 : (spec.includes('1.5') || oLower.includes('1.5')) ? ofiProbs.homeOver15 : null
+      if (base != null) ofiProb = isUnder ? Math.max(0.05, 1 - base) : base
+    } else if (mId === '20') {
+      const isUnder = oLower.includes('under') || oLower === 'u'
+      const base = (spec.includes('0.5') || oLower.includes('0.5')) ? ofiProbs.awayOver05 : (spec.includes('1.5') || oLower.includes('1.5')) ? ofiProbs.awayOver15 : null
+      if (base != null) ofiProb = isUnder ? Math.max(0.05, 1 - base) : base
+    } else if (mId === '16' || mId === '14') {
+      const isHome = oLower.includes('home') || oLower === '1' || oLower.includes(homeTeam.toLowerCase())
+      const isAway = oLower.includes('away') || oLower === '2' || oLower.includes(awayTeam.toLowerCase())
+      const hcpTxt = `${spec} ${oLower}`
+      if (isHome && !isAway) {
+        if (hcpTxt.includes('-1.5') || oLower.includes('0:1')) ofiProb = ofiProbs.ahHomeMinus15
+        else if (hcpTxt.includes('+1.5')) ofiProb = ofiProbs.ahHomePlus15
+      } else if (isAway && !isHome) {
+        if (hcpTxt.includes('-1.5') || oLower.includes('1:0')) ofiProb = ofiProbs.ahAwayMinus15
+        else if (hcpTxt.includes('+1.5')) ofiProb = ofiProbs.ahAwayPlus15
+      }
+    } else if (mId === '31') {
+      if (oLower === 'yes') ofiProb = ofiProbs.homeCleanSheet
+      else if (oLower === 'no') ofiProb = ofiProbs.awayOver05
+    } else if (mId === '32') {
+      if (oLower === 'yes') ofiProb = ofiProbs.awayCleanSheet
+      else if (oLower === 'no') ofiProb = ofiProbs.homeOver05
+    } else if (mId === '33' && oLower === 'yes') {
+      ofiProb = ofiProbs.homeWinToNil
+    } else if (mId === '34' && oLower === 'yes') {
+      ofiProb = ofiProbs.awayWinToNil
+    } else if (mId === '37' && (spec.includes('1.5') || oLower.includes('1.5')) && oLower.includes('over')) {
+      if (oLower.includes('home') || oLower.includes(homeTeam.toLowerCase())) ofiProb = ofiProbs.homeAndOver15
+      else if (oLower.includes('away') || oLower.includes(awayTeam.toLowerCase())) ofiProb = ofiProbs.awayAndOver15
+    } else if ((mId === '546' || mId === '547') && (spec.includes('1.5') || oLower.includes('1.5')) && oLower.includes('over')) {
+      if (oLower.includes('1x') || oLower.includes('home/draw') || oLower.includes('home or draw')) ofiProb = ofiProbs.dc1XAndOver15
+      else if (oLower.includes('x2') || oLower.includes('draw/away') || oLower.includes('away or draw')) ofiProb = ofiProbs.dcX2AndOver15
     }
     if (ofiProb != null && !isNaN(ofiProb)) {
       rawOfiProb = Number(Math.max(0.01, Math.min(0.99, ofiProb)).toFixed(6))

@@ -287,9 +287,24 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
 
   const runBin = (key) => {
     const head = weights.models[key]
-    if (!head) return null
+    if (!head || !Array.isArray(head.weights)) return null
     return Number(clipProb(sigmoid(dot(head.weights, scaled) + (head.bias || 0))).toFixed(6))
   }
+
+  const runMulti3 = (key) => {
+    const head = weights.models[key]
+    if (!head || !Array.isArray(head.weights) || head.weights.length !== 3) return null
+    const logits = head.weights.map((row, idx) => dot(row, scaled) + (head.bias?.[idx] || 0))
+    const raw = softmax(logits).map(clipProb)
+    const s = raw[0] + raw[1] + raw[2] || 1
+    return raw.map((p) => Number((p / s).toFixed(6)))
+  }
+
+  const ht1x2 = runMulti3('ht_1x2')
+  const homeO05 = runBin('home_o05')
+  const awayO05 = runBin('away_o05')
+  const ahHomeM15 = runBin('ah_home_m15')
+  const ahAwayM15 = runBin('ah_away_m15')
 
   return {
     version: weights.version || 'ofi-v1',
@@ -323,6 +338,29 @@ export function predictFixtureWithOFI(homeTeam = '', awayTeam = '', leagueKey = 
       over35: runBin('o35'),
       bttsYes: runBin('btts'),
       htOver05: runBin('ht_o05'),
+      htOver15: runBin('ht_o15'),
+      htHomeWin: ht1x2 ? ht1x2[0] : null,
+      htDraw: ht1x2 ? ht1x2[1] : null,
+      htAwayWin: ht1x2 ? ht1x2[2] : null,
+      htDC1X: ht1x2 ? Number(Math.min(0.99, ht1x2[0] + ht1x2[1]).toFixed(6)) : null,
+      htDCX2: ht1x2 ? Number(Math.min(0.99, ht1x2[1] + ht1x2[2]).toFixed(6)) : null,
+      htDC12: ht1x2 ? Number(Math.min(0.99, ht1x2[0] + ht1x2[2]).toFixed(6)) : null,
+      homeOver05: homeO05,
+      homeOver15: runBin('home_o15'),
+      awayOver05: awayO05,
+      awayOver15: runBin('away_o15'),
+      homeCleanSheet: awayO05 != null ? Number(Math.max(0.01, 1 - awayO05).toFixed(6)) : null,
+      awayCleanSheet: homeO05 != null ? Number(Math.max(0.01, 1 - homeO05).toFixed(6)) : null,
+      ahHomeMinus15: ahHomeM15,
+      ahAwayPlus15: ahHomeM15 != null ? Number(Math.max(0.01, 1 - ahHomeM15).toFixed(6)) : null,
+      ahAwayMinus15: ahAwayM15,
+      ahHomePlus15: ahAwayM15 != null ? Number(Math.max(0.01, 1 - ahAwayM15).toFixed(6)) : null,
+      homeWinToNil: runBin('home_wtn'),
+      awayWinToNil: runBin('away_wtn'),
+      homeAndOver15: runBin('home_and_o15'),
+      awayAndOver15: runBin('away_and_o15'),
+      dc1XAndOver15: runBin('dc_1x_and_o15'),
+      dcX2AndOver15: runBin('dc_x2_and_o15'),
     },
   }
 }

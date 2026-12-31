@@ -68,7 +68,11 @@ export function evaluateSelectionProbability({
   const marketProbability = odds ? Number((1 / odds).toFixed(6)) : null
   const settlementRule = detectSettlementRule(marketId, marketName, outcomeDesc, specifier)
 
-  if (isUnmodelledMarket({ marketFamily, marketName, market: outcomeDesc, marketId })) {
+  const famLow = String(marketFamily || '').toLowerCase().trim()
+  const strictUnmodelledFam = ['corners', 'cards', 'cards_bookings', 'bookings', 'shots', 'early_payout'].includes(famLow)
+  const strictUnmodelledText = /\b(corner|corners|card|cards|booking|bookings|shot|shots|sot|1up|2up)\b/i.test(`${marketName || ''} ${outcomeDesc || ''}`)
+
+  if (strictUnmodelledFam || strictUnmodelledText) {
     const src = marketProbability !== null ? 'market-based' : 'not rated'
     return {
       modelProbability: null,
@@ -98,10 +102,13 @@ export function evaluateSelectionProbability({
 
   const p = pred.probs
   const mId = String(marketId || '').trim()
+  const mLow = String(marketName || '').toLowerCase().trim()
   const oLow = String(outcomeDesc || '').toLowerCase().trim()
   const spec = String(specifier || '').toLowerCase().trim()
   const hLow = String(homeTeam || '').toLowerCase().trim()
   const aLow = String(awayTeam || '').toLowerCase().trim()
+  const isHomeSide = oLow === 'home' || oLow === '1' || oLow.includes('home') || (hLow && oLow.includes(hLow))
+  const isAwaySide = oLow === 'away' || oLow === '2' || oLow.includes('away') || (aLow && oLow.includes(aLow))
 
   let modelProbability = null
   let drawRefundProb = null
@@ -133,12 +140,72 @@ export function evaluateSelectionProbability({
   } else if (mId === '29' || mId === '30') {
     if (oLow === 'yes' || oLow.includes('gg')) modelProbability = p.bttsYes
     else if (oLow === 'no' || oLow.includes('ng')) modelProbability = p.bttsYes != null ? 1 - p.bttsYes : null
-  } else if (mId === '68' && (spec.includes('0.5') || oLow.includes('0.5'))) {
-    modelProbability = oLow.includes('under') ? (p.htOver05 != null ? 1 - p.htOver05 : null) : p.htOver05
+  } else if (mId === '68') {
+    const isUnder = oLow.includes('under') || oLow === 'u'
+    if (spec.includes('0.5') || oLow.includes('0.5')) {
+      modelProbability = isUnder ? (p.htOver05 != null ? 1 - p.htOver05 : null) : p.htOver05
+    } else if (spec.includes('1.5') || oLow.includes('1.5')) {
+      modelProbability = isUnder ? (p.htOver15 != null ? 1 - p.htOver15 : null) : p.htOver15
+    }
+  } else if (mId === '60') {
+    if (oLow === 'home' || oLow === '1' || (hLow && oLow.includes(hLow))) modelProbability = p.htHomeWin
+    else if (oLow === 'draw' || oLow === 'x') modelProbability = p.htDraw
+    else if (oLow === 'away' || oLow === '2' || (aLow && oLow.includes(aLow))) modelProbability = p.htAwayWin
+  } else if (mId === '63') {
+    if (oLow.includes('home or draw') || oLow === '1x' || oLow === 'home/draw') modelProbability = p.htDC1X
+    else if (oLow.includes('draw or away') || oLow === 'x2' || oLow === 'draw/away') modelProbability = p.htDCX2
+    else if (oLow.includes('home or away') || oLow === '12' || oLow === 'home/away') modelProbability = p.htDC12
+  } else if (mId === '19') {
+    const isUnder = oLow.includes('under') || oLow === 'u'
+    const base = (spec.includes('0.5') || oLow.includes('0.5')) ? p.homeOver05 : (spec.includes('1.5') || oLow.includes('1.5')) ? p.homeOver15 : null
+    if (base != null) modelProbability = isUnder ? Math.max(0.01, 1 - base) : base
+  } else if (mId === '20') {
+    const isUnder = oLow.includes('under') || oLow === 'u'
+    const base = (spec.includes('0.5') || oLow.includes('0.5')) ? p.awayOver05 : (spec.includes('1.5') || oLow.includes('1.5')) ? p.awayOver15 : null
+    if (base != null) modelProbability = isUnder ? Math.max(0.01, 1 - base) : base
+  } else if (mId === '16' || mId === '14') {
+    const hcpTxt = `${spec} ${oLow}`
+    if (isHomeSide && !isAwaySide) {
+      if (hcpTxt.includes('-1.5') || oLow.includes('0:1')) modelProbability = p.ahHomeMinus15
+      else if (hcpTxt.includes('+1.5')) modelProbability = p.ahHomePlus15
+      else if (hcpTxt.includes('-0.5')) modelProbability = p.homeWin
+      else if (hcpTxt.includes('+0.5') || oLow.includes('1:0')) modelProbability = p.dc1X
+    } else if (isAwaySide && !isHomeSide) {
+      if (hcpTxt.includes('-1.5') || oLow.includes('1:0')) modelProbability = p.ahAwayMinus15
+      else if (hcpTxt.includes('+1.5')) modelProbability = p.ahAwayPlus15
+      else if (hcpTxt.includes('-0.5')) modelProbability = p.awayWin
+      else if (hcpTxt.includes('+0.5') || oLow.includes('0:1')) modelProbability = p.dcX2
+    }
+  } else if (mId === '31' || mLow.includes('home team clean sheet')) {
+    if (oLow === 'yes') modelProbability = p.homeCleanSheet
+    else if (oLow === 'no') modelProbability = p.awayOver05
+  } else if (mId === '32' || mLow.includes('away team clean sheet')) {
+    if (oLow === 'yes') modelProbability = p.awayCleanSheet
+    else if (oLow === 'no') modelProbability = p.homeOver05
+  } else if (mId === '33' || mLow.includes('home win to nil')) {
+    if (oLow === 'yes' || isHomeSide) modelProbability = p.homeWinToNil
+    else if (oLow === 'no') modelProbability = p.homeWinToNil != null ? 1 - p.homeWinToNil : null
+  } else if (mId === '34' || mLow.includes('away win to nil')) {
+    if (oLow === 'yes' || isAwaySide) modelProbability = p.awayWinToNil
+    else if (oLow === 'no') modelProbability = p.awayWinToNil != null ? 1 - p.awayWinToNil : null
+  } else if (mId === '37' || mLow.includes('1x2 & over') || mLow.includes('result & over')) {
+    if ((spec.includes('1.5') || oLow.includes('1.5')) && oLow.includes('over')) {
+      if (isHomeSide && !isAwaySide) modelProbability = p.homeAndOver15
+      else if (isAwaySide && !isHomeSide) modelProbability = p.awayAndOver15
+    }
+  } else if (mId === '546' || mId === '547' || mLow.includes('double chance & over')) {
+    if ((spec.includes('1.5') || oLow.includes('1.5')) && oLow.includes('over')) {
+      if (oLow.includes('1x') || oLow.includes('home/draw') || oLow.includes('home or draw')) modelProbability = p.dc1XAndOver15
+      else if (oLow.includes('x2') || oLow.includes('draw/away') || oLow.includes('away or draw')) modelProbability = p.dcX2AndOver15
+    }
   }
 
   if (typeof modelProbability !== 'number' || !Number.isFinite(modelProbability)) {
-    const fallbackSrc = marketProbability !== null && (mId === '18' || mId === '68') ? 'market-based' : 'not rated'
+    const fallbackSrc =
+      marketProbability !== null &&
+      (isUnmodelledMarket({ marketFamily, marketName, market: outcomeDesc, marketId }) || ['18', '19', '20', '68', '14', '16', '37', '546', '547'].includes(mId))
+        ? 'market-based'
+        : 'not rated'
     return {
       modelProbability: null,
       marketProbability,
