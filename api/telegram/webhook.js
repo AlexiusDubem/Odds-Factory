@@ -30,7 +30,7 @@ import {
   isUserFrustrated,
 } from '../_lib/bot-ux.js'
 import { getBotSession, saveBotSession } from '../_lib/bot-state-store.js'
-import { formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../_lib/probability-labels.js'
+import { computeSlipMetrics, formatPickProbabilityLabel, formatSlipMetricsSummary, formatSlipWinChanceLabel } from '../_lib/probability-labels.js'
 import {
   answerTelegramCallback,
   assembleSlipNearTarget,
@@ -162,11 +162,15 @@ function extractLegsFromShareData(shareJson = {}) {
       outcomeId: targetOutId || String(matchedOut?.id || '1'),
       specifier: targetSpec || String(matchedMkt?.specifier || ''),
       odds,
+      estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime ?? null,
+      matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus ?? null,
       rawSelection: {
         eventId,
         marketId: targetMktId || String(matchedMkt?.id || '1'),
         outcomeId: targetOutId || String(matchedOut?.id || '1'),
         specifier: targetSpec || String(matchedMkt?.specifier || ''),
+        ...(ev.estimateStartTime ?? sel.estimateStartTime ? { estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime } : {}),
+        ...(ev.matchStatus ?? ev.status ?? sel.matchStatus ? { matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus } : {}),
       },
     })
   }
@@ -307,9 +311,13 @@ async function handleBuildAndBook(
   await logPicksToLedger(assembled.legs, 'telegram-slip').catch(() => {})
 
   const booked = await bookSelectionsList(assembled.legs.map(toBookSelection))
+  const slipMetrics = computeSlipMetrics(assembled.legs)
+  const summary = formatSlipMetricsSummary(assembled.legs)
   const lines = [
     `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Lower-Odds' ? '🛡️' : '⚡'} ${escapeHtml(modeLabel.toUpperCase())} SLIP</b>`,
-    `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · Est. Hit: <b>${escapeHtml(formatSlipWinChanceLabel(assembled.survivalPct))}</b>`,
+    `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · All-Win Chance: <b>${escapeHtml(slipMetrics.allWinChancePct !== null ? `${slipMetrics.allWinChancePct}%` : formatSlipWinChanceLabel(assembled.survivalPct))}</b>`,
+    `Expected Return: <b>${escapeHtml(summary.expectedReturnLabel)}</b>`,
+    ...(slipMetrics.warning ? [escapeHtml(slipMetrics.warning)] : []),
     '━━━━━━━━━━━━━━━━━━━━',
   ]
 
@@ -485,6 +493,8 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
           marketId: ev.closestSwap.marketId,
           outcomeId: ev.closestSwap.outcomeId,
           specifier: ev.closestSwap.specifier || '',
+          ...(leg.estimateStartTime != null ? { estimateStartTime: leg.estimateStartTime } : {}),
+          ...(leg.matchStatus ? { matchStatus: leg.matchStatus } : {}),
         })
       }
     }
@@ -603,8 +613,16 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   const detailedLink = getDetailedTaskLink(clean)
 
   if (slipPicks.length > 0) {
+    const slipMetrics = data.slip.slipMetrics || computeSlipMetrics(slipPicks)
+    const expLabel = slipMetrics.expectedReturnPerUnit !== null ? `${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated'
+    const winLabel = slipMetrics.allWinChancePct !== null ? `${slipMetrics.allWinChancePct}%` : formatSlipWinChanceLabel(data.slip.survivalProb ?? slipPicks)
     await patchTelegramSession(chatId, { lastPicks: slipPicks, failedLegIndices: [] })
-    lines.push('', `<b>${escapeHtml(data.slip.title || 'Generated Slip')}</b>`)
+    lines.push(
+      '',
+      `<b>${escapeHtml(data.slip.title || 'Generated Slip')}</b>`,
+      `Odds: <b>@${Number(data.slip.combinedOdds || slipMetrics.combinedOdds || 1).toFixed(2)}x</b> · All-Win Chance: <b>${escapeHtml(winLabel)}</b> · Expected Return: <b>${escapeHtml(expLabel)}</b>`,
+      ...(slipMetrics.warning && !String(data.reply || '').includes('Negative expected return') ? [escapeHtml(slipMetrics.warning)] : [])
+    )
     slipPicks.slice(0, 20).forEach((p, idx) => {
       const probText = formatPickProbabilityLabel(p)
       lines.push(

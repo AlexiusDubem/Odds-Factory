@@ -28,7 +28,7 @@ import {
   getDetailedTaskLink,
   isUserFrustrated,
 } from '../../../api/_lib/bot-ux.js'
-import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../../../api/_lib/probability-labels.js'
+import { computeSlipMetrics, computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipMetricsSummary, formatSlipWinChanceLabel } from '../../../api/_lib/probability-labels.js'
 
 const SESSION_TTL_MS = 25 * 60 * 1000
 const userSessions = new Map()
@@ -76,10 +76,15 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
     return `${data.reply || 'No qualifying matches found right now.'}\n\nReply *0* for Menu.`
   }
 
-  const hitText = formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
+  const metrics = slip.slipMetrics || computeSlipMetrics(slip.picks)
+  const summary = formatSlipMetricsSummary(slip.picks)
+  const hitText = metrics.allWinChancePct !== null ? `${metrics.allWinChancePct}%` : formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
+  const expText = metrics.expectedReturnPerUnit !== null ? `${metrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : summary.expectedReturnLabel
   const lines = [
     `*${heading}*`,
-    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
+    `Odds: *@${Number(slip.combinedOdds || metrics.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
+    `Expected return: *${expText}*`,
+    ...(metrics.warning ? [metrics.warning] : []),
     '━━━━━━━━━━━━━━━',
   ]
 
@@ -176,6 +181,8 @@ async function handleBookCachedPicks(jid) {
       marketId: String(p.marketId || '').trim(),
       outcomeId: String(p.outcomeId || '').trim(),
       ...(p.specifier ? { specifier: String(p.specifier) } : {}),
+      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
+      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
     }))
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
 
@@ -286,11 +293,15 @@ async function loadAndAuditCodeData(rawCode) {
       outcomeId: targetOutId || String(matchedOut?.id || '1'),
       specifier: targetSpec || String(matchedMkt?.specifier || ''),
       odds,
+      estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime ?? null,
+      matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus ?? null,
       rawSelection: {
         eventId,
         marketId: targetMktId || String(matchedMkt?.id || '1'),
         outcomeId: targetOutId || String(matchedOut?.id || '1'),
         specifier: targetSpec || String(matchedMkt?.specifier || ''),
+        ...(ev.estimateStartTime ?? sel.estimateStartTime ? { estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime } : {}),
+        ...(ev.matchStatus ?? ev.status ?? sel.matchStatus ? { matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus } : {}),
       },
     })
   }
@@ -390,14 +401,25 @@ async function handleKeepSafeAndBook(jid) {
       marketId: String(p.marketId || '').trim(),
       outcomeId: String(p.outcomeId || '').trim(),
       ...(p.specifier ? { specifier: String(p.specifier) } : {}),
+      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
+      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
     }))
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
 
   const booked = await bookSelections(selections)
-  setSession(jid, { step: 'idle', lastPicks: finalLegs, lastAuditedLegs: finalLegs })
+  const hasFailed = !booked?.shareCode && Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0
+  setSession(jid, {
+    step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
+    lastPicks: finalLegs,
+    lastAuditedLegs: finalLegs,
+    failedLegIndices: hasFailed ? booked.failedLegIndices : [],
+  })
 
+  const filteredMetrics = computeSlipMetrics(finalLegs)
   const lines = [
     `*✅ FILTERED SLIP* (${finalLegs.length} legs · *@${combinedOdds}x*)`,
+    `All-win chance: *${filteredMetrics.allWinChancePct !== null ? `${filteredMetrics.allWinChancePct}%` : 'not rated'}* · Expected return: *${filteredMetrics.expectedReturnPerUnit !== null ? `${filteredMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated'}*`,
+    ...(filteredMetrics.warning ? [filteredMetrics.warning] : []),
     '━━━━━━━━━━━━━━━',
   ]
   finalLegs.forEach((p, idx) => {
@@ -406,6 +428,12 @@ async function handleKeepSafeAndBook(jid) {
   if (booked?.shareCode) {
     const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
     lines.push('', `🎟️ *SportyBet Code:* \`${booked.shareCode}\``, `🔗 Open: ${openUrl}`)
+  } else if (hasFailed) {
+    const failedLabels = booked.failedLegIndices.map((i) => {
+      const leg = finalLegs[i]
+      return leg ? `#${i + 1} ${leg.matchLabel}` : `#${i + 1}`
+    }).join('; ')
+    lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s), *S* to replace them, or *0* for Menu.')
   } else {
     lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book on SportyBet right now.'}`)
   }
@@ -443,14 +471,25 @@ async function handleSwapAndBook(jid) {
       marketId: String(p.marketId || '').trim(),
       outcomeId: String(p.outcomeId || '').trim(),
       ...(p.specifier ? { specifier: String(p.specifier) } : {}),
+      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
+      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
     }))
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
 
   const booked = await bookSelections(selections)
-  setSession(jid, { step: 'idle', lastPicks: swappedLegs, lastAuditedLegs: swappedLegs })
+  const hasFailed = !booked?.shareCode && Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0
+  setSession(jid, {
+    step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
+    lastPicks: swappedLegs,
+    lastAuditedLegs: swappedLegs,
+    failedLegIndices: hasFailed ? booked.failedLegIndices : [],
+  })
 
+  const swappedMetrics = computeSlipMetrics(swappedLegs)
   const lines = [
     `*💡 SWAPPED SLIP* (${swappedLegs.length} legs · *@${combinedOdds}x*)`,
+    `All-win chance: *${swappedMetrics.allWinChancePct !== null ? `${swappedMetrics.allWinChancePct}%` : 'not rated'}* · Expected return: *${swappedMetrics.expectedReturnPerUnit !== null ? `${swappedMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated'}*`,
+    ...(swappedMetrics.warning ? [swappedMetrics.warning] : []),
     '━━━━━━━━━━━━━━━',
   ]
   swappedLegs.forEach((p, idx) => {
@@ -459,6 +498,12 @@ async function handleSwapAndBook(jid) {
   if (booked?.shareCode) {
     const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
     lines.push('', `🎟️ *SportyBet Code:* \`${booked.shareCode}\``, `🔗 Open: ${openUrl}`)
+  } else if (hasFailed) {
+    const failedLabels = booked.failedLegIndices.map((i) => {
+      const leg = swappedLegs[i]
+      return leg ? `#${i + 1} ${leg.matchLabel}` : `#${i + 1}`
+    }).join('; ')
+    lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s), *S* to replace them, or *0* for Menu.')
   } else {
     lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book on SportyBet right now.'}`)
   }
@@ -477,6 +522,8 @@ async function attachBookingCodeToSlip(data) {
       marketId: String(p.marketId || p.rawSelection?.marketId || '').trim(),
       outcomeId: String(p.outcomeId || p.rawSelection?.outcomeId || '').trim(),
       ...(p.specifier || p.rawSelection?.specifier ? { specifier: String(p.specifier || p.rawSelection?.specifier) } : {}),
+      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
+      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
     }))
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
 

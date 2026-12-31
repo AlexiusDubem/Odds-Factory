@@ -3,7 +3,7 @@ import type { DailySurePick } from '../data/sportybetCompetitions'
 import type { Slip, SlipLeg } from '../types'
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
 import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
-import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
+import { computeSlipMetrics, computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
 
 function parseInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
@@ -313,6 +313,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
       marketId: p.marketId,
       outcomeId: p.outcomeId,
       specifier: p.specifier || '',
+      ...(p.estimateStartTime != null ? { estimateStartTime: p.estimateStartTime } : {}),
     }))
 
     const endpoints = import.meta.env.PROD
@@ -510,22 +511,38 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                           )}
                         </div>
                         <div className="text-[11px] font-mono text-[#4f6458] flex items-center gap-1.5 flex-wrap">
-                          <span>
-                            Total Odds: <strong className="text-[#183b2d]">@{msg.slip.combinedOdds.toFixed(2)}x</strong>
-                          </span>
-                          <span>·</span>
-                          <span>
-                            Hit Chance: <strong className="text-[#183b2d]">{formatSlipWinChanceLabel(msg.slip.survivalProb ?? msg.slip.picks)}</strong>
-                          </span>
-                          <span>·</span>
-                          <span>{msg.slip.picks.length} legs</span>
-                          <span>·</span>
-                          <span>
-                            ₦1k Return:{' '}
-                            <strong className="text-[#183b2d]">
-                              ₦{Math.round(1000 * msg.slip.combinedOdds).toLocaleString()}
-                            </strong>
-                          </span>
+                          {(() => {
+                            const metrics = computeSlipMetrics(msg.slip!.picks)
+                            return (
+                              <>
+                                <span>
+                                  Total Odds: <strong className="text-[#183b2d]">@{msg.slip!.combinedOdds.toFixed(2)}x</strong>
+                                </span>
+                                <span>·</span>
+                                <span>
+                                  All-Win Chance: <strong className="text-[#183b2d]">{metrics.allWinChancePct !== null ? `${metrics.allWinChancePct}%` : formatSlipWinChanceLabel(msg.slip!.survivalProb ?? msg.slip!.picks)}</strong>
+                                </span>
+                                <span>·</span>
+                                <span>
+                                  Exp. Return: <strong className="text-[#183b2d]">{metrics.expectedReturnPerUnit !== null ? `${metrics.expectedReturnPerUnit.toFixed(2)}x` : 'not rated'}</strong>
+                                </span>
+                                <span>·</span>
+                                <span>{msg.slip!.picks.length} legs</span>
+                                <span>·</span>
+                                <span>
+                                  ₦1k Max Return:{' '}
+                                  <strong className="text-[#183b2d]">
+                                    ₦{Math.round(1000 * msg.slip!.combinedOdds).toLocaleString()}
+                                  </strong>
+                                </span>
+                                {metrics.warning && !String(msg.text || '').includes('Negative expected return') && (
+                                  <span className="w-full mt-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-sans text-[11px] font-medium">
+                                    {metrics.warning}
+                                  </span>
+                                )}
+                              </>
+                            )
+                          })()}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">

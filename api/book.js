@@ -89,8 +89,86 @@ export async function diagnoseFailedLegs(
   }
 }
 
+const STARTED_STATUS_RE = /\b(?:live|in[_\s-]?play|started|finished|ended|closed|settled|ft|ht|1h|2h|h1|h2|et|aet|pen)\b/i
+
+function parseStartTimeMs(val) {
+  if (val == null || val === '') return null
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return val < 1e12 ? val * 1000 : val
+  }
+  const s = String(val).trim()
+  if (/^\d+$/.test(s)) {
+    const n = Number(s)
+    if (Number.isFinite(n)) return n < 1e12 ? n * 1000 : n
+  }
+  const parsed = Date.parse(s)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
+ * Checks selections for duplicate matches (same eventId) and already-started/live games
+ * BEFORE calling SportyBet. Never removes or modifies any leg automatically.
+ */
+export function checkSelectionsBeforeBooking(
+  selections = [],
+  { nowMs = Date.now(), liveStatusMap = null } = {}
+) {
+  const startedLegIndices = []
+  const duplicateLegIndices = []
+  const duplicateEventIds = []
+  const seenEventIds = new Set()
+
+  for (let i = 0; i < selections.length; i++) {
+    const sel = selections[i] || {}
+    const evId = String(sel.eventId || '').trim()
+    if (evId) {
+      if (seenEventIds.has(evId)) {
+        duplicateLegIndices.push(i)
+        if (!duplicateEventIds.includes(evId)) duplicateEventIds.push(evId)
+      } else {
+        seenEventIds.add(evId)
+      }
+    }
+
+    const startMs = parseStartTimeMs(sel.estimateStartTime ?? sel.kickoffTime ?? null)
+    const statusStr = String(sel.matchStatus ?? sel.status ?? (evId && liveStatusMap?.get?.(evId)) ?? '').trim()
+    const isStartedByTime = startMs !== null && startMs <= nowMs
+    const isStartedByStatus = Boolean(statusStr && STARTED_STATUS_RE.test(statusStr))
+    if (isStartedByTime || isStartedByStatus) {
+      startedLegIndices.push(i)
+    }
+  }
+
+  const blockedLegIndices = [...new Set([...startedLegIndices, ...duplicateLegIndices])].sort((a, b) => a - b)
+  const parts = []
+  if (startedLegIndices.length > 0) {
+    parts.push(
+      `Started/live match detected on leg(s) ${startedLegIndices.map((i) => `#${i + 1}`).join(', ')}`
+    )
+  }
+  if (duplicateLegIndices.length > 0) {
+    parts.push(
+      `Duplicate fixture detected on leg(s) ${duplicateLegIndices.map((i) => `#${i + 1}`).join(', ')}`
+    )
+  }
+  const ok = blockedLegIndices.length === 0
+  const reason = ok
+    ? ''
+    : `${parts.join('; ')}. No leg was dropped automatically — confirm if you want to remove or swap them.`
+
+  return {
+    ok,
+    startedLegIndices,
+    duplicateLegIndices,
+    duplicateEventIds,
+    blockedLegIndices,
+    reason,
+  }
+}
+
 export default async function handler(req, res, deps = {}) {
   const postShareFn = deps.postShare || postShare
+  const nowMs = deps.nowMs ?? Date.now()
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   const gwAuth = verifyGatewayRequest(req);
@@ -111,11 +189,13 @@ export default async function handler(req, res, deps = {}) {
     return res.status(400).json({ error: 'No valid selections provided' });
   }
 
-  const selections = rawSelections.map(s => {
+  const enrichedSelections = rawSelections.map(s => {
     const item = {
       eventId: s?.eventId != null ? String(s.eventId).trim() : '',
       marketId: s?.marketId != null ? String(s.marketId).trim() : '',
       outcomeId: s?.outcomeId != null ? String(s.outcomeId).trim() : '',
+      estimateStartTime: s?.estimateStartTime ?? s?.kickoffTime ?? null,
+      matchStatus: s?.matchStatus ?? s?.status ?? null,
     };
     const spec = s?.specifier != null ? String(s.specifier).trim() : '';
     if (spec && spec !== 'undefined' && spec !== 'null') {
@@ -124,10 +204,43 @@ export default async function handler(req, res, deps = {}) {
     return item;
   });
 
+  const selections = enrichedSelections.map(({ estimateStartTime: _t, matchStatus: _st, ...clean }) => clean);
+
   const validation = validateSelections(selections);
   if (!validation.isValid) {
     return res.status(400).json({
       error: `Invalid selections payload: ${validation.invalidCount} item(s) missing marketId/outcomeId/eventId.`
+    });
+  }
+
+  // Pre-book guard: block started/live matches and duplicate fixtures and ask permission — never drop silently
+  const preCheck = checkSelectionsBeforeBooking(enrichedSelections, {
+    nowMs,
+    liveStatusMap: deps.liveStatusMap || null,
+  });
+  if (!preCheck.ok) {
+    const failedLegs = preCheck.blockedLegIndices.map((idx) => {
+      const sel = selections[idx]
+      const reasons = []
+      if (preCheck.startedLegIndices.includes(idx)) reasons.push('Match already started or live')
+      if (preCheck.duplicateLegIndices.includes(idx)) reasons.push('Duplicate match on slip')
+      return {
+        index: idx,
+        ...sel,
+        reason: reasons.join(' · '),
+      }
+    });
+    return res.status(200).json({
+      success: false,
+      requiresConfirmation: true,
+      startedLegIndices: preCheck.startedLegIndices,
+      duplicateLegIndices: preCheck.duplicateLegIndices,
+      failedLegIndices: preCheck.blockedLegIndices,
+      failedLegs,
+      validCount: selections.length - preCheck.blockedLegIndices.length,
+      totalCount: selections.length,
+      error: preCheck.reason,
+      message: preCheck.reason,
     });
   }
 

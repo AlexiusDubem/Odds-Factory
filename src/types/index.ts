@@ -161,6 +161,8 @@ export interface SlipLeg {
     marketId?: string
     outcomeId?: string
     specifier?: string
+    estimateStartTime?: number | string | null
+    matchStatus?: string | null
   }
 }
 

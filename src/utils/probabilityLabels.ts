@@ -111,3 +111,85 @@ export function formatSlipWinChanceLabel(
   return pct != null ? `${Math.round(pct)}%` : 'not rated'
 }
 
+export interface SlipMetrics {
+  combinedOdds: number
+  allWinProb: number | null
+  allWinChancePct: number | null
+  expectedReturnPerUnit: number | null
+  isNegativeExpectedReturn: boolean
+  warning: string | null
+}
+
+export function computeSlipMetrics(
+  picks: Array<{ odds?: number | null; probability?: number | null }> = []
+): SlipMetrics {
+  if (!Array.isArray(picks) || picks.length === 0) {
+    return {
+      combinedOdds: 0,
+      allWinProb: null,
+      allWinChancePct: null,
+      expectedReturnPerUnit: null,
+      isNegativeExpectedReturn: false,
+      warning: null,
+    }
+  }
+
+  let combinedOdds = 1.0
+  let validOddsCount = 0
+  let allRated = true
+  let allWinProb = 1.0
+
+  for (const p of picks) {
+    const o = Number(p?.odds || 0)
+    if (Number.isFinite(o) && o > 1.0) {
+      combinedOdds *= o
+      validOddsCount += 1
+    }
+    const rawProb = p?.probability
+    if (typeof rawProb === 'number' && Number.isFinite(rawProb) && rawProb > 0) {
+      const normalized = rawProb > 1 && rawProb <= 100 ? rawProb / 100 : rawProb
+      if (normalized > 0 && normalized <= 1) {
+        allWinProb *= normalized
+      } else {
+        allRated = false
+      }
+    } else {
+      allRated = false
+    }
+  }
+
+  const roundedOdds = validOddsCount > 0 ? Number(combinedOdds.toFixed(2)) : 0
+  const probOut = allRated ? Number(allWinProb.toFixed(6)) : null
+  const pctOut = probOut !== null ? Number((probOut * 100).toFixed(2)) : null
+  const expectedReturnPerUnit =
+    probOut !== null && roundedOdds > 1
+      ? Number((probOut * roundedOdds).toFixed(2))
+      : null
+  const isNegativeExpectedReturn =
+    expectedReturnPerUnit !== null && expectedReturnPerUnit < 1.0
+  const warning = isNegativeExpectedReturn
+    ? `⚠️ Negative expected return (${expectedReturnPerUnit.toFixed(2)}x per 1 staked) — long-run expectation is below stake.`
+    : null
+
+  return {
+    combinedOdds: roundedOdds,
+    allWinProb: probOut,
+    allWinChancePct: pctOut,
+    expectedReturnPerUnit,
+    isNegativeExpectedReturn,
+    warning,
+  }
+}
+
+export function formatSlipMetricsSummary(
+  picks: Array<{ odds?: number | null; probability?: number | null }> = []
+) {
+  const m = computeSlipMetrics(picks)
+  return {
+    totalOddsLabel: m.combinedOdds > 0 ? `@${m.combinedOdds.toFixed(2)}x` : '—',
+    allWinChanceLabel: m.allWinChancePct !== null ? `${m.allWinChancePct}%` : 'not rated',
+    expectedReturnLabel: m.expectedReturnPerUnit !== null ? `${m.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated',
+    warning: m.warning,
+  }
+}
+

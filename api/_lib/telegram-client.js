@@ -335,5 +335,13 @@ export function toBookSelection(pick = {}) {
   if (spec && spec !== 'undefined' && spec !== 'null') {
     item.specifier = spec
   }
+  const startTime = pick.estimateStartTime ?? pick.kickoffTime ?? pick.rawSelection?.estimateStartTime ?? null
+  if (startTime !== null && startTime !== undefined && startTime !== '') {
+    item.estimateStartTime = startTime
+  }
+  const status = pick.matchStatus ?? pick.status ?? pick.rawSelection?.matchStatus ?? null
+  if (status) {
+    item.matchStatus = String(status)
+  }
   return item
 }

@@ -24,7 +24,7 @@ import { explainMarketInPlainEnglish } from '../engine/allowedMarkets'
 import { batchGenerateEvidenceRationales } from '../engine/geminiService'
 import { PunterKycModal, DEFAULT_PUNTER_DNA, type PunterDna } from './PunterKycModal'
 import { CompactBanner, StatusPill, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
-import { computeSlipWinChancePct } from '../utils/probabilityLabels'
+import { computeSlipMetrics, computeSlipWinChancePct } from '../utils/probabilityLabels'
 
 interface Props {
   onSendToAudit?: (slip: Slip) => void
@@ -904,6 +904,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       if (specifier && specifier !== '') {
         item.specifier = specifier
       }
+      if (p.estimateStartTime != null) {
+        item.estimateStartTime = p.estimateStartTime
+      }
       return item
     })
 
@@ -1716,6 +1719,27 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                 </div>
               </div>
             </div>
+
+            {(() => {
+              const sm = computeSlipMetrics(chosenPicks)
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#c7d8cc] px-1">
+                    <span>
+                      Expected Return:{' '}
+                      <strong className={sm.isNegativeExpectedReturn ? 'text-amber-300' : 'text-white'}>
+                        {sm.expectedReturnPerUnit !== null ? `${sm.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated'}
+                      </strong>
+                    </span>
+                  </div>
+                  {sm.warning && (
+                    <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-400/50 text-xs text-amber-200 leading-snug">
+                      {sm.warning}
+                    </div>
+                  )}
+                </>
+              )
+            })()}
 
             {assemblyResult && (
               <div className="p-2.5 rounded-xl bg-[#0f271e]/50 border border-[#2d5543] text-xs text-[#c7d8cc] leading-snug">

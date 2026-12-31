@@ -5,7 +5,7 @@ import { db, auth } from '../config/firebase'
 import type { Slip } from '../types'
 import { UiIcon } from './ui/PremiumPrimitives'
 import { deduplicateSlips, formatSlipDate } from '../utils/slipHistory'
-import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
+import { computeSlipMetrics, computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
 
 export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => void }) {
   const [savedSlips, setSavedSlips] = useState<Slip[]>([])
@@ -425,12 +425,27 @@ export function SavedSlipsPanel({ onLoadSlip }: { onLoadSlip: (slip: Slip) => vo
                     {/* Win Chance */}
                     <div className="text-left sm:text-right">
                       <span className="text-[10px] text-[#84918a] block font-mono uppercase tracking-wider">
-                        Win Chance
+                        All-Win Chance
                       </span>
                       <span className={`inline-block font-mono font-black text-xs px-2.5 py-0.5 rounded-full border ${healthColor}`}>
                         {healthScore != null ? `${healthScore}%` : 'Not rated'}
                       </span>
                     </div>
+
+                    {(() => {
+                      const sm = computeSlipMetrics(Array.isArray(slip.legs) ? slip.legs : [])
+                      return (
+                        <div className="text-left sm:text-right">
+                          <span className="text-[10px] text-[#84918a] block font-mono uppercase tracking-wider">
+                            Exp. Return
+                          </span>
+                          <span className={`font-mono font-black text-xs ${sm.isNegativeExpectedReturn ? 'text-amber-700' : 'text-[#16201c]'}`} title={sm.warning || undefined}>
+                            {sm.expectedReturnPerUnit !== null ? `${sm.expectedReturnPerUnit.toFixed(2)}x` : 'Not rated'}
+                            {sm.isNegativeExpectedReturn ? ' ⚠️' : ''}
+                          </span>
+                        </div>
+                      )
+                    })()}
 
                     {/* Action buttons */}
                     <div className="flex items-center gap-1.5">

@@ -17,7 +17,7 @@ import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
-import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel, getPickRatingLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
+import { computeSlipMetrics, computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel, getPickRatingLabel, isUnmodelledMarket } from './_lib/probability-labels.js'
 import { evaluateSelectionProbability, validateLlmNumberGrounding } from './_lib/probability-engine.js'
 import { attachShadowReviewsToPicks } from './_lib/shadow-llm-review.js'
 import { attachShadowNewsTagsToPicks } from './_lib/prematch-news-tags.js'
@@ -800,17 +800,30 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
       })
     : ''
 
+  const slipMetrics = computeSlipMetrics(shadowReviewedLegs)
+  const expectedText = slipMetrics.expectedReturnPerUnit !== null
+    ? `Expected return: ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit.`
+    : 'Expected return: not rated.'
+  const warningText = slipMetrics.warning || ''
+  const baseReply = shortfallNote
+    ? [shortfallNote, autoExtendedNote, expectedText, warningText].filter(Boolean).join(' ')
+    : [
+        autoExtendedNote,
+        gem?.reply || `Built a ${formattedLegs.length}-leg ticket at @${combinedOdds.toFixed(2)}x combined odds (${survivalLabel} ticket win probability).`,
+        expectedText,
+        warningText,
+      ].filter(Boolean).join(' ')
+
   return {
     success: true,
     mode: 'build_ticket',
     targetReached,
-    reply: shortfallNote
-      ? [shortfallNote, autoExtendedNote].filter(Boolean).join(' ')
-      : [autoExtendedNote, gem?.reply || `Built a ${formattedLegs.length}-leg ticket at @${combinedOdds.toFixed(2)}x combined odds (${survivalLabel} ticket win probability). Review any flagged legs below or hit Get SportyBet Code.`].filter(Boolean).join(' '),
+    reply: baseReply,
     slip: {
       title: `Chat Builder · ${combinedOdds.toFixed(2)}x (${formattedLegs.length} Legs)`,
       combinedOdds,
       survivalProb,
+      slipMetrics,
       picks: shadowReviewedLegs,
     },
   }
@@ -1017,14 +1030,16 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
   await logPicksToLedger(resolvedPicks, 'chat-parse').catch(() => {})
   const shadowReviewedPicks = await attachShadowReviewsToPicks(resolvedPicks, { maxLlmPicks: 4 }).catch(() => resolvedPicks)
 
+  const slipMetrics = computeSlipMetrics(shadowReviewedPicks)
   return {
     success: true,
     mode: 'parse_slip',
-    reply: `Matched and audited ${resolvedPicks.length} live SportyBet game${resolvedPicks.length > 1 ? 's' : ''}${unmatched.length > 0 ? ` (${unmatched.length} unavailable: ${unmatched.join('; ')})` : ''}. Combined odds: @${combinedOdds.toFixed(2)}x (${survivalLabel} ticket win chance). ${riskyCount > 0 ? `⚠️ ${riskyCount} risky pick${riskyCount > 1 ? 's' : ''} flagged for removal before generating your booking code.` : 'Every leg looks clean — ready to generate your SportyBet booking code!'}`,
+    reply: `Matched and audited ${resolvedPicks.length} live SportyBet game${resolvedPicks.length > 1 ? 's' : ''}${unmatched.length > 0 ? ` (${unmatched.length} unavailable: ${unmatched.join('; ')})` : ''}. Combined odds: @${combinedOdds.toFixed(2)}x (${survivalLabel} ticket win chance). ${slipMetrics.expectedReturnPerUnit !== null ? `Expected return: ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit.` : 'Expected return: not rated.'}${slipMetrics.warning ? ` ${slipMetrics.warning}` : ''} ${riskyCount > 0 ? `⚠️ ${riskyCount} risky pick${riskyCount > 1 ? 's' : ''} flagged for removal before generating your booking code.` : 'Every leg looks clean — ready to generate your SportyBet booking code!'}`,
     slip: {
       title: `Audited Custom Slip · ${combinedOdds.toFixed(2)}x`,
       combinedOdds,
       survivalProb,
+      slipMetrics,
       picks: shadowReviewedPicks,
     },
   }
@@ -1259,14 +1274,16 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
 
   await logPicksToLedger(workingLegs, 'chat-edit').catch(() => {})
 
+  const slipMetrics = computeSlipMetrics(workingLegs)
   return {
     success: true,
     mode: 'edit_slip',
-    reply: `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ${survivalLabel} hit chance)${exactPhrase ? ` strictly using ${exactPhrase}` : ''}. Ready to book on SportyBet!`,
+    reply: `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ${survivalLabel} hit chance · ${slipMetrics.expectedReturnPerUnit !== null ? `expected return ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'expected return not rated'})${exactPhrase ? ` strictly using ${exactPhrase}` : ''}.${slipMetrics.warning ? ` ${slipMetrics.warning}` : ''} Ready to book on SportyBet!`,
     slip: {
       title: `Edited Slip · ${combinedOdds.toFixed(2)}x`,
       combinedOdds,
       survivalProb,
+      slipMetrics,
       picks: workingLegs,
     },
   }

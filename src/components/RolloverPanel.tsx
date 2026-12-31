@@ -6,6 +6,7 @@ import { isMarketFamilyAllowed } from '../engine/fixtureAnalyzer'
 import { auth, db, isFirebaseConfigured } from '../config/firebase'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { CompactBanner, MetricTile, StatusPill, UiIcon } from './ui/PremiumPrimitives'
+import { computeSlipMetrics } from '../utils/probabilityLabels'
 
 type RolloverSport = 'football'
 type RolloverRisk = 'conservative' | 'balanced' | 'aggressive'
@@ -846,24 +847,28 @@ export function RolloverPanel({ onSendToAudit }: Props) {
     fetchTodayRolloverPicks(config, nextState)
   }
 
-  const combinedOdds = Number(dailyPicks.reduce((a, p) => a * p.odds, 1).toFixed(2))
-  const todayHitChancePct = Number(
-    (dailyPicks.reduce((a, p) => a * (p.probability || 0.65), 1) * 100).toFixed(1)
-  )
+  const rolloverMetrics = computeSlipMetrics(dailyPicks)
+  const combinedOdds = rolloverMetrics.combinedOdds
+  const todayHitChancePct = rolloverMetrics.allWinChancePct
+
+  const [failedBookingLegIndices, setFailedBookingLegIndices] = useState<number[]>([])
 
   const handleBookRolloverSlip = async () => {
     if (!dailyPicks.length) return
     setIsBooking(true)
     setBookingError(null)
+    setFailedBookingLegIndices([])
     const selections = dailyPicks.map((p) => ({
       eventId: p.eventId,
       marketId: p.marketId,
       outcomeId: p.outcomeId,
       specifier: p.specifier || '',
+      ...(p.estimateStartTime != null ? { estimateStartTime: p.estimateStartTime } : {}),
     }))
     const eps = import.meta.env.PROD ? ['/api/book'] : ['/api/local/book', '/api/book']
     let code: string | null = null
     let errMsg: string | null = null
+    let failedIndices: number[] = []
 
     for (const ep of eps) {
       try {
@@ -879,6 +884,9 @@ export function RolloverPanel({ onSendToAudit }: Props) {
             code = c
             break
           }
+          if (Array.isArray(d?.failedLegIndices) && d.failedLegIndices.length > 0) {
+            failedIndices = d.failedLegIndices.filter((n: unknown) => typeof n === 'number')
+          }
           errMsg = d?.error || d?.message || errMsg
         }
       } catch (err: any) {
@@ -888,6 +896,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
     setIsBooking(false)
     setBookingCode(code)
+    setFailedBookingLegIndices(code ? [] : failedIndices)
     if (code && rolloverState?.activeDaySlip) {
       await persistState({
         ...rolloverState,
@@ -951,7 +960,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       mode: 'single_acca',
       legs,
       combinedOdds,
-      survivalProbability: todayHitChancePct,
+      survivalProbability: todayHitChancePct ?? 0,
       stakePercent: 2,
       createdAt: new Date().toISOString(),
     })
@@ -965,8 +974,12 @@ export function RolloverPanel({ onSendToAudit }: Props) {
       bookingCode ? `SportyBet Code: ${bookingCode}` : '',
       '',
       ...dailyPicks.map(
-        (p, i) =>
-          `${i + 1}. ${p.matchLabel} (${p.league})\n   Pick: ${p.market} @${p.odds.toFixed(2)} (${Math.round((p.probability || 0.65) * 100)}% est. win chance)\n   Why: ${p.modelRationale}`
+        (p, i) => {
+          const probLabel = typeof p.probability === 'number' && Number.isFinite(p.probability) && p.probability > 0
+            ? `${Math.round(p.probability * 100)}% est. win chance`
+            : 'not rated'
+          return `${i + 1}. ${p.matchLabel} (${p.league})\n   Pick: ${p.market} @${p.odds.toFixed(2)} (${probLabel})\n   Why: ${p.modelRationale}`
+        }
       ),
       '',
       'Copy-Trade Notice: Voluntary analytical selection only. No outcome is guaranteed; stake responsibly.',
@@ -1398,11 +1411,15 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               {dailyPicks.length > 0 && (
                 <div className="text-xs font-mono text-[#4f6458] mt-1 flex items-center gap-x-2 gap-y-1 flex-wrap">
                   <span>
-                    Combined Odds: <strong className="text-[#183b2d]">@{combinedOdds.toFixed(2)}x</strong> (Target {cfg.dailyTargetOdds.toFixed(2)}x)
+                    Total Odds: <strong className="text-[#183b2d]">@{combinedOdds.toFixed(2)}x</strong> (Target {cfg.dailyTargetOdds.toFixed(2)}x)
                   </span>
                   <span>·</span>
                   <span>
-                    Est. Day Hit Chance: <strong className="text-[#183b2d]">{todayHitChancePct}%</strong>
+                    All-Win Chance: <strong className="text-[#183b2d]">{todayHitChancePct !== null ? `${todayHitChancePct}%` : 'not rated'}</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Exp. Return: <strong className="text-[#183b2d]">{rolloverMetrics.expectedReturnPerUnit !== null ? `${rolloverMetrics.expectedReturnPerUnit.toFixed(2)}x` : 'not rated'}</strong>
                   </span>
                   <span>·</span>
                   <span>
@@ -1411,6 +1428,11 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                       ₦{Math.round(rolloverState.currentStake * combinedOdds).toLocaleString()}
                     </strong>
                   </span>
+                  {rolloverMetrics.warning && (
+                    <span className="w-full mt-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-sans text-[11px] font-medium">
+                      {rolloverMetrics.warning}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1631,8 +1653,36 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               )}
 
               {bookingError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-                  {bookingError}
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-2">
+                  <div>{bookingError}</div>
+                  {failedBookingLegIndices.length > 0 && (
+                    <div className="pt-1.5 border-t border-rose-200 space-y-1.5">
+                      <div className="font-bold">Flagged leg(s) (not removed automatically):</div>
+                      {failedBookingLegIndices.map((fi) => {
+                        const leg = dailyPicks[fi]
+                        if (!leg) return null
+                        return (
+                          <div key={leg.id} className="font-mono text-[11px]">
+                            • #{fi + 1} {leg.matchLabel} — {leg.market} (@{leg.odds.toFixed(2)})
+                          </div>
+                        )
+                      })}
+                      {dailyPicks.length > failedBookingLegIndices.length && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const failedSet = new Set(failedBookingLegIndices)
+                            setDailyPicks((prev) => prev.filter((_, idx) => !failedSet.has(idx)))
+                            setFailedBookingLegIndices([])
+                            setBookingError(null)
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Remove Flagged Leg(s)
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

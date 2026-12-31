@@ -14,7 +14,7 @@ import evalLegsHandler from '../eval-legs.js'
 import { invokeLocalHandler } from './telegram-client.js'
 import { logPicksToLedger } from './prediction-ledger.js'
 import { getBotSession, saveBotSession } from './bot-state-store.js'
-import { formatPickProbabilityLabel, formatSlipWinChanceLabel } from './probability-labels.js'
+import { computeSlipMetrics, formatPickProbabilityLabel, formatSlipMetricsSummary, formatSlipWinChanceLabel } from './probability-labels.js'
 import {
   WEB_ROUTES,
   buildMainMenuText,
@@ -55,10 +55,15 @@ function formatAnalystSlipResponse(data, heading, showNextHint = true) {
     return `${data.reply || 'No qualifying matches found right now.'}\n\nReply *0* for Menu.`
   }
 
-  const hitText = formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
+  const metrics = slip.slipMetrics || computeSlipMetrics(slip.picks)
+  const summary = formatSlipMetricsSummary(slip.picks)
+  const hitText = metrics.allWinChancePct !== null ? `${metrics.allWinChancePct}%` : formatSlipWinChanceLabel(slip.survivalProbability ?? slip.survivalProb ?? slip.picks)
+  const expText = metrics.expectedReturnPerUnit !== null ? `${metrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : summary.expectedReturnLabel
   const lines = [
     `*${heading}*`,
-    `Odds: *@${Number(slip.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
+    `Odds: *@${Number(slip.combinedOdds || metrics.combinedOdds || 1).toFixed(2)}x* · All-legs win chance: *${hitText}*`,
+    `Expected return: *${expText}*`,
+    ...(metrics.warning ? [metrics.warning] : []),
     '━━━━━━━━━━━━━━━',
   ]
 
@@ -154,6 +159,8 @@ async function handleBookCachedPicks(waId) {
       marketId: String(p.marketId || '').trim(),
       outcomeId: String(p.outcomeId || '').trim(),
       ...(p.specifier ? { specifier: String(p.specifier) } : {}),
+      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
+      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
     }))
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
 
@@ -205,6 +212,8 @@ async function attachCloudBookingCode(res) {
       marketId: String(p.marketId || '').trim(),
       outcomeId: String(p.outcomeId || '').trim(),
       ...(p.specifier ? { specifier: String(p.specifier) } : {}),
+      ...(p.estimateStartTime ?? p.rawSelection?.estimateStartTime ? { estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime } : {}),
+      ...(p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus ? { matchStatus: p.matchStatus ?? p.status ?? p.rawSelection?.matchStatus } : {}),
     }))
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
   if (selections.length === 0) return res
@@ -298,11 +307,15 @@ async function handleAuditCode(waId, rawCode) {
       outcomeId: targetOutId || String(matchedOut?.id || '1'),
       specifier: targetSpec || String(matchedMkt?.specifier || ''),
       odds,
+      estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime ?? null,
+      matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus ?? null,
       rawSelection: {
         eventId,
         marketId: targetMktId || String(matchedMkt?.id || '1'),
         outcomeId: targetOutId || String(matchedOut?.id || '1'),
         specifier: targetSpec || String(matchedMkt?.specifier || ''),
+        ...(ev.estimateStartTime ?? sel.estimateStartTime ? { estimateStartTime: ev.estimateStartTime ?? sel.estimateStartTime } : {}),
+        ...(ev.matchStatus ?? ev.status ?? sel.matchStatus ? { matchStatus: ev.matchStatus ?? ev.status ?? sel.matchStatus } : {}),
       },
     })
   }

@@ -15,6 +15,7 @@ import { auth, db } from '../config/firebase'
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { buildSlipDocId, buildSlipFingerprint } from '../utils/slipHistory'
 import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
+import { computeSlipMetrics } from '../utils/probabilityLabels'
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -60,6 +61,8 @@ function parseRawSelection(pick: any) {
     marketId: pick.marketId != null ? String(pick.marketId) : pick.market_id != null ? String(pick.market_id): fm?.marketId != null ? String(fm.marketId) : fm?.id != null ? String(fm.id) : outcome?.marketId != null ? String(outcome.marketId) : undefined,
     outcomeId: pick.outcomeId != null ? String(pick.outcomeId) : pick.outcome_id != null ? String(pick.outcome_id) : pick.selectionId != null ? String(pick.selectionId) : outcome?.id != null ? String(outcome.id) : outcome?.outcomeId != null ? String(outcome.outcomeId) : outcome?.outcome_id != null ? String(outcome.outcome_id) : undefined,
     specifier: pick.specifier != null ? String(pick.specifier) : fm?.specifier != null ? String(fm.specifier) : outcome?.specifier != null ? String(outcome.specifier) : '',
+    estimateStartTime: pick.estimateStartTime ?? pick.kickoffTime ?? null,
+    matchStatus: pick.matchStatus ?? pick.status ?? null,
   }
 }
 
@@ -553,7 +556,18 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     setIsGenerating(true)
     setGeneratedCode(null)
 
-    const selections = selectedSlip.legs.map(l => l.rawSelection).filter(Boolean)
+    const selections = selectedSlip.legs
+      .filter((l) => Boolean(l.rawSelection))
+      .map((l) => {
+        const rs: any = l.rawSelection
+        const startTime = (l as any).estimateStartTime ?? rs?.estimateStartTime ?? null
+        const status = (l as any).matchStatus ?? (l as any).status ?? rs?.matchStatus ?? null
+        return {
+          ...rs,
+          ...(startTime != null ? { estimateStartTime: startTime } : {}),
+          ...(status ? { matchStatus: status } : {}),
+        }
+      })
 
     if (selections.length === 0) {
       toast('error', 'Generation Failed', 'No valid market data available. Load a booking code first, then optimize.')
@@ -788,10 +802,23 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
                     : `${optaVerifiedCount} Audited · ${noOptaCount} Unverified`}
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-[#71807a]">
-              Chance All Legs Win: <strong className={survivalColor}>{selectedSlip.survivalProbability < 0.1 ? '<0.1' : selectedSlip.survivalProbability.toFixed(1)}%</strong>
-              {' · '}Total Odds: <strong className="font-mono text-[#16201c]">{selectedSlip.combinedOdds.toFixed(2)}x</strong>
-            </p>
+            {(() => {
+              const sm = computeSlipMetrics(selectedSlip.legs)
+              return (
+                <>
+                  <p className="text-xs sm:text-sm text-[#71807a]">
+                    All-Win Chance: <strong className={survivalColor}>{sm.allWinChancePct !== null ? `${sm.allWinChancePct < 0.1 ? '<0.1' : sm.allWinChancePct.toFixed(1)}%` : 'not rated'}</strong>
+                    {' · '}Total Odds: <strong className="font-mono text-[#16201c]">{selectedSlip.combinedOdds.toFixed(2)}x</strong>
+                    {' · '}Exp. Return: <strong className={sm.isNegativeExpectedReturn ? 'text-amber-700' : 'text-[#16201c]'}>{sm.expectedReturnPerUnit !== null ? `${sm.expectedReturnPerUnit.toFixed(2)}x` : 'not rated'}</strong>
+                  </p>
+                  {sm.warning && (
+                    <div className="mt-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-medium">
+                      {sm.warning}
+                    </div>
+                  )}
+                </>
+              )
+            })()}
           </div>
           <div className="flex items-center gap-1.5 flex-wrap sm:justify-end">
             <button
