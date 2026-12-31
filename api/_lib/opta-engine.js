@@ -28,6 +28,7 @@ const cache = {
   matchDetails: new Map(),   // matchId -> { ts, data }
   espnStandings: new Map(),  // leagueCode -> { ts, teams }
   espnTeamForm: new Map(),   // `${leagueCode}-${teamId}` -> { ts, form }
+  espnMatchH2H: new Map(),   // `${leagueCode}-${espnEventId}` -> { ts, h2h }
 }
 
 const MATCH_DAY_TTL = 15 * 60 * 1000
@@ -400,23 +401,36 @@ function parseRecentForm(formArray = [], teamId) {
   }
 }
 
-function parseH2H(h2hBlock) {
+export function parseH2H(h2hBlock, homeId = null, awayId = null, homeTeam = '', awayTeam = '') {
   if (!h2hBlock) return null
   const summary = Array.isArray(h2hBlock.summary) ? h2hBlock.summary : [0, 0, 0]
   const finished = (h2hBlock.matches || []).filter(
-    (m) => m.status?.finished && m.status?.scoreStr
-  ).slice(0, 6)
+    (m) => m?.status?.finished && m?.status?.scoreStr
+  ).slice(0, 5)
 
   if (finished.length === 0) {
+    const hw = summary[0] || 0
+    const dr = summary[1] || 0
+    const aw = summary[2] || 0
     return {
-      homeWins: summary[0] || 0,
-      draws: summary[1] || 0,
-      awayWins: summary[2] || 0,
+      homeWins: hw,
+      draws: dr,
+      awayWins: aw,
+      last5HomeWins: 0,
+      last5Draws: 0,
+      last5AwayWins: 0,
+      last5HomeGoals: 0,
+      last5AwayGoals: 0,
+      homeUnbeatenLast5: 0,
+      awayUnbeatenLast5: 0,
       sampleSize: 0,
       avgGoals: null,
       over1_5Rate: null,
       over2_5Rate: null,
       bttsRate: null,
+      cleanSheetRate: null,
+      recentScores: [],
+      summary: hw + dr + aw > 0 ? `H2H: ${hw}W-${dr}D-${aw}L` : null,
     }
   }
 
@@ -424,30 +438,94 @@ function parseH2H(h2hBlock) {
   let o15 = 0
   let o25 = 0
   let btts = 0
+  let cleanSheets = 0
+  let last5HomeWins = 0
+  let last5Draws = 0
+  let last5AwayWins = 0
+  let last5HomeGoals = 0
+  let last5AwayGoals = 0
+  const recentScores = []
+
+  const homeIdStr = homeId != null ? String(homeId) : ''
+  const awayIdStr = awayId != null ? String(awayId) : ''
+
   for (const m of finished) {
-    const [hs, as] = String(m.status.scoreStr).split('-').map((x) => parseInt(x.trim(), 10))
-    if (!isNaN(hs) && !isNaN(as)) {
-      totalG += hs + as
-      if (hs + as >= 2) o15++
-      if (hs + as >= 3) o25++
-      if (hs > 0 && as > 0) btts++
+    const [rawH, rawA] = String(m.status.scoreStr).split('-').map((x) => parseInt(x.trim(), 10))
+    if (isNaN(rawH) || isNaN(rawA)) continue
+
+    // Determine whether our current `homeTeam` was the home or away side in this past meeting
+    const mhId = m.home?.id != null ? String(m.home.id) : ''
+    const maId = m.away?.id != null ? String(m.away.id) : ''
+    let currentHomeWasHome = true
+    if (homeIdStr && mhId && maId) {
+      if (mhId === homeIdStr) currentHomeWasHome = true
+      else if (maId === homeIdStr) currentHomeWasHome = false
+      else if (awayIdStr && mhId === awayIdStr) currentHomeWasHome = false
+    } else if (homeTeam && (m.home?.name || m.away?.name)) {
+      const mHomeName = m.home?.name || ''
+      const mAwayName = m.away?.name || ''
+      if (teamsMatch(homeTeam, mAwayName) && !teamsMatch(homeTeam, mHomeName)) {
+        currentHomeWasHome = false
+      } else if (awayTeam && teamsMatch(awayTeam, mHomeName) && !teamsMatch(awayTeam, mAwayName)) {
+        currentHomeWasHome = false
+      }
     }
+
+    const chG = currentHomeWasHome ? rawH : rawA
+    const caG = currentHomeWasHome ? rawA : rawH
+
+    last5HomeGoals += chG
+    last5AwayGoals += caG
+    if (chG > caG) last5HomeWins++
+    else if (chG === caG) last5Draws++
+    else last5AwayWins++
+
+    totalG += rawH + rawA
+    if (rawH + rawA >= 2) o15++
+    if (rawH + rawA >= 3) o25++
+    if (rawH > 0 && rawA > 0) btts++
+    if (rawH === 0 || rawA === 0) cleanSheets++
+    recentScores.push(`${chG}-${caG}`)
   }
 
-  const n = finished.length
+  const n = recentScores.length
+  if (n === 0) return null
+
+  const avgGoals = Number((totalG / n).toFixed(2))
+  const homeUnbeatenLast5 = last5HomeWins + last5Draws
+  const awayUnbeatenLast5 = last5AwayWins + last5Draws
+  const hLabel = homeTeam || 'Home'
+  const aLabel = awayTeam || 'Away'
+  let summaryText = `Last ${n} H2H: ${last5HomeWins}W-${last5Draws}D-${last5AwayWins}L, avg ${avgGoals}g`
+  if (n >= 3 && awayUnbeatenLast5 === n) {
+    summaryText = `Last ${n} H2H: ${aLabel} unbeaten (${last5AwayWins}W-${last5Draws}D), avg ${avgGoals}g`
+  } else if (n >= 3 && homeUnbeatenLast5 === n) {
+    summaryText = `Last ${n} H2H: ${hLabel} unbeaten (${last5HomeWins}W-${last5Draws}D), avg ${avgGoals}g`
+  }
+
   return {
-    homeWins: summary[0] || 0,
-    draws: summary[1] || 0,
-    awayWins: summary[2] || 0,
+    homeWins: summary[0] || last5HomeWins,
+    draws: summary[1] || last5Draws,
+    awayWins: summary[2] || last5AwayWins,
+    last5HomeWins,
+    last5Draws,
+    last5AwayWins,
+    last5HomeGoals,
+    last5AwayGoals,
+    homeUnbeatenLast5,
+    awayUnbeatenLast5,
     sampleSize: n,
-    avgGoals: Number((totalG / n).toFixed(2)),
+    avgGoals,
     over1_5Rate: o15 / n,
     over2_5Rate: o25 / n,
     bttsRate: btts / n,
+    cleanSheetRate: cleanSheets / n,
+    recentScores,
+    summary: summaryText,
   }
 }
 
-export async function getOptaMatchDetails(matchId, homeId, awayId) {
+export async function getOptaMatchDetails(matchId, homeId, awayId, homeTeam = '', awayTeam = '') {
   if (!matchId) return null
   const now = Date.now()
   const cached = cache.matchDetails.get(matchId)
@@ -467,7 +545,7 @@ export async function getOptaMatchDetails(matchId, homeId, awayId) {
 
   const homeForm = parseRecentForm(facts.teamForm?.[0] || [], homeId)
   const awayForm = parseRecentForm(facts.teamForm?.[1] || [], awayId)
-  const h2h = parseH2H(md.content?.h2h)
+  const h2h = parseH2H(md.content?.h2h, homeId, awayId, homeTeam, awayTeam)
 
   const homeUnavail = md.content?.lineup?.homeTeam?.unavailable || []
   const awayUnavail = md.content?.lineup?.awayTeam?.unavailable || []
@@ -559,8 +637,15 @@ async function fetchEspnScoreboardDay(dateStr) {
     const h = comp?.competitors?.find((c) => c.homeAway === 'home')
     const a = comp?.competitors?.find((c) => c.homeAway === 'away')
     if (!h?.team?.displayName || !a?.team?.displayName) continue
+    const slug = ev.league?.slug || comp?.league?.slug || ''
+    const linkSlug = (ev.links || []).map((l) => l?.href || '').join(' ').match(/\/soccer\/([a-z0-9._-]+)\//i)?.[1] || ''
+    const seasonSlug = (ev.season?.type?.name || '').toLowerCase()
+    const mappedLeague = ESPN_LEAGUE_MAPPINGS.find((m) =>
+      m.keywords.some((k) => `${ev.shortName || ''} ${seasonSlug}`.toLowerCase().includes(k))
+    )?.code || ''
     parsed.push({
       espnId: ev.id,
+      leagueCode: slug || linkSlug || mappedLeague || null,
       homeName: h.team.displayName,
       homeShort: h.team.shortDisplayName || '',
       awayName: a.team.displayName,
@@ -622,72 +707,190 @@ function formStringToStats(formStr = '', recordStr = '') {
   }
 }
 
-async function getEspnTeamRecentForm(leagueCode, teamId, teamName = '') {
-  if (!leagueCode || !teamId) return null
-  const key = `${leagueCode}-${teamId}`
-  const now = Date.now()
-  const cached = cache.espnTeamForm.get(key)
-  if (cached && now - cached.ts < LEAGUE_TTL) return cached.form
-
-  const json = await fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/soccer/${leagueCode}/teams/${teamId}/schedule`, 3500)
-  if (!json || !Array.isArray(json.events)) return cached?.form || null
-
-  const completed = json.events
-    .filter((ev) => ev.competitions?.[0]?.status?.type?.completed)
-    .slice(-5)
-
-  if (completed.length === 0) return null
-
+function summarizeEspnVenueSplit(events = [], teamId) {
+  const slice = events.slice(-5)
+  if (slice.length === 0) return null
   const letters = []
-  let wins = 0, draws = 0, losses = 0
-  let totalGf = 0, totalGa = 0
-  let over15 = 0, over25 = 0, btts = 0
-  let scoredIn = 0, twoPlusScored = 0, cleanSheets = 0
-
-  for (const ev of completed) {
+  let wins = 0, draws = 0, losses = 0, totalGf = 0, totalGa = 0, cleanSheets = 0
+  for (const ev of slice) {
     const comp = ev.competitions?.[0]
     const mine = comp?.competitors?.find((c) => String(c.team?.id) === String(teamId))
     const opp = comp?.competitors?.find((c) => String(c.team?.id) !== String(teamId))
     if (!mine || !opp) continue
-    const gf = Number(mine.score?.value ?? mine.score ?? 0)
-    const ga = Number(opp.score?.value ?? opp.score ?? 0)
+    const gf = Number(mine.score?.value ?? mine.score ?? NaN)
+    const ga = Number(opp.score?.value ?? opp.score ?? NaN)
     if (isNaN(gf) || isNaN(ga)) continue
-
     totalGf += gf
     totalGa += ga
     if (gf > ga) { letters.push('W'); wins++ }
     else if (gf === ga) { letters.push('D'); draws++ }
     else { letters.push('L'); losses++ }
-
-    if (gf + ga >= 2) over15++
-    if (gf + ga >= 3) over25++
-    if (gf >= 1 && ga >= 1) btts++
-    if (gf >= 1) scoredIn++
-    if (gf >= 2) twoPlusScored++
     if (ga === 0) cleanSheets++
   }
-
-  const n = Math.max(1, letters.length)
-  const form = {
+  const played = letters.length
+  if (played === 0) return null
+  return {
     letters,
     wins,
     draws,
     losses,
-    playedCount: n,
-    totalGf,
-    totalGa,
-    gfPerGame: totalGf / n,
-    gaPerGame: totalGa / n,
-    over1_5Rate: over15 / n,
-    over2_5Rate: over25 / n,
-    bttsRate: btts / n,
-    scoredInCount: scoredIn,
-    twoPlusGoalsCount: twoPlusScored,
-    cleanSheetCount: cleanSheets,
-    summary: `${wins}W-${draws}D-${losses}L in last ${n} (${totalGf} scored, ${totalGa} conceded)`,
+    played,
+    gfPerGame: Number((totalGf / played).toFixed(2)),
+    gaPerGame: Number((totalGa / played).toFixed(2)),
+    cleanSheets,
+    formStr: letters.join('-'),
   }
-  cache.espnTeamForm.set(key, { ts: now, form })
-  return form
+}
+
+function extractH2HFromEspnSchedule(allCompleted = [], homeTeam = '', awayTeam = '') {
+  if (!awayTeam || allCompleted.length === 0) return null
+  const h2hEvents = allCompleted
+    .filter((ev) => {
+      const comps = ev.competitions?.[0]?.competitors || []
+      return comps.some((c) => teamsMatch(awayTeam, c.team?.displayName || '', c.team?.shortDisplayName || ''))
+    })
+    .slice(-5)
+    .reverse()
+  if (h2hEvents.length === 0) return null
+  const matches = h2hEvents.map((ev) => {
+    const comps = ev.competitions?.[0]?.competitors || []
+    const hc = comps.find((c) => c.homeAway === 'home') || comps[0]
+    const ac = comps.find((c) => c.homeAway === 'away') || comps[1]
+    const hs = Number(hc?.score?.value ?? hc?.score ?? NaN)
+    const as = Number(ac?.score?.value ?? ac?.score ?? NaN)
+    if (isNaN(hs) || isNaN(as)) return null
+    return {
+      status: { finished: true, scoreStr: `${hs}-${as}` },
+      home: { name: hc?.team?.displayName || '' },
+      away: { name: ac?.team?.displayName || '' },
+    }
+  }).filter(Boolean)
+  if (matches.length === 0) return null
+  return parseH2H({ matches }, null, null, homeTeam, awayTeam)
+}
+
+async function getEspnMatchH2H(leagueCode, espnEventId, homeTeam = '', awayTeam = '') {
+  if (!leagueCode || !espnEventId) return null
+  const key = `${leagueCode}-${espnEventId}`
+  const now = Date.now()
+  const cached = cache.espnMatchH2H.get(key)
+  if (cached && now - cached.ts < MATCH_DETAIL_TTL) return cached.h2h
+
+  const json = await fetchJsonSafe(
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueCode}/summary?event=${espnEventId}`,
+    3000
+  )
+  const games = json?.headToHeadGames?.[0]?.events || json?.headToHeadGames || []
+  const matches = (Array.isArray(games) ? games : [])
+    .map((g) => {
+      const scoreStr = g.score || ''
+      const m = String(scoreStr).match(/(\d+)\s*[-:]\s*(\d+)/)
+      const hName = g.homeTeam?.displayName || g.competitors?.find?.((c) => c.homeAway === 'home')?.team?.displayName || ''
+      const aName = g.awayTeam?.displayName || g.competitors?.find?.((c) => c.homeAway === 'away')?.team?.displayName || ''
+      if (m) {
+        return {
+          status: { finished: true, scoreStr: `${m[1]}-${m[2]}` },
+          home: { name: hName },
+          away: { name: aName },
+        }
+      }
+      if (g.homeTeamScore != null && g.awayTeamScore != null) {
+        return {
+          status: { finished: true, scoreStr: `${g.homeTeamScore}-${g.awayTeamScore}` },
+          home: { name: hName },
+          away: { name: aName },
+        }
+      }
+      return null
+    })
+    .filter(Boolean)
+
+  const h2h = matches.length > 0 ? parseH2H({ matches }, null, null, homeTeam, awayTeam) : null
+  cache.espnMatchH2H.set(key, { ts: now, h2h })
+  return h2h
+}
+
+async function getEspnTeamRecentForm(leagueCode, teamId, teamName = '', { opponentName = '' } = {}) {
+  if (!leagueCode || !teamId) return null
+  const key = `${leagueCode}-${teamId}`
+  const now = Date.now()
+  let entry = cache.espnTeamForm.get(key)
+  if (!entry || now - entry.ts >= LEAGUE_TTL) {
+    const json = await fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/soccer/${leagueCode}/teams/${teamId}/schedule`, 3500)
+    if (!json || !Array.isArray(json.events)) return entry?.form || null
+
+    const allCompleted = json.events.filter((ev) => ev.competitions?.[0]?.status?.type?.completed)
+    const completed = allCompleted.slice(-5)
+    if (completed.length === 0) return null
+
+    const letters = []
+    let wins = 0, draws = 0, losses = 0
+    let totalGf = 0, totalGa = 0
+    let over15 = 0, over25 = 0, btts = 0
+    let scoredIn = 0, twoPlusScored = 0, cleanSheets = 0, concededIn = 0
+
+    for (const ev of completed) {
+      const comp = ev.competitions?.[0]
+      const mine = comp?.competitors?.find((c) => String(c.team?.id) === String(teamId))
+      const opp = comp?.competitors?.find((c) => String(c.team?.id) !== String(teamId))
+      if (!mine || !opp) continue
+      const gf = Number(mine.score?.value ?? mine.score ?? 0)
+      const ga = Number(opp.score?.value ?? opp.score ?? 0)
+      if (isNaN(gf) || isNaN(ga)) continue
+
+      totalGf += gf
+      totalGa += ga
+      if (gf > ga) { letters.push('W'); wins++ }
+      else if (gf === ga) { letters.push('D'); draws++ }
+      else { letters.push('L'); losses++ }
+
+      if (gf + ga >= 2) over15++
+      if (gf + ga >= 3) over25++
+      if (gf >= 1 && ga >= 1) btts++
+      if (gf >= 1) scoredIn++
+      if (gf >= 2) twoPlusScored++
+      if (ga === 0) cleanSheets++
+      else concededIn++
+    }
+
+    const homeEvents = allCompleted.filter((ev) => {
+      const mine = ev.competitions?.[0]?.competitors?.find((c) => String(c.team?.id) === String(teamId))
+      return mine?.homeAway === 'home'
+    })
+    const awayEvents = allCompleted.filter((ev) => {
+      const mine = ev.competitions?.[0]?.competitors?.find((c) => String(c.team?.id) === String(teamId))
+      return mine?.homeAway === 'away'
+    })
+
+    const n = Math.max(1, letters.length)
+    const form = {
+      letters,
+      wins,
+      draws,
+      losses,
+      playedCount: n,
+      totalGf,
+      totalGa,
+      gfPerGame: totalGf / n,
+      gaPerGame: totalGa / n,
+      over1_5Rate: over15 / n,
+      over2_5Rate: over25 / n,
+      bttsRate: btts / n,
+      scoredInCount: scoredIn,
+      concededInCount: concededIn,
+      twoPlusGoalsCount: twoPlusScored,
+      cleanSheetCount: cleanSheets,
+      homeVenue: summarizeEspnVenueSplit(homeEvents, teamId),
+      awayVenue: summarizeEspnVenueSplit(awayEvents, teamId),
+      summary: `${wins}W-${draws}D-${losses}L in last ${n} (${totalGf} scored, ${totalGa} conceded)`,
+    }
+    entry = { ts: now, form, allCompleted }
+    cache.espnTeamForm.set(key, entry)
+  }
+
+  if (!opponentName) return entry.form
+  const seasonH2H = extractH2HFromEspnSchedule(entry.allCompleted || [], teamName, opponentName)
+  return seasonH2H ? { ...entry.form, seasonH2H } : entry.form
 }
 
 // ── 5. Dixon-Coles Bivariate Poisson Math Engine ──────────────────────────────
@@ -1366,6 +1569,145 @@ export function buildMarketDerivedFootballProfile(eventInfo) {
   }
 }
 
+/**
+ * Builds a strictly verified pre-match dossier from real league table, past-5 overall form,
+ * home/away venue splits, conceding comparison, last-5 H2H, and team news.
+ * Leaves missing fields null/empty — never invents stats.
+ */
+export function buildMatchDossier({
+  homeTeam = '',
+  awayTeam = '',
+  homeLeague = null,
+  awayLeague = null,
+  hForm = null,
+  aForm = null,
+  h2h = null,
+  homeMissingKey = 0,
+  awayMissingKey = 0,
+  missingPlayersSample = [],
+} = {}) {
+  const homeRank = homeLeague?.rank || null
+  const awayRank = awayLeague?.rank || null
+  const rankGap = homeRank && awayRank ? awayRank - homeRank : null // positive = home sits higher in table
+
+  const homeFormStr = Array.isArray(hForm?.letters) && hForm.letters.length > 0 ? hForm.letters.join('-') : null
+  const awayFormStr = Array.isArray(aForm?.letters) && aForm.letters.length > 0 ? aForm.letters.join('-') : null
+
+  const homeVenueFormStr = hForm?.homeVenue?.formStr || null
+  const awayVenueFormStr = aForm?.awayVenue?.formStr || null
+
+  const homeHomeGfPerGame =
+    hForm?.homeVenue && hForm.homeVenue.played >= 3
+      ? Number(hForm.homeVenue.gfPerGame.toFixed(2))
+      : homeLeague?.homeGfPerGame != null
+        ? Number(homeLeague.homeGfPerGame.toFixed(2))
+        : null
+  const homeHomeGaPerGame =
+    hForm?.homeVenue && hForm.homeVenue.played >= 3
+      ? Number(hForm.homeVenue.gaPerGame.toFixed(2))
+      : homeLeague?.homeGaPerGame != null
+        ? Number(homeLeague.homeGaPerGame.toFixed(2))
+        : null
+  const awayAwayGfPerGame =
+    aForm?.awayVenue && aForm.awayVenue.played >= 3
+      ? Number(aForm.awayVenue.gfPerGame.toFixed(2))
+      : awayLeague?.awayGfPerGame != null
+        ? Number(awayLeague.awayGfPerGame.toFixed(2))
+        : null
+  const awayAwayGaPerGame =
+    aForm?.awayVenue && aForm.awayVenue.played >= 3
+      ? Number(aForm.awayVenue.gaPerGame.toFixed(2))
+      : awayLeague?.awayGaPerGame != null
+        ? Number(awayLeague.awayGaPerGame.toFixed(2))
+        : null
+
+  const homeGaPerGame =
+    hForm?.gaPerGame != null
+      ? Number(hForm.gaPerGame.toFixed(2))
+      : homeLeague?.gaPerGame != null
+        ? Number(homeLeague.gaPerGame.toFixed(2))
+        : null
+  const awayGaPerGame =
+    aForm?.gaPerGame != null
+      ? Number(aForm.gaPerGame.toFixed(2))
+      : awayLeague?.gaPerGame != null
+        ? Number(awayLeague.gaPerGame.toFixed(2))
+        : null
+
+  let moreLeakySide = null
+  if (homeGaPerGame != null && awayGaPerGame != null) {
+    if (homeGaPerGame - awayGaPerGame >= 0.25) moreLeakySide = 'home'
+    else if (awayGaPerGame - homeGaPerGame >= 0.25) moreLeakySide = 'away'
+    else moreLeakySide = 'even'
+  }
+
+  const normalizedH2H = h2h
+    ? {
+        sampleSize: h2h.sampleSize || 0,
+        last5HomeWins: h2h.last5HomeWins ?? h2h.homeWins ?? 0,
+        last5Draws: h2h.last5Draws ?? h2h.draws ?? 0,
+        last5AwayWins: h2h.last5AwayWins ?? h2h.awayWins ?? 0,
+        last5HomeGoals: h2h.last5HomeGoals ?? null,
+        last5AwayGoals: h2h.last5AwayGoals ?? null,
+        homeUnbeatenLast5: h2h.homeUnbeatenLast5 ?? 0,
+        awayUnbeatenLast5: h2h.awayUnbeatenLast5 ?? 0,
+        avgGoals: h2h.avgGoals ?? null,
+        over1_5Rate: h2h.over1_5Rate ?? null,
+        over25Rate: h2h.over2_5Rate ?? null,
+        bttsRate: h2h.bttsRate ?? null,
+        recentScores: Array.isArray(h2h.recentScores) ? h2h.recentScores.slice(0, 5) : [],
+        summary: h2h.summary || null,
+      }
+    : null
+
+  const contextTags = []
+  if (normalizedH2H && normalizedH2H.sampleSize >= 3) {
+    if (normalizedH2H.awayUnbeatenLast5 >= Math.max(3, normalizedH2H.sampleSize - 1) && normalizedH2H.last5AwayWins >= 2) {
+      contextTags.push('bogey_h2h_away')
+    } else if (normalizedH2H.homeUnbeatenLast5 >= Math.max(3, normalizedH2H.sampleSize - 1) && normalizedH2H.last5HomeWins >= 2) {
+      contextTags.push('bogey_h2h_home')
+    }
+    if ((normalizedH2H.avgGoals ?? 0) >= 3.0 || (normalizedH2H.over25Rate ?? 0) >= 0.65) {
+      contextTags.push('high_scoring_h2h')
+    }
+  }
+  if ((homeHomeGaPerGame ?? homeGaPerGame ?? 0) >= 1.5) contextTags.push('leaky_home_defense')
+  if ((awayAwayGaPerGame ?? awayGaPerGame ?? 0) >= 1.5) contextTags.push('leaky_away_defense')
+  if (hForm?.homeVenue && hForm.homeVenue.played >= 3 && hForm.homeVenue.wins >= Math.ceil(hForm.homeVenue.played * 0.6)) {
+    contextTags.push('strong_home_venue_form')
+  }
+  if (aForm?.awayVenue && aForm.awayVenue.played >= 3 && aForm.awayVenue.wins + aForm.awayVenue.draws >= Math.ceil(aForm.awayVenue.played * 0.75) && aForm.awayVenue.wins >= 2) {
+    contextTags.push('strong_away_road_form')
+  }
+  if (rankGap != null && Math.abs(rankGap) >= 6) contextTags.push('table_mismatch')
+  if (homeMissingKey >= 2 || awayMissingKey >= 2 || (Array.isArray(missingPlayersSample) && missingPlayersSample.length >= 2)) {
+    contextTags.push('key_absences')
+  }
+
+  return {
+    homeTeam,
+    awayTeam,
+    homeRank,
+    awayRank,
+    homePts: homeLeague?.pts ?? null,
+    awayPts: awayLeague?.pts ?? null,
+    rankGap,
+    homeFormStr,
+    awayFormStr,
+    homeVenueFormStr,
+    awayVenueFormStr,
+    homeHomeGfPerGame,
+    homeHomeGaPerGame,
+    awayAwayGfPerGame,
+    awayAwayGaPerGame,
+    homeGaPerGame,
+    awayGaPerGame,
+    moreLeakySide,
+    h2h: normalizedH2H,
+    contextTags,
+  }
+}
+
 // ── 6. Master Fixture Data Enrichment & Independent Prediction Builder ────────
 export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDetails = false, espnMatches = []) {
   const { homeTeam, awayTeam, leagueName } = eventInfo
@@ -1378,7 +1720,7 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
   if (fmMatch) {
     ;[leagueData, matchDetail] = await Promise.all([
       getOptaLeagueData(fmMatch.leagueId),
-      skipDetails ? Promise.resolve(null) : getOptaMatchDetails(fmMatch.matchId, fmMatch.homeId, fmMatch.awayId),
+      skipDetails ? Promise.resolve(null) : getOptaMatchDetails(fmMatch.matchId, fmMatch.homeId, fmMatch.awayId, homeTeam, awayTeam),
     ])
   }
 
@@ -1408,15 +1750,22 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
     if (!hForm) hForm = formStringToStats(espnMatch.homeForm, espnMatch.homeRecord)
     if (!aForm) aForm = formStringToStats(espnMatch.awayForm, espnMatch.awayRecord)
   }
-  if (!skipDetails && ((!hForm && homeLeague?.espnId) || (!aForm && awayLeague?.espnId))) {
-    const [espnHForm, espnAForm] = await Promise.all([
-      !hForm && homeLeague?.espnId ? getEspnTeamRecentForm(homeLeague.leagueCode, homeLeague.espnId, homeTeam).catch(() => null) : Promise.resolve(null),
-      !aForm && awayLeague?.espnId ? getEspnTeamRecentForm(awayLeague.leagueCode, awayLeague.espnId, awayTeam).catch(() => null) : Promise.resolve(null),
+  let espnH2H = null
+  if (!skipDetails && (homeLeague?.espnId || awayLeague?.espnId || espnMatch?.espnId)) {
+    const leagueCode = homeLeague?.leagueCode || awayLeague?.leagueCode || espnMatch?.leagueCode || null
+    const needHForm = !hForm?.homeVenue && homeLeague?.espnId
+    const needAForm = !aForm?.awayVenue && awayLeague?.espnId
+    const needEspnH2H = (!matchDetail?.h2h || (matchDetail.h2h.sampleSize || 0) === 0) && leagueCode && espnMatch?.espnId
+    const [espnHForm, espnAForm, fetchedH2H] = await Promise.all([
+      needHForm ? getEspnTeamRecentForm(homeLeague.leagueCode, homeLeague.espnId, homeTeam, { opponentName: awayTeam }).catch(() => null) : Promise.resolve(null),
+      needAForm ? getEspnTeamRecentForm(awayLeague.leagueCode, awayLeague.espnId, awayTeam, { opponentName: homeTeam }).catch(() => null) : Promise.resolve(null),
+      needEspnH2H ? getEspnMatchH2H(leagueCode, espnMatch.espnId, homeTeam, awayTeam).catch(() => null) : Promise.resolve(null),
     ])
-    if (!hForm && espnHForm) hForm = espnHForm
-    if (!aForm && espnAForm) aForm = espnAForm
+    if (espnHForm) hForm = hForm ? { ...hForm, homeVenue: espnHForm.homeVenue, seasonH2H: espnHForm.seasonH2H, concededInCount: espnHForm.concededInCount } : espnHForm
+    if (espnAForm) aForm = aForm ? { ...aForm, awayVenue: espnAForm.awayVenue, seasonH2H: espnAForm.seasonH2H, concededInCount: espnAForm.concededInCount } : espnAForm
+    espnH2H = fetchedH2H || espnHForm?.seasonH2H || espnAForm?.seasonH2H || null
   }
-  const h2h = matchDetail?.h2h || null
+  const h2h = (matchDetail?.h2h && (matchDetail.h2h.sampleSize || 0) > 0) ? matchDetail.h2h : (espnH2H || matchDetail?.h2h || null)
 
   const hasLeagueData = Boolean(homeLeague && awayLeague)
   const hasDetailData = Boolean(hForm && aForm)
@@ -1433,31 +1782,39 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
   const hSotProxy = homeLeague?.shotsOnTargetPerGame ? (homeLeague.shotsOnTargetPerGame / 4.2) * lgAvg : null
   const aSotProxy = awayLeague?.shotsOnTargetPerGame ? (awayLeague.shotsOnTargetPerGame / 4.2) * lgAvg : null
 
-  // Home Attack: Opta xG/g (35%) + Home split GF/g (30%) + Last-5 GF/g (20%) + SoT Proxy (15%)
+  // Home Attack: xG/g (35%) + Real Home-Venue Split GF/g (30%) + Last-5 GF/g (20%) + SoT Proxy (15%)
   const hXg = homeLeague?.xgPerGame ?? homeLeague?.homeGfPerGame ?? hForm?.gfPerGame ?? lgAvg
-  const hHomeGf = homeLeague?.homeGfPerGame ?? homeLeague?.gfPerGame ?? hXg
+  const hHomeGf = (hForm?.homeVenue && hForm.homeVenue.played >= 3)
+    ? hForm.homeVenue.gfPerGame
+    : (homeLeague?.homeGfPerGame ?? homeLeague?.gfPerGame ?? hXg)
   const hRecentGf = hForm?.gfPerGame ?? hHomeGf
   const homeAttack = hSotProxy
     ? (0.35 * hXg + 0.30 * hHomeGf + 0.20 * hRecentGf + 0.15 * hSotProxy)
     : (0.40 * hXg + 0.35 * hHomeGf + 0.25 * hRecentGf)
 
-  // Away Defense: Opta xGA/g (40%) + Away split GA/g (35%) + Last-5 GA/g (25%)
+  // Away Defense: xGA/g (40%) + Real Away-Venue Split GA/g (35%) + Last-5 GA/g (25%)
   const aXga = awayLeague?.xgaPerGame ?? awayLeague?.awayGaPerGame ?? aForm?.gaPerGame ?? lgAvg
-  const aAwayGa = awayLeague?.awayGaPerGame ?? awayLeague?.gaPerGame ?? aXga
+  const aAwayGa = (aForm?.awayVenue && aForm.awayVenue.played >= 3)
+    ? aForm.awayVenue.gaPerGame
+    : (awayLeague?.awayGaPerGame ?? awayLeague?.gaPerGame ?? aXga)
   const aRecentGa = aForm?.gaPerGame ?? aAwayGa
   const awayDefenseVuln = 0.40 * aXga + 0.35 * aAwayGa + 0.25 * aRecentGa
 
-  // Away Attack: Opta xG/g (35%) + Away split GF/g (30%) + Last-5 GF/g (20%) + SoT Proxy (15%)
+  // Away Attack: xG/g (35%) + Real Away-Venue Split GF/g (30%) + Last-5 GF/g (20%) + SoT Proxy (15%)
   const aXg = awayLeague?.xgPerGame ?? awayLeague?.awayGfPerGame ?? aForm?.gfPerGame ?? (lgAvg * 0.85)
-  const aAwayGf = awayLeague?.awayGfPerGame ?? awayLeague?.gfPerGame ?? aXg
+  const aAwayGf = (aForm?.awayVenue && aForm.awayVenue.played >= 3)
+    ? aForm.awayVenue.gfPerGame
+    : (awayLeague?.awayGfPerGame ?? awayLeague?.gfPerGame ?? aXg)
   const aRecentGf = aForm?.gfPerGame ?? aAwayGf
   const awayAttack = aSotProxy
     ? (0.35 * aXg + 0.30 * aAwayGf + 0.20 * aRecentGf + 0.15 * aSotProxy)
     : (0.40 * aXg + 0.35 * aAwayGf + 0.25 * aRecentGf)
 
-  // Home Defense: Opta xGA/g (40%) + Home split GA/g (35%) + Last-5 GA/g (25%)
+  // Home Defense: xGA/g (40%) + Real Home-Venue Split GA/g (35%) + Last-5 GA/g (25%)
   const hXga = homeLeague?.xgaPerGame ?? homeLeague?.homeGaPerGame ?? hForm?.gaPerGame ?? (lgAvg * 0.90)
-  const hHomeGa = homeLeague?.homeGaPerGame ?? homeLeague?.gaPerGame ?? hXga
+  const hHomeGa = (hForm?.homeVenue && hForm.homeVenue.played >= 3)
+    ? hForm.homeVenue.gaPerGame
+    : (homeLeague?.homeGaPerGame ?? homeLeague?.gaPerGame ?? hXga)
   const hRecentGa = hForm?.gaPerGame ?? hHomeGa
   const homeDefenseVuln = 0.40 * hXga + 0.35 * hHomeGa + 0.25 * hRecentGa
 
@@ -1484,6 +1841,17 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
     } else if (rankDiff <= -6) {
       lambdaAway *= 1.05
       lambdaHome *= 0.95
+    }
+  }
+
+  // Bounded H2H side-dominance adjustment (capped at ±4.5%, requires >= 3 verified meetings)
+  if (h2h && h2h.sampleSize >= 3) {
+    if (h2h.awayUnbeatenLast5 >= 4 || h2h.last5AwayWins >= 3) {
+      lambdaAway *= 1.045
+      lambdaHome *= 0.955
+    } else if (h2h.homeUnbeatenLast5 >= 4 || h2h.last5HomeWins >= 3) {
+      lambdaHome *= 1.045
+      lambdaAway *= 0.955
     }
   }
 
@@ -1562,6 +1930,19 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
     { estimateStartTime: eventInfo?.eventObj?.estimateStartTime || null }
   )
 
+  const matchDossier = buildMatchDossier({
+    homeTeam,
+    awayTeam,
+    homeLeague,
+    awayLeague,
+    hForm,
+    aForm,
+    h2h,
+    homeMissingKey,
+    awayMissingKey,
+    missingPlayersSample: matchDetail?.missingPlayersSample || [],
+  })
+
   return {
     source: fmMatch ? 'OPTA_FOTMOB_LIVE' : 'ESPN_LIVE',
     ofiProfile: ofiPred,
@@ -1600,7 +1981,9 @@ export async function buildFixtureOptaProfile(eventInfo, fmMatches = [], skipDet
     lambdaHome: Number(lambdaHome.toFixed(2)),
     lambdaAway: Number(lambdaAway.toFixed(2)),
     projectedCorners: (homeLeague?.cornersPerGame && awayLeague?.cornersPerGame) ? projectedCorners : null,
-    h2hSummary: h2h ? `${h2h.homeWins}W-${h2h.draws}D-${h2h.awayWins}L (Avg ${h2h.avgGoals ?? '—'}g)` : null,
+    h2hSummary: matchDossier.h2h?.summary || (h2h ? `${h2h.homeWins}W-${h2h.draws}D-${h2h.awayWins}L (Avg ${h2h.avgGoals ?? '—'}g)` : null),
+    h2h: matchDossier.h2h,
+    matchDossier,
     homeMissingKey,
     awayMissingKey,
     missingPlayersSample: matchDetail?.missingPlayersSample || [],
@@ -2141,13 +2524,24 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   const hOddCtx = matchContext.homeOdds || null
   const aOddCtx = matchContext.awayOdds || null
 
-  // Guard 1: Block "Home or GG" / "Away or GG" when the named side is a clear market underdog
-  if (mId === '860' && hOddCtx && aOddCtx && hOddCtx > aOddCtx + 0.45) {
-    underdogBlocked = true
-    trapWarning = `${homeTeam} is an underdog — prefer Match Goals or opponent Double Chance over Home or GG.`
-  } else if (mId === '862' && hOddCtx && aOddCtx && aOddCtx > hOddCtx + 0.45) {
-    underdogBlocked = true
-    trapWarning = `${awayTeam} is an away underdog — avoid Away or GG.`
+  // Guard 1: Context-aware check for "Home or GG" (860) / "Away or GG" (862)
+  // Allow dynamic picks when verified H2H, BTTS, or leaky opponent defense genuinely support them!
+  const dossier = opta.matchDossier || null
+  const h2hD = dossier?.h2h || opta.h2h || null
+  if (mId === '860' && hOddCtx && aOddCtx && hOddCtx - aOddCtx > 1.50) {
+    const h2hSupportsHome = h2hD && h2hD.sampleSize >= 3 && (h2hD.homeUnbeatenLast5 >= 3 || (h2hD.bttsRate ?? 0) >= 0.60)
+    const homeVenueStrong = dossier?.contextTags?.includes('strong_home_venue_form') || dossier?.contextTags?.includes('leaky_away_defense')
+    if (p.bttsYes < 0.42 && !h2hSupportsHome && !homeVenueStrong) {
+      underdogBlocked = true
+      trapWarning = `${homeTeam} is a heavy underdog with low scoring/BTTS projection.`
+    }
+  } else if (mId === '862' && hOddCtx && aOddCtx && aOddCtx - hOddCtx > 1.50) {
+    const h2hSupportsAway = h2hD && h2hD.sampleSize >= 3 && (h2hD.awayUnbeatenLast5 >= 3 || (h2hD.bttsRate ?? 0) >= 0.60)
+    const awayVenueStrong = dossier?.contextTags?.includes('strong_away_road_form') || dossier?.contextTags?.includes('leaky_home_defense')
+    if (p.bttsYes < 0.42 && !h2hSupportsAway && !awayVenueStrong) {
+      underdogBlocked = true
+      trapWarning = `${awayTeam} is a heavy away underdog with low scoring/BTTS projection.`
+    }
   }
 
   // Guard 2: Block underdog Team Corners / Team Shots against heavy favorites
@@ -2859,6 +3253,9 @@ export function scoreSportyOutcomeWithOpta(
       source: opta.source,
       homeRank: opta.homeRank,
       awayRank: opta.awayRank,
+      homePts: opta.homePts ?? null,
+      awayPts: opta.awayPts ?? null,
+      rankGap: opta.matchDossier?.rankGap ?? null,
       homeXgPerGame: opta.homeXgPerGame,
       awayXgPerGame: opta.awayXgPerGame,
       homeXgaPerGame: opta.homeXgaPerGame,
@@ -2867,7 +3264,17 @@ export function scoreSportyOutcomeWithOpta(
       projectedCorners: opta.projectedCorners,
       homeFormStr: opta.homeFormStr,
       awayFormStr: opta.awayFormStr,
+      homeVenueFormStr: opta.matchDossier?.homeVenueFormStr ?? null,
+      awayVenueFormStr: opta.matchDossier?.awayVenueFormStr ?? null,
+      homeHomeGfPerGame: opta.matchDossier?.homeHomeGfPerGame ?? null,
+      homeHomeGaPerGame: opta.matchDossier?.homeHomeGaPerGame ?? null,
+      awayAwayGfPerGame: opta.matchDossier?.awayAwayGfPerGame ?? null,
+      awayAwayGaPerGame: opta.matchDossier?.awayAwayGaPerGame ?? null,
+      moreLeakySide: opta.matchDossier?.moreLeakySide ?? null,
       h2hSummary: opta.h2hSummary,
+      h2h: opta.h2h ?? null,
+      contextTags: opta.matchDossier?.contextTags || [],
+      matchDossier: opta.matchDossier ?? null,
       optaInsights: opta.optaInsights,
       missingPlayersSample: opta.missingPlayersSample,
       optaProb: optaEval.optaProb,
