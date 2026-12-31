@@ -1,5 +1,5 @@
 {
-  "run_at": "2026-12-29T23:21:44Z",
+  "run_at": "2026-12-31T09:55:10Z",
   "status": "ok",
   "warehouse": {
     "total_matches": 98956,
@@ -8,10 +8,20 @@
     "max_date": "2026-12-28"
   },
   "sync_stats": {
-    "skipped_download": true
+    "upserted": 98956,
+    "files_ok": 126,
+    "files_failed_count": 0,
+    "files_failed": [],
+    "dupes_in_files": 0,
+    "cleanup": {
+      "standardized": 0,
+      "removed_dupes": 0
+    },
+    "total_matches": 98956,
+    "leagues_count": 38
   },
   "live_profiles": {
-    "output_path": "C:\\Users\\User\\Desktop\\Odds Factory\\api\\_lib\\ofi_live_profiles.json",
+    "output_path": "/home/runner/work/Odds-Factory/Odds-Factory/api/_lib/ofi_live_profiles.json",
     "clubs_count": 987,
     "leagues_count": 38,
     "newest_match_date": "2026-12-28"
@@ -19,10 +29,17 @@
   "settled_accuracy": {
     "available": false,
     "reason": "FIREBASE_SERVICE_ACCOUNT not configured",
+    "predictions_collection": "ofi_predictions",
+    "settlements_collection": "ofi_prediction_settlements",
+    "logged_predictions_count": 0,
     "settled_count": 0,
     "won": 0,
     "lost": 0,
+    "half_won": 0,
+    "half_lost": 0,
     "void": 0,
-    "hit_rate": null
+    "hit_rate": null,
+    "avg_brier": null,
+    "avg_log_loss": null
   }
 }
