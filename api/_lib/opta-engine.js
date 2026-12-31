@@ -15,6 +15,7 @@
 import { predictFixtureWithOFI } from './ofi-runtime.js'
 import { ALLOWED_SPORTYBET_MARKET_IDS, isAllowedSportyMarketId } from './allowed-markets.js'
 import { isUnmodelledMarket } from './probability-labels.js'
+import { sanitizePickExplanation, getDrawSettlementBehavior } from './explanation-guard.js'
 
 const HDRS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -2636,188 +2637,255 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
   }
 }
 
-export function buildOptaPunditRationale(opta, marketName, outcomeDesc, homeTeam, awayTeam, leagueName, specifier = '', odds = null) {
-  if (!opta) return null
+function pickVariant(seedStr = '', options = []) {
+  const valid = options.filter(Boolean)
+  if (valid.length === 0) return ''
+  let h = 0
+  for (let i = 0; i < seedStr.length; i++) h = (h * 31 + seedStr.charCodeAt(i)) >>> 0
+  return valid[h % valid.length]
+}
 
-  // Honest Market-Pricing Rationale (for smaller leagues without external table feeds — never fabricates stats!)
-  if (opta.isMarketConsensus) {
-    const hOdd = opta.homeOdds
-    const aOdd = opta.awayOdds
-    const favSummary =
-      hOdd && aOdd && hOdd < aOdd - 0.25
-        ? `${homeTeam} enters as clear market favorite (@${hOdd.toFixed(2)} vs @${aOdd.toFixed(2)})`
-        : hOdd && aOdd && aOdd < hOdd - 0.25
-        ? `${awayTeam} enters as away favorite (@${aOdd.toFixed(2)} vs @${hOdd.toFixed(2)})`
-        : `${homeTeam} vs ${awayTeam} is priced evenly across SportyBet lines`
-    const mLower = (marketName || '').toLowerCase()
-    const refundNote = specifier === 'total=2' ? ' Stakes refund on exactly 2 goals.' : specifier === 'total=3' ? ' Stakes refund on exactly 3 goals.' : ''
+export function buildOptaPunditRationale(
+  opta,
+  marketName,
+  outcomeDesc,
+  homeTeam,
+  awayTeam,
+  _leagueName = '',
+  specifier = '',
+  odds = null,
+  marketId = ''
+) {
+  if (!opta || opta.isMarketConsensus) return ''
 
-    if (mLower.includes('1up')) {
-      return `Market Consensus: ${favSummary}. With ~${opta.projectedTotalXg} implied match goals, going 1 goal ahead settles 1UP under Early Payout rules.`
+  const dossier = opta.matchDossier || null
+  const h2h = dossier?.h2h || opta.h2h || null
+  const hasRank = Boolean(opta.homeRank && opta.awayRank)
+  const hasForm = Boolean(
+    (opta.homeFormStr && opta.homeFormStr !== 'N/A') ||
+    (opta.awayFormStr && opta.awayFormStr !== 'N/A')
+  )
+  const hasGoals = typeof opta.homeXgPerGame === 'number' && typeof opta.awayXgPerGame === 'number'
+  const hasH2H = Boolean(h2h && h2h.sampleSize >= 3)
+  const hasVenueSplit = Boolean(dossier?.homeHomeGaPerGame != null || dossier?.awayAwayGaPerGame != null)
+  const hasAnyFact = hasRank || hasForm || hasGoals || hasH2H || hasVenueSplit || Boolean(opta.hasRealCornerStats) || Boolean(opta.hasRealSotStats)
+  if (!hasAnyFact) return ''
+
+  const mId = String(marketId || '').trim()
+  const mLower = String(marketName || '').toLowerCase()
+  const oLower = String(outcomeDesc || '').toLowerCase()
+  const hName = homeTeam || 'Home'
+  const aName = awayTeam || 'Away'
+  const seed = `${hName}|${aName}|${mId}|${mLower}|${oLower}|${specifier}`
+
+  const drawBehavior = getDrawSettlementBehavior(mId, marketName, outcomeDesc, specifier)
+  const picksAway =
+    oLower.includes(aName.toLowerCase()) ||
+    oLower === 'away' ||
+    oLower === '2' ||
+    oLower === '3' ||
+    oLower.includes('draw/away') ||
+    oLower.includes('away or') ||
+    oLower === 'x2' ||
+    mLower.startsWith('away ') ||
+    mLower.includes('away or')
+  const picksHome =
+    !picksAway &&
+    (oLower.includes(hName.toLowerCase()) ||
+      oLower === 'home' ||
+      oLower === '1' ||
+      oLower.includes('home/draw') ||
+      oLower.includes('home or') ||
+      oLower === '1x' ||
+      mLower.startsWith('home ') ||
+      mLower.includes('home or'))
+
+  const side = picksAway ? aName : hName
+  const opp = picksAway ? hName : aName
+  const sideGf = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
+  const sideGa = picksAway ? opta.awayXgaPerGame : opta.homeXgaPerGame
+  const oppGf = picksAway ? opta.homeXgPerGame : opta.awayXgPerGame
+  const oppGa = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
+  const sideRank = picksAway ? opta.awayRank : opta.homeRank
+  const oppRank = picksAway ? opta.homeRank : opta.awayRank
+  const sideCs = picksAway ? opta.awayCleanSheetsRecent : opta.homeCleanSheetsRecent
+  const sidePlayed = picksAway ? opta.awayRecentPlayed : opta.homeRecentPlayed
+  const oppHomeAwayGa = picksAway ? dossier?.homeHomeGaPerGame : dossier?.awayAwayGaPerGame
+  const sideUnbeatenH2H = picksAway ? h2h?.awayUnbeatenLast5 : h2h?.homeUnbeatenLast5
+  const sideH2HWins = picksAway ? h2h?.last5AwayWins : h2h?.last5HomeWins
+  const pickMeta = { marketId: mId, marketName, outcomeDesc, specifier }
+
+  const finalize = (candidates) => {
+    for (const c of candidates) {
+      const cleaned = sanitizePickExplanation(c, pickMeta)
+      if (cleaned) return cleaned
     }
-    if (mLower.includes('2up')) {
-      return `Market Consensus: ${favSummary}. Early-payout 2UP cashes automatically if your team opens a 2-goal lead.`
-    }
-    if (mLower.includes('double chance') || (!mLower.includes('1x2') && (mLower.includes('1x') || mLower.includes('x2')))) {
-      return `Market Consensus: ${favSummary}. Double Chance provides draw coverage against late equalizer variance.`
-    }
-    if (mLower.includes('&') || mLower.includes(' or ') || mLower.includes('combo') || mLower.includes('multigoals')) {
-      return `Market Pricing: ${favSummary} with ~${opta.projectedTotalXg} implied goals across ${leagueName || 'this competition'}, balancing both conditions of ${outcomeDesc}.`
-    }
-    if (mLower.includes('corner')) {
-      const targetTeam = mLower.includes(homeTeam.toLowerCase()) ? homeTeam : mLower.includes(awayTeam.toLowerCase()) ? awayTeam : null
-      if (targetTeam) {
-        return `Team Corner Pricing: ${favSummary}; ${targetTeam}'s territorial pressure backs ${outcomeDesc} at SportyBet's line.`
-      }
-      return `Match Corner Pricing: ${favSummary}; tempo across ${leagueName || 'this fixture'} backs ${outcomeDesc}.`
-    }
-    if (mLower.includes('shot')) {
-      return `Shot Market Pricing: ${favSummary}; SportyBet's attacking shot line backs ${outcomeDesc}.`
-    }
-    if (mLower.includes('over/under') || mLower.includes('goal') || mLower.includes('gg') || mLower.includes('btts')) {
-      return `Market Goal Expectancy: ${favSummary} with SportyBet Over/Under pricing projecting ~${opta.projectedTotalXg} match goals.${refundNote}`
-    }
-    return `Market Consensus: ${favSummary} in ${leagueName || 'this fixture'}, supporting ${outcomeDesc}${odds ? ` @${odds.toFixed(2)}` : ''}.`
+    return ''
   }
 
-  const parts = []
-  const mLower = (marketName || '').toLowerCase()
-  const oLower = (outcomeDesc || '').toLowerCase()
-
-  const hRank = opta.homeRank ? ` (#${opta.homeRank})` : ''
-  const aRank = opta.awayRank ? ` (#${opta.awayRank})` : ''
-  const hFormTag = opta.homeFormStr && opta.homeFormStr !== 'N/A' ? `, Form ${opta.homeFormStr}` : ''
-  const aFormTag = opta.awayFormStr && opta.awayFormStr !== 'N/A' ? `, Form ${opta.awayFormStr}` : ''
-  const hDetailTag = opta.homeFormDetail ? ` (${opta.homeFormDetail})` : ''
-  const aDetailTag = opta.awayFormDetail ? ` (${opta.awayFormDetail})` : ''
-  const picksHome = oLower.includes(homeTeam.toLowerCase()) || oLower === 'home' || oLower === '1' || oLower.includes('home/draw') || oLower === '1x'
-  const picksAway = oLower.includes(awayTeam.toLowerCase()) || oLower === 'away' || oLower === '2' || oLower === '3' || oLower.includes('draw/away') || oLower === 'x2'
-  const isHomeMkt = mLower.includes(homeTeam.toLowerCase())
-  const isAwayMkt = mLower.includes(awayTeam.toLowerCase())
-
+  // Corners: ONLY when real corner averages exist
   if (mLower.includes('corner')) {
-    const isTeamCorner = isHomeMkt || isAwayMkt
-    const backed = isAwayMkt ? awayTeam : homeTeam
-    const opp = isAwayMkt ? homeTeam : awayTeam
-    const backedAtk = isAwayMkt ? opta.awayXgPerGame : opta.homeXgPerGame
-    const oppDef = isAwayMkt ? opta.homeXgaPerGame : opta.awayXgaPerGame
-    const backedDetail = isAwayMkt ? aDetailTag : hDetailTag
-    if (isTeamCorner) {
-      if (opta.hasRealCornerStats && opta.homeCornersPerGame && opta.awayCornersPerGame) {
-        const teamC = isAwayMkt ? opta.awayCornersPerGame : opta.homeCornersPerGame
-        parts.push(`Team Corner Profile: ${backed}${backedDetail} wins ${teamC} corners/game against ${opp} (${oppDef} GA/g), relevant to ${outcomeDesc}.`)
-      } else {
-        parts.push(`Team Corner Pressure: ${backed}${backedDetail} averages ${backedAtk} goals/game against ${opp} (${oppDef} GA/g), driving sustained wide attacks to clear ${outcomeDesc}.`)
-      }
-    } else if (mLower.includes('1st half') || mLower.includes('1h')) {
-      parts.push(`Early Corner Tempo: ${homeTeam} (${opta.homeXgPerGame} GF/g) and ${awayTeam} (${opta.awayXgPerGame} GF/g) force early wing pressure right from kick-off, supporting ${outcomeDesc}.`)
-    } else if (opta.hasRealCornerStats && opta.projectedCorners) {
-      parts.push(`Corner Volume: ${homeTeam} wins ${opta.homeCornersPerGame}/g and ${awayTeam} wins ${opta.awayCornersPerGame}/g (~${opta.projectedCorners} projected match corners), supporting ${outcomeDesc}.`)
-    } else {
-      parts.push(`Match Corner Outlook: ${homeTeam} (${opta.homeXgPerGame} GF/g${hFormTag}) and ${awayTeam} (${opta.awayXgPerGame} GF/g${aFormTag}) play open attacking football, supporting ${outcomeDesc}.`)
-    }
-  } else if (mLower.includes('shot')) {
-    const isTeamShot = isHomeMkt || isAwayMkt
-    const backed = isAwayMkt ? awayTeam : isHomeMkt ? homeTeam : `${homeTeam} & ${awayTeam}`
-    const atk = isAwayMkt ? opta.awayXgPerGame : opta.homeXgPerGame
-    const oppDef = isAwayMkt ? opta.homeXgaPerGame : opta.awayXgaPerGame
-    const det = isAwayMkt ? aDetailTag : hDetailTag
-    if (opta.hasRealSotStats && opta.homeSotPerGame && opta.awaySotPerGame) {
-      const teamSot = isAwayMkt ? opta.awaySotPerGame : opta.homeSotPerGame
-      parts.push(`Shot Accuracy: ${backed}${det} generates ${teamSot} shots on target/game vs ${isAwayMkt ? homeTeam : awayTeam} allowing ${oppDef} GA/g, backing ${outcomeDesc}.`)
-    } else if (isTeamShot) {
-      parts.push(`Shot Creation: ${backed}${det} averages ${atk} goals/game while ${isAwayMkt ? homeTeam : awayTeam} concedes ${oppDef}/game, keeping high shot-on-target volume for ${outcomeDesc}.`)
-    } else {
-      parts.push(`Combined Shot Volume: ${homeTeam} (${opta.homeXgPerGame} GF/g${hFormTag}) vs ${awayTeam} (${opta.awayXgPerGame} GF/g${aFormTag}) projects open chances for ${outcomeDesc}.`)
-    }
-  } else if (mLower.includes('1up')) {
-    const backed = picksAway ? awayTeam : homeTeam
-    const backedRank = picksAway ? aRank : hRank
-    const det = picksAway ? aDetailTag : hDetailTag
-    const atk = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
-    const oppDef = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
-    parts.push(
-      `Early Lead Profile: ${backed}${backedRank}${det} scores ${atk} GF/g against a defense conceding ${oppDef} GA/g. Scoring first settles 1UP under Early Payout rules.`
-    )
-  } else if (mLower.includes('2up')) {
-    const backed = picksAway ? awayTeam : homeTeam
-    const backedRank = picksAway ? aRank : hRank
-    const det = picksAway ? aDetailTag : hDetailTag
-    const favXg = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
-    const oppXga = picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame
-    parts.push(
-      `Attack Profile: ${backed}${backedRank}${det} averages ${favXg} goals/match while opponents allow ${oppXga}/match. Any 2-goal lead pays out 2UP immediately.`
-    )
-  } else if (mLower.includes('double chance') || (!mLower.includes('1x2') && (mLower.includes('1x') || mLower.includes('x2'))) || oLower.includes('or draw')) {
-    const side = picksAway ? `${awayTeam}${aRank}${aDetailTag}` : `${homeTeam}${hRank}${hDetailTag}`
-    const opp = picksAway ? `${homeTeam}${hRank}` : `${awayTeam}${aRank}`
-    const conceded = picksAway ? opta.awayXgaPerGame : opta.homeXgaPerGame
-    const atk = picksAway ? opta.awayXgPerGame : opta.homeXgPerGame
-    parts.push(
-      `Unbeaten Cushion: ${side} (${atk} GF/g, ${conceded} GA/g) matches up well against ${opp} — both win and draw cash this selection.`
-    )
-  } else if (isHomeMkt || isAwayMkt) {
-    // Specific Individual Team Goals (e.g. Chelsea Over 1.5, Arsenal Over 0.5)
-    const backed = isAwayMkt ? `${awayTeam}${aRank}` : `${homeTeam}${hRank}`
-    const opp = isAwayMkt ? `${homeTeam}${hRank}` : `${awayTeam}${aRank}`
-    const atk = isAwayMkt ? opta.awayXgPerGame : opta.homeXgPerGame
-    const oppConcede = isAwayMkt ? opta.homeXgaPerGame : opta.awayXgaPerGame
-    const twoPlus = isAwayMkt ? opta.awayRecentTwoPlusCount : opta.homeRecentTwoPlusCount
-    const played = isAwayMkt ? opta.awayRecentPlayed : opta.homeRecentPlayed
-    const streakNote = twoPlus != null && played ? ` Scored 2+ goals in ${twoPlus} of their last ${played} games.` : (isAwayMkt ? aDetailTag : hDetailTag)
-    parts.push(
-      `Team Scoring Focus: ${backed} averages ${atk} goals/match against ${opp} conceding ${oppConcede}/match.${streakNote}`
-    )
-  } else if (mLower.includes('&') || mLower.includes(' or ') || mLower.includes('combo') || mLower.includes('multigoals')) {
-    parts.push(
-      `Combined Match Profile: ${homeTeam}${hRank} (${opta.homeXgPerGame} GF / ${opta.homeXgaPerGame} GA${hFormTag}) vs ${awayTeam}${aRank} (${opta.awayXgPerGame} GF / ${opta.awayXgaPerGame} GA${aFormTag}) projects ${opta.projectedTotalXg} match goals, supporting ${outcomeDesc}.`
-    )
-  } else if (mLower.includes('win either half') || mLower.includes('never down') || mLower.includes('lead by')) {
-    const backed = picksAway ? awayTeam : homeTeam
-    const det = picksAway ? aDetailTag : hDetailTag
-    parts.push(
-      `Segment Advantage: ${backed}${det} (${picksAway ? opta.awayXgPerGame : opta.homeXgPerGame} GF/match) outpaces opponent defense (${picksAway ? opta.homeXgaPerGame : opta.awayXgaPerGame} GA/match), needing only one winning half.`
-    )
-  } else if (mLower.includes('clean sheet') || mLower.includes('win to nil')) {
-    const backed = picksAway ? `${awayTeam}${aRank}` : `${homeTeam}${hRank}`
-    const cs = picksAway ? opta.awayCleanSheetsRecent : opta.homeCleanSheetsRecent
-    const played = picksAway ? opta.awayRecentPlayed : opta.homeRecentPlayed
-    const csNote = cs != null && played ? ` (${cs} clean sheets in last ${played})` : ''
-    const defRate = picksAway ? opta.awayXgaPerGame : opta.homeXgaPerGame
-    const oppAtk = picksAway ? opta.homeXgPerGame : opta.awayXgPerGame
-    parts.push(
-      `Defensive Control: ${backed}${csNote} concedes just ${defRate} GA/match while ${picksAway ? homeTeam : awayTeam} averages ${oppAtk} GF/match.`
-    )
-  } else if (specifier === 'total=2' || specifier === 'total=3' || oLower.includes('over 1.5') || oLower.includes('over 2.5') || oLower.includes('over 0.5') || mLower.includes('over/under')) {
-    const o15 = opta.homeRecentOver15Pct != null && opta.awayRecentOver15Pct != null
-      ? ` Combined recent Over 1.5 hit rate: ${Math.round((opta.homeRecentOver15Pct + opta.awayRecentOver15Pct) / 2)}%.`
-      : ''
-    const refundNote = specifier === 'total=2' ? ' Stakes refund if exactly 2 goals.' : specifier === 'total=3' ? ' Stakes refund if exactly 3 goals.' : ''
-    parts.push(
-      `Goal Expectancy: ${opta.projectedTotalXg} projected match goals (${homeTeam}${hRank} ${opta.homeXgPerGame} GF / ${opta.homeXgaPerGame} GA${hFormTag} vs ${awayTeam}${aRank} ${opta.awayXgPerGame} GF / ${opta.awayXgaPerGame} GA${aFormTag}).${o15}${refundNote}`
-    )
-  } else if (mLower.includes('both teams') || mLower.includes('gg') || mLower.includes('btts')) {
-    parts.push(
-      `Mutual Scoring Threat: ${homeTeam}${hDetailTag} creates ${opta.homeXgPerGame} GF & concedes ${opta.homeXgaPerGame} GA/g, while ${awayTeam}${aDetailTag} creates ${opta.awayXgPerGame} GF & concedes ${opta.awayXgaPerGame} GA/g.`
-    )
-  } else {
-    const backed = picksAway ? `${awayTeam}${aRank}${aDetailTag}` : picksHome ? `${homeTeam}${hRank}${hDetailTag}` : `${homeTeam} vs ${awayTeam}`
-    const upsetNote = odds && odds >= 2.20 ? ' Upset backed by superior rank, goal differential, and recent form:' : ''
-    parts.push(
-      `Matchup Profile:${upsetNote} ${backed} (${homeTeam}${hRank} ${opta.homeXgPerGame} GF, ${opta.homeXgaPerGame} GA${hFormTag} vs ${awayTeam}${aRank} ${opta.awayXgPerGame} GF, ${opta.awayXgaPerGame} GA${aFormTag}).`
-    )
+    if (!opta.hasRealCornerStats || !opta.homeCornersPerGame || !opta.awayCornersPerGame) return ''
+    const isTeam = mLower.includes(hName.toLowerCase()) || mLower.includes(aName.toLowerCase())
+    const teamC = picksAway ? opta.awayCornersPerGame : opta.homeCornersPerGame
+    return finalize([
+      isTeam ? `${side} averages ${teamC} corners per game against ${opp}.` : '',
+      opta.projectedCorners ? `Both clubs combine for ${opta.projectedCorners} projected corners here.` : '',
+      `${hName} (${opta.homeCornersPerGame}) and ${aName} (${opta.awayCornersPerGame}) average steady corner volume.`,
+    ])
   }
 
-  if (opta.optaInsights && opta.optaInsights.length > 0) {
-    parts.push(`Key Fact: ${opta.optaInsights[0]}.`)
-  } else if (opta.h2hSummary) {
-    parts.push(`Head-to-Head: ${opta.h2hSummary}.`)
-  }
-  if (opta.missingPlayersSample && opta.missingPlayersSample.length > 0) {
-    parts.push(`Team news: ${opta.missingPlayersSample.slice(0, 2).join(', ')}.`)
+  // Shots / SoT: ONLY when real shot-on-target stats exist
+  if (mLower.includes('shot')) {
+    if (!opta.hasRealSotStats || !opta.homeSotPerGame || !opta.awaySotPerGame) return ''
+    const teamSot = picksAway ? opta.awaySotPerGame : opta.homeSotPerGame
+    return finalize([
+      `${side} puts ${teamSot} shots on target per game.`,
+      `${hName} (${opta.homeSotPerGame}) and ${aName} (${opta.awaySotPerGame}) trade regular shots on target.`,
+    ])
   }
 
-  return parts.join(' ')
+  // Cards / bookings: no fabricated goal-based card claims
+  if (mLower.includes('card') || mLower.includes('booking')) return ''
+
+  // OR-combos (Home/Draw/Away or Over/Under/GG/Clean Sheet)
+  if (mLower.includes(' or ') || ['854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '800833'].includes(mId)) {
+    const h2hLine =
+      hasH2H && sideUnbeatenH2H >= 3
+        ? `${side} unbeaten in ${sideUnbeatenH2H} of ${h2h.sampleSize} H2H meetings.`
+        : hasH2H && h2h.bttsRate >= 0.6 && (mLower.includes('gg') || mLower.includes('btts'))
+          ? `Both teams scored in ${Math.round(h2h.bttsRate * h2h.sampleSize)} of ${h2h.sampleSize} H2H.`
+          : hasH2H && h2h.over2_5Rate >= 0.6 && mLower.includes('over 2.5')
+            ? `${Math.round(h2h.over2_5Rate * h2h.sampleSize)} of ${h2h.sampleSize} H2H topped 2.5 goals.`
+            : ''
+    const leakLine =
+      oppHomeAwayGa != null && oppHomeAwayGa >= 1.3
+        ? `${opp} concedes ${oppHomeAwayGa} per ${picksAway ? 'home' : 'away'} game.`
+        : hasGoals
+          ? `${side} averages ${sideGf} goals while ${opp} allows ${oppGa}.`
+          : ''
+    return finalize([
+      pickVariant(seed, [h2hLine, leakLine]),
+      h2hLine,
+      leakLine,
+      opta.projectedTotalXg != null ? `Both sides average ${opta.projectedTotalXg} combined expected goals.` : '',
+    ])
+  }
+
+  // Draw No Bet (refunds stake on draw — NEVER claim draw wins/covers!)
+  if (drawBehavior === 'refunds') {
+    return finalize([
+      hasH2H && sideUnbeatenH2H >= 3 ? `${side} unbeaten in ${sideUnbeatenH2H} of ${h2h.sampleSize} H2H; draw refunds stake.` : '',
+      hasGoals ? `${side} scores ${sideGf} per game; draw returns the stake.` : '',
+      hasRank ? `#${sideRank} ${side} faces #${oppRank} ${opp}; draw refunds stake.` : '',
+    ])
+  }
+
+  // Double Chance 12 (Home or Away — draw LOSES!)
+  if (drawBehavior === 'loses' && (mId === '10' || mId === '63' || mId === '85' || mLower.includes('double chance'))) {
+    return finalize([
+      pickVariant(seed, [
+        hasGoals ? `${hName} and ${aName} average ${opta.projectedTotalXg} combined expected goals.` : '',
+        hasH2H && h2h.last5Draws === 0 ? `No draws in the last ${h2h.sampleSize} H2H meetings.` : '',
+        hasGoals ? `${hName} (${opta.homeXgPerGame} GF) and ${aName} (${opta.awayXgPerGame} GF) rarely settle cautiously.` : '',
+      ]),
+      hasGoals ? `${hName} and ${aName} combine for ${opta.projectedTotalXg} expected goals.` : '',
+    ])
+  }
+
+  // Double Chance 1X / X2 (draw wins)
+  if (drawBehavior === 'wins' && (mId === '10' || mId === '63' || mId === '85' || mLower.includes('double chance'))) {
+    return finalize([
+      pickVariant(seed, [
+        hasH2H && sideUnbeatenH2H >= 3 ? `${side} avoided defeat in ${sideUnbeatenH2H} of ${h2h.sampleSize} H2H.` : '',
+        oppHomeAwayGa != null && hasGoals ? `${side} allows ${sideGa} per game against ${opp} (${oppGf} GF).` : '',
+        hasRank ? `#${sideRank} ${side} sits ahead of #${oppRank} ${opp} with ${sideGa} GA.` : '',
+        hasGoals ? `${side} scores ${sideGf} and concedes ${sideGa} per game.` : '',
+      ]),
+      hasGoals ? `${side} concedes ${sideGa} per game vs ${opp} (${oppGf} GF).` : '',
+    ])
+  }
+
+  // Clean sheet / Win to nil
+  if (mLower.includes('clean sheet') || mLower.includes('win to nil')) {
+    return finalize([
+      sideCs != null && sidePlayed ? `${side} kept ${sideCs} clean sheets in their last ${sidePlayed}.` : '',
+      hasGoals ? `${side} concedes ${sideGa} while ${opp} scores ${oppGf} per game.` : '',
+    ])
+  }
+
+  // 1UP / 2UP early payout
+  if (mLower.includes('1up') || mLower.includes('2up')) {
+    const leadLabel = mLower.includes('2up') ? '2UP' : '1UP'
+    return finalize([
+      pickVariant(seed, [
+        hasGoals ? `${side} averages ${sideGf} goals against ${opp} allowing ${oppGa}.` : '',
+        hasH2H && sideH2HWins >= 2 ? `${side} won ${sideH2HWins} of the last ${h2h.sampleSize} H2H.` : '',
+        hasRank && sideRank < oppRank ? `#${sideRank} ${side} outranks #${oppRank} ${opp} heading into ${leadLabel}.` : '',
+      ]),
+      hasGoals ? `${side} averages ${sideGf} goals while ${opp} concedes ${oppGa}.` : '',
+    ])
+  }
+
+  // BTTS / GG / NG
+  if (mLower.includes('both teams') || mLower.includes('gg') || mLower.includes('btts')) {
+    const isNo = oLower === 'no' || oLower.includes('ng')
+    return finalize([
+      isNo && hasH2H && h2h.cleanSheetRate >= 0.6 ? `${Math.round(h2h.cleanSheetRate * h2h.sampleSize)} of ${h2h.sampleSize} H2H ended with a clean sheet.` : '',
+      !isNo && hasH2H && h2h.bttsRate >= 0.6 ? `Both sides scored in ${Math.round(h2h.bttsRate * h2h.sampleSize)} of ${h2h.sampleSize} H2H.` : '',
+      isNo && sideCs != null && sidePlayed ? `${side} kept ${sideCs} clean sheets in their last ${sidePlayed}.` : '',
+      !isNo && hasGoals ? `${hName} allows ${opta.homeXgaPerGame} and ${aName} allows ${opta.awayXgaPerGame} per game.` : '',
+      hasGoals ? `${hName} averages ${opta.homeXgPerGame} GF against ${aName} (${opta.awayXgPerGame} GF).` : '',
+    ])
+  }
+
+  // Over/Under Goals (full-time or team totals or halves)
+  if (mLower.includes('over/under') || mLower.includes('goal') || mId === '18' || mId === '19' || mId === '20' || mId === '68' || mId === '90') {
+    const isUnder = oLower.includes('under')
+    if (mId === '19' || mId === '20') {
+      return finalize([
+        hasGoals ? `${side} averages ${sideGf} goals vs ${opp} conceding ${oppGa}.` : '',
+        opta.homeRecentTwoPlusCount != null && mId === '19' && sidePlayed ? `${side} scored 2+ in ${opta.homeRecentTwoPlusCount} of last ${sidePlayed}.` : '',
+      ])
+    }
+    return finalize([
+      pickVariant(seed, [
+        hasH2H && h2h.avgGoals != null && ((isUnder && h2h.avgGoals <= 2.3) || (!isUnder && h2h.avgGoals >= 2.6))
+          ? `Last ${h2h.sampleSize} H2H averaged ${h2h.avgGoals} goals.`
+          : '',
+        !isUnder && opta.homeRecentOver15Pct != null && opta.awayRecentOver15Pct != null
+          ? `Recent games cleared 1.5 goals ${Math.round((opta.homeRecentOver15Pct + opta.awayRecentOver15Pct) / 2)}% of the time.`
+          : '',
+        hasGoals ? `${hName} and ${aName} project ${opta.projectedTotalXg} combined goals.` : '',
+        specifier === 'total=2' ? `Expects ${opta.projectedTotalXg} goals; exactly 2 refunds stake.` : '',
+        specifier === 'total=3' ? `Expects ${opta.projectedTotalXg} goals; exactly 3 refunds stake.` : '',
+      ]),
+      hasGoals ? `Teams combine for ${opta.projectedTotalXg} expected goals.` : '',
+    ])
+  }
+
+  // Handicaps (European 14 & Asian 16)
+  if (mId === '14' || mId === '16' || mLower.includes('handicap')) {
+    return finalize([
+      pickVariant(seed, [
+        hasGoals ? `${side} scores ${sideGf} while ${opp} allows ${oppGa} per game.` : '',
+        hasRank ? `#${sideRank} ${side} meets #${oppRank} ${opp} on current form.` : '',
+        hasH2H && sideUnbeatenH2H >= 3 ? `${side} avoided defeat in ${sideUnbeatenH2H} of ${h2h.sampleSize} H2H.` : '',
+      ]),
+      hasGoals ? `${side} posts ${sideGf} GF against ${opp} (${oppGa} GA).` : '',
+    ])
+  }
+
+  // Default (1X2 / 1H Result / Specials / Combos)
+  return finalize([
+    pickVariant(seed, [
+      hasH2H && sideH2HWins >= 3 ? `${side} won ${sideH2HWins} of the last ${h2h.sampleSize} H2H.` : '',
+      hasRank && (picksHome || picksAway) ? `#${sideRank} ${side} averages ${sideGf} GF against #${oppRank} ${opp}.` : '',
+      (picksHome || picksAway) && hasGoals ? `${side} scores ${sideGf} per game while ${opp} allows ${oppGa}.` : '',
+      hasGoals ? `${hName} (${opta.homeXgPerGame} GF) meets ${aName} (${opta.awayXgPerGame} GF).` : '',
+    ]),
+    hasGoals ? `${hName} (${opta.homeXgPerGame} GF) faces ${aName} (${opta.awayXgPerGame} GF).` : '',
+  ])
 }
 
 /**
@@ -3209,7 +3277,7 @@ export function scoreSportyOutcomeWithOpta(
     formattedPickLabel = `${mDesc}: ${oDesc}`
   }
 
-  const rationale = buildOptaPunditRationale(opta, mDesc, oDesc, home, away, tournamentName, specifier, odds)
+  const rationale = buildOptaPunditRationale(opta, mDesc, oDesc, home, away, tournamentName, specifier, odds, mIdStr)
   const unmodelled = isUnmodelledMarket({ marketFamily: family, marketName: mDesc, market: formattedPickLabel, marketId: mIdStr })
   const probabilitySource = optaEval.rawOfiProb != null && !unmodelled
     ? 'model'

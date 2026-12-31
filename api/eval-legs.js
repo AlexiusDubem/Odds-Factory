@@ -22,6 +22,7 @@ import { verifyRolloverLegsResults } from './_lib/rollover-settlement.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import { generateShadowLlmReview } from './_lib/shadow-llm-review.js'
+import { sanitizePickExplanation } from './_lib/explanation-guard.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -358,17 +359,9 @@ export default async function handler(req, res) {
         ? `${closestSwap.market} (~${Math.round(closestSwap.probability * 100)}% win chance · @${closestSwap.odds.toFixed(2)})`
         : null
 
-      const proof = buildOptaPunditRationale(opta, desc.mDesc, desc.oDesc, home, away, l.league || '', desc.spec, odds)
-      const injurySuffix = newsCtx?.injuries?.[0] ? ` Injury Alert: ${newsCtx.injuries[0]}` : ''
-      const newsSuffix = !injurySuffix && newsCtx?.bullets?.[0] ? ` News: ${newsCtx.bullets[0]}` : ''
-      const formSuffix = (newsCtx?.homeFormStr || newsCtx?.awayFormStr) ? ` Scraped Form: ${home} (${newsCtx.homeFormStr || '—'}) vs ${away} (${newsCtx.awayFormStr || '—'}).` : ''
-
-      let rationale = `${proof}${formSuffix}${injurySuffix}${newsSuffix}`
-      if (optaEval.trapWarning) {
-        rationale = `⚠️ Risky Leg: ${optaEval.trapWarning} ${proof}${formSuffix}${suggestedAlternative ? ` Lower-odds alternative: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
-      } else if (shouldDrop) {
-        rationale = `⚠️ Higher-Variance Leg (${Math.round(trueProb * 100)}% model est. vs @${odds.toFixed(2)}). ${proof}${formSuffix}${suggestedAlternative ? ` Lower-odds alternative: ${suggestedAlternative}.` : ''}${injurySuffix}${newsSuffix}`
-      }
+      const proof = buildOptaPunditRationale(opta, desc.mDesc, desc.oDesc, home, away, l.league || '', desc.spec, odds, desc.mId)
+      const pickMeta = { marketId: desc.mId, marketName: desc.mDesc, outcomeDesc: desc.oDesc, specifier: desc.spec }
+      const rationale = sanitizePickExplanation(proof, pickMeta)
 
       return {
         legId: l.id,
@@ -388,13 +381,24 @@ export default async function handler(req, res) {
         optaStats: {
           homeRank: opta.homeRank,
           awayRank: opta.awayRank,
+          homePts: opta.homePts ?? null,
+          awayPts: opta.awayPts ?? null,
+          rankGap: opta.matchDossier?.rankGap ?? null,
           homeXgPerGame: opta.homeXgPerGame,
           awayXgPerGame: opta.awayXgPerGame,
+          homeXgaPerGame: opta.homeXgaPerGame,
+          awayXgaPerGame: opta.awayXgaPerGame,
           projectedTotalXg: opta.projectedTotalXg,
           projectedCorners: opta.projectedCorners,
           homeFormStr: opta.homeFormStr,
           awayFormStr: opta.awayFormStr,
+          homeVenueFormStr: opta.matchDossier?.homeVenueFormStr ?? null,
+          awayVenueFormStr: opta.matchDossier?.awayVenueFormStr ?? null,
+          moreLeakySide: opta.matchDossier?.moreLeakySide ?? null,
           h2hSummary: opta.h2hSummary,
+          h2h: opta.h2h ?? null,
+          matchDossier: opta.matchDossier ?? null,
+          contextTags: opta.matchDossier?.contextTags || [],
           optaInsights: opta.optaInsights,
           trapWarning: optaEval.trapWarning,
           liveNews: newsCtx?.bullets || [],
@@ -403,27 +407,48 @@ export default async function handler(req, res) {
       }
     })
 
-    // Gemini ONLY translates OFI audit outputs into crisp explanations
+    // AI translates OFI audit records into single concise human sentences (no user data, no invented stats)
     const auditable = evals.filter((e) => e.status !== 'NO_DATA')
-    if (auditable.length > 0 && process.env.GEMINI_API_KEY) {
+    if (auditable.length > 0) {
       const legSummary = auditable.map((evItem) => {
         const legObj = legs.find((x) => x.id === evItem.legId) || {}
-        return `ID:${evItem.legId} | ${legObj.matchLabel || ''} | Market:${legObj.market || ''} @${legObj.odds || ''} | Status:${evItem.status} | ShouldSwap:${evItem.shouldDrop} | OFIProb:${Math.round((evItem.trueProbability || 0.5) * 100)}% | ClosestSwap:${evItem.suggestedAlternative || 'None'} | Facts:${evItem.rationale}`
+        const o = evItem.optaStats || {}
+        const d = o.matchDossier || {}
+        const facts = [
+          o.homeRank && o.awayRank ? `Table #${o.homeRank} vs #${o.awayRank}` : '',
+          o.homeFormStr && o.homeFormStr !== 'N/A' ? `L5 ${o.homeFormStr} vs ${o.awayFormStr || '—'}` : '',
+          d.homeVenueFormStr ? `Home venue ${d.homeVenueFormStr}` : '',
+          d.awayVenueFormStr ? `Away road ${d.awayVenueFormStr}` : '',
+          d.moreLeakySide && d.moreLeakySide !== 'even' ? `Concedes more: ${d.moreLeakySide}` : '',
+          o.h2hSummary || '',
+          o.homeXgPerGame != null && o.awayXgPerGame != null ? `GF/GA ${o.homeXgPerGame}/${o.homeXgaPerGame ?? '—'} vs ${o.awayXgPerGame}/${o.awayXgaPerGame ?? '—'}` : '',
+          o.liveNews?.[0] ? `News: ${o.liveNews[0]}` : '',
+        ].filter(Boolean).join('; ')
+        return `ID:${evItem.legId} | ${legObj.matchLabel || ''} | Market:${legObj.market || ''} @${legObj.odds || ''} | Facts:${facts || 'none'}`
       }).join('\n')
 
       const polished = await callGemini({
-        prompt: `Translate these OFI audit records into crisp 1-2 sentence human explanations. Never mention "Opta" or "FotMob". Never invent numbers not in Facts. If ShouldSwap is true, start with "⚠️ Risky: " and highlight ClosestSwap if present.\n\n${legSummary}\n\nReturn ONLY JSON mapping each leg ID to its explanation.`,
+        prompt: `Write EXACTLY one complete human football-pundit sentence strictly under 20 words for each pick, using ONLY verified Facts. If Facts is "none", return "". Never use template headers ("Matchup Profile", "Goal Expectancy", "Unbeaten Cushion"), never mention "Opta" or "FotMob", never promise wins, and never say a draw covers unless it wins on a draw (DNB refunds stake).\n\n${legSummary}\n\nReturn ONLY JSON mapping each leg ID to its sentence.`,
         json: true,
-        temperature: 0.2,
-        maxOutputTokens: 2200,
+        temperature: 0.25,
+        maxOutputTokens: 2000,
         timeoutMs: 6000,
       })
       if (polished && typeof polished === 'object') {
         for (const evItem of evals) {
-          const text = polished[evItem.legId]
-          if (typeof text === 'string' && text.trim().length > 15 && !/opta|fotmob/i.test(text)) {
-            evItem.rationale = text.trim()
-          }
+          const legObj = legs.find((x) => x.id === evItem.legId) || {}
+          const o = evItem.optaStats || {}
+          const d = o.matchDossier || {}
+          const h = d.h2h || o.h2h || null
+          const allowedNums = [
+            Number(legObj.odds), evItem.trueProbability, evItem.rawModelProbability,
+            o.homeRank, o.awayRank, o.homeXgPerGame, o.awayXgPerGame, o.homeXgaPerGame, o.awayXgaPerGame,
+            o.projectedTotalXg, o.projectedCorners, d.homeHomeGfPerGame, d.homeHomeGaPerGame,
+            d.awayAwayGfPerGame, d.awayAwayGaPerGame, h?.sampleSize, h?.last5HomeWins,
+            h?.last5Draws, h?.last5AwayWins, h?.homeUnbeatenLast5, h?.awayUnbeatenLast5, h?.avgGoals,
+          ].filter((v) => typeof v === 'number' && Number.isFinite(v))
+          const cleaned = sanitizePickExplanation(polished[evItem.legId], legObj, allowedNums)
+          if (cleaned) evItem.rationale = cleaned
         }
       }
     }

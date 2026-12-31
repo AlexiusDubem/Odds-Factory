@@ -3,72 +3,27 @@ export function buildFootballPunditRationale(
   pick: DailySurePick,
   homeTeam: string,
   awayTeam: string,
-  league: string
+  _league: string
 ): string {
-  // Prefer computed data-backed rationale if already supplied cleanly
-  if (pick.optaStats && pick.modelRationale && pick.modelRationale.trim().length > 20 && !/opta/i.test(pick.modelRationale)) {
-    return pick.modelRationale
+  const existing = String(pick.modelRationale || '').replace(/\s+/g, ' ').trim()
+  if (
+    existing &&
+    !/opta|fotmob|n\/a|matchup profile:|goal expectancy:|unbeaten cushion:|matched directly from live sportybet/i.test(existing)
+  ) {
+    const first = existing.match(/^.+?[.!](?=\s|$)/)?.[0] || `${existing}.`
+    if (first.split(/\s+/).filter(Boolean).length < 20) return first
   }
 
-  const mLower = (pick.market || '').toLowerCase()
-  const nameLower = (pick.marketName || '').toLowerCase()
-  const oddsStr = pick.odds.toFixed(2)
-
-  if (pick.optaStats) {
-    const o = pick.optaStats
-    const formPart = o.homeFormStr && o.homeFormStr !== 'N/A' && o.awayFormStr && o.awayFormStr !== 'N/A'
-      ? `, Form ${o.homeFormStr} vs ${o.awayFormStr}`
-      : ''
-    const insight = o.optaInsights && o.optaInsights[0] ? ` Key Fact: ${o.optaInsights[0]}.` : ''
-    return `Match Facts: ${homeTeam} (${o.homeXgPerGame ?? '—'} GF/g) vs ${awayTeam} (${o.awayXgPerGame ?? '—'} GF/g${formPart}) — ${pick.market} @${oddsStr}.${insight}`
+  const o = pick.optaStats
+  if (!o) return ''
+  if (o.h2hSummary && o.h2hSummary.split(/\s+/).length < 18) {
+    return `${o.h2hSummary.replace(/\.$/, '')}.`
   }
-
-  if (mLower.includes('asian over') || (pick.specifier && (pick.specifier === 'total=2' || pick.specifier === 'total=3'))) {
-    const tot = pick.specifier?.replace('total=', '') || (mLower.includes('3') ? '3.0' : '2.0')
-    return `High-tempo fixture with attacking profiles; Asian Over ${tot} includes a full stake refund if exactly ${tot} goals are scored.`
+  if (typeof o.homeXgPerGame === 'number' && typeof o.awayXgPerGame === 'number') {
+    const sentence = `${homeTeam} averages ${o.homeXgPerGame} goals while ${awayTeam} averages ${o.awayXgPerGame}.`
+    return sentence.split(/\s+/).length < 20 ? sentence : ''
   }
-  if ((pick.marketFamily as string) === 'handicap' || nameLower.includes('asian handicap')) {
-    return `${pick.market} provides tactical cushion based on squad depth and structural dominance in this matchup.`
-  }
-
-  if (pick.marketId === '60100' || nameLower.includes('2up') || nameLower.includes('2-up')) {
-    const isHome = mLower.includes('1') || mLower.includes('home')
-    const team = isHome ? homeTeam : awayTeam
-    return `${team} holds decisive attacking form; backed with SportyBet 2UP for early cash-out settlement if they lead by 2 goals.`
-  }
-  if (pick.marketId === '10' || nameLower.includes('double chance')) {
-    if (mLower.includes('draw or away') || mLower.includes('x2') || mLower.includes('away or draw')) {
-      return `${awayTeam} holds superior tactical depth and away resilience; Double Chance (Draw or Away) provides ironclad insurance.`
-    }
-    if (mLower.includes('home or draw') || mLower.includes('1x') || mLower.includes('draw or home')) {
-      return `${homeTeam} is undefeated and structurally resolute on home turf; Double Chance (Home or Draw) reduces exposure against a draw.`
-    }
-    return `Both ${homeTeam} and ${awayTeam} play high-tempo attacking football with low draw propensity; Double Chance (12) covers either side taking all three points.`
-  }
-  if (mLower.includes('over 1.5') || (nameLower.includes('over') && mLower.includes('1.5'))) {
-    return `Both sides average strong chance-creation with high transitional pace; Over 1.5 goals is a high-probability analytical option.`
-  }
-  if (mLower.includes('over 2.5') || (nameLower.includes('over') && mLower.includes('2.5'))) {
-    return `High-intensity offensive clash between productive forward lines; high goal frequency and open spaces favor Over 2.5.`
-  }
-  if (pick.marketFamily === 'btts' || nameLower.includes('btts') || nameLower.includes('gg') || mLower.includes('gg')) {
-    return `Both clubs consistently breach opposition defenses while showing regular vulnerability on transitions; BTTS is strongly supported.`
-  }
-  if (pick.marketFamily === 'corners' || nameLower.includes('corner')) {
-    return `Flank-heavy attacking shape against a compressed defensive low-block; expect sustained pressure and high corner counts.`
-  }
-  if ((pick.marketFamily as string) === 'team_goals' || nameLower.includes('team total')) {
-    const isHome = mLower.includes('home') || mLower.includes('1')
-    const team = isHome ? homeTeam : awayTeam
-    return `${team} has reliable scoring output in this competition and possesses the firepower to register at least one goal.`
-  }
-  if (pick.marketId === '1' || nameLower.includes('1x2')) {
-    const isHome = mLower.includes('1') || mLower.includes('home')
-    const team = isHome ? homeTeam : awayTeam
-    const opponent = isHome ? awayTeam : homeTeam
-    return `${team} commands home advantage and tactical supremacy against an inconsistent ${opponent} side.`
-  }
-  return `${homeTeam} vs ${awayTeam} (${league}): Recent form and tactical balance strongly validate ${pick.market} @${oddsStr}.`
+  return ''
 }
 
 /**

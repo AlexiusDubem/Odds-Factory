@@ -21,6 +21,7 @@ import { computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanc
 import { evaluateSelectionProbability, validateLlmNumberGrounding } from './_lib/probability-engine.js'
 import { attachShadowReviewsToPicks } from './_lib/shadow-llm-review.js'
 import { attachShadowNewsTagsToPicks } from './_lib/prematch-news-tags.js'
+import { sanitizePickExplanation } from './_lib/explanation-guard.js'
 import {
   getBalanceGroup,
   getMaxPerBalanceGroup,
@@ -578,7 +579,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
             marketProbability: matchedLine.odds > 1 ? Number((1 / matchedLine.odds).toFixed(6)) : null,
             probabilitySource: 'market-based',
             edge: null,
-            modelRationale: `${matchedLine.label} (@${matchedLine.odds.toFixed(2)}) matched directly from live SportyBet markets (market-based; not model-rated).`,
+            modelRationale: '',
           }
         } catch {
           return null
@@ -705,22 +706,36 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     const probPct = typeof p.probability === 'number' && Number.isFinite(p.probability) ? Math.round(p.probability * 100) : null
     const isRisky = (probPct !== null && probPct < 55) || p.odds >= 2.15 || Boolean(p.optaStats?.trapWarning)
     const gemReason = gem?.reasons?.[p.id]
+    const d = p.optaStats?.matchDossier || null
+    const h = d?.h2h || p.optaStats?.h2h || null
     const allowedNums = [
       p.odds,
       p.probability,
       p.rawModelProbability,
       p.marketProbability,
+      p.optaStats?.homeRank,
+      p.optaStats?.awayRank,
       p.optaStats?.homeXgPerGame,
       p.optaStats?.awayXgPerGame,
+      p.optaStats?.homeXgaPerGame,
+      p.optaStats?.awayXgaPerGame,
       p.optaStats?.projectedTotalXg,
+      p.optaStats?.projectedCorners,
+      d?.homeHomeGfPerGame,
+      d?.homeHomeGaPerGame,
+      d?.awayAwayGfPerGame,
+      d?.awayAwayGaPerGame,
+      h?.sampleSize,
+      h?.last5HomeWins,
+      h?.last5Draws,
+      h?.last5AwayWins,
+      h?.homeUnbeatenLast5,
+      h?.awayUnbeatenLast5,
+      h?.avgGoals,
     ].filter((v) => typeof v === 'number' && Number.isFinite(v))
-    const groundingCheck = typeof gemReason === 'string'
-      ? validateLlmNumberGrounding(gemReason, allowedNums)
-      : { valid: false }
-    const ratingLabel = formatPickProbabilityLabel(p)
-    const cleanReason = (typeof gemReason === 'string' && gemReason.length > 12 && !/opta/i.test(gemReason) && groundingCheck.valid)
-      ? gemReason
-      : (p.modelRationale || `${p.matchLabel}: ${ratingLabel}.`)
+    const cleanReason =
+      sanitizePickExplanation(gemReason, p, allowedNums) ||
+      sanitizePickExplanation(p.modelRationale || '', p)
     const probabilitySource = p.probabilitySource || (isUnmodelledMarket(p) ? 'market-based' : (p.rawModelProbability != null ? 'model' : 'not rated'))
     return {
       ...p,
@@ -728,8 +743,8 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
       probabilitySource,
       ratingLabel: getPickRatingLabel({ ...p, probabilitySource }),
       isRisky,
-      riskNote: isRisky ? 'Consider removing or swapping for lower odds if chasing higher ticket safety.' : null,
-      modelRationale: isRisky && !cleanReason.startsWith('⚠️') ? `⚠️ Risky (Suggest Remove): ${cleanReason}` : cleanReason,
+      riskNote: isRisky ? 'Higher-variance selection — consider removing or swapping for lower odds.' : null,
+      modelRationale: cleanReason,
     }
   })
 
