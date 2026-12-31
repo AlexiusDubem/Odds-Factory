@@ -41,25 +41,35 @@ function legFromMatch(match: Match, preferConservative: boolean): SlipLeg | null
   }
 }
 
-function ensureVariety(legs: SlipLeg[]): SlipLeg[] {
-  const marketTypes = new Set<string>()
-  return legs.map((leg) => {
-    const type = leg.market.includes('Over')
-      ? 'over'
-      : leg.market.includes('Under')
-        ? 'under'
-        : leg.market.includes('Spread') || leg.market.includes('Asian')
-          ? 'handicap'
-          : leg.market.includes('Draw') || leg.market.includes('Moneyline')
-            ? 'result'
-            : 'other'
+import {
+  getBalanceGroup,
+  getMaxPerBalanceGroup,
+  orderItemsWithoutConsecutiveRepeats,
+} from './slipBalance'
 
-    if (marketTypes.has(type) && legs.length > 5) {
-      return leg
+function ensureVariety(legs: SlipLeg[]): SlipLeg[] {
+  if (legs.length <= 1) return [...legs]
+  const cap = getMaxPerBalanceGroup(legs.length)
+  const counts: Record<string, number> = {}
+  const kept: SlipLeg[] = []
+  for (const leg of legs) {
+    const grp = getBalanceGroup({ market: leg.market })
+    if ((counts[grp] || 0) >= cap) continue
+    counts[grp] = (counts[grp] || 0) + 1
+    kept.push(leg)
+  }
+  const ordered = orderItemsWithoutConsecutiveRepeats(kept, (l) => getBalanceGroup({ market: l.market }))
+  const finalLegs: SlipLeg[] = []
+  for (const leg of ordered) {
+    if (
+      finalLegs.length > 0 &&
+      getBalanceGroup({ market: finalLegs[finalLegs.length - 1].market }) === getBalanceGroup({ market: leg.market })
+    ) {
+      continue
     }
-    marketTypes.add(type)
-    return leg
-  })
+    finalLegs.push(leg)
+  }
+  return finalLegs
 }
 
 export function buildSlip(

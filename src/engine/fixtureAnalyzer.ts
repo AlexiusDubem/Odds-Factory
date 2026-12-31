@@ -86,6 +86,11 @@ export function buildFootballPunditRationale(
 import type { DailySurePick } from '../data/sportybetCompetitions'
 import { buildFootballModel, evaluateCalibratedLine, type MarketLine } from './footballPredictionEngine'
 import { isAllowedMarket } from './allowedMarkets'
+import {
+  getBalanceGroup,
+  getMaxPerBalanceGroup,
+  orderItemsWithoutConsecutiveRepeats,
+} from './slipBalance'
 
 export type FixtureAnalysisStatus = 'QUALIFIED' | 'NO_QUALIFYING_SELECTION' | 'INSUFFICIENT_DATA'
 
@@ -626,58 +631,84 @@ export function assembleTargetOddsTicket(
     return scoreB - scoreA
   })
 
+  const getFixtureGroup = (f: FixtureAnalysisResult): string => {
+    const cm = f.chosenMarket
+    if (!cm) return 'other'
+    return getBalanceGroup({
+      marketId: cm.rawPick?.marketId,
+      marketName: cm.sportyBetMarketName,
+      market: cm.selection,
+      marketFamily: cm.marketFamily,
+      badgeLabel: cm.rawPick?.badgeLabel,
+    })
+  }
+
+  const getAltGroup = (a: QualifiedMarketSelection): string =>
+    getBalanceGroup({
+      marketId: a.rawPick?.marketId,
+      marketName: a.sportyBetMarketName,
+      market: a.selection,
+      marketFamily: a.marketFamily,
+      badgeLabel: a.rawPick?.badgeLabel,
+    })
+
   const diversifySelectionList = (fixtures: FixtureAnalysisResult[]): FixtureAnalysisResult[] => {
-    if (fixtures.length <= 2) return fixtures
+    if (fixtures.length <= 1) return fixtures
     const anyAllowedAll = fixtures[0]?.allowedMarketFamilies?.includes('ALL')
     if (!anyAllowedAll) return fixtures
 
-    const maxPerFam = Math.max(2, Math.ceil(fixtures.length * 0.28))
-    const maxPerSig = Math.max(2, Math.ceil(fixtures.length * 0.22))
-    const sigOf = (m: QualifiedMarketSelection) => {
-      const txt = `${m.sportyBetMarketName} ${m.selection}`.toLowerCase()
-      if (txt.includes('over 1.5')) return 'over_1_5'
-      if (txt.includes('over 2.5')) return 'over_2_5'
-      if (txt.includes('over 0.5') && !txt.includes('1h') && !txt.includes('2h')) return 'over_0_5'
-      if (txt.includes('1up')) return '1up'
-      if (txt.includes('2up')) return '2up'
-      if (txt.includes('double chance') || txt.includes('1x') || txt.includes('x2')) return 'dc'
-      if (txt.includes('btts') || txt.includes('gg')) return 'btts'
-      if (txt.includes('corner')) return 'corners'
-      if (txt.includes('card')) return 'cards'
-      return m.marketFamily || 'other'
+    const applyWithCap = (list: FixtureAnalysisResult[], cap: number): FixtureAnalysisResult[] => {
+      const groupCounts: Record<string, number> = {}
+      const seenEvents = new Set<string>()
+      const kept: FixtureAnalysisResult[] = []
+
+      for (const f of list) {
+        if (!f.chosenMarket) continue
+        if (seenEvents.has(f.fixtureId)) continue
+        const curGrp = getFixtureGroup(f)
+        if ((groupCounts[curGrp] || 0) < cap) {
+          groupCounts[curGrp] = (groupCounts[curGrp] || 0) + 1
+          seenEvents.add(f.fixtureId)
+          kept.push(f)
+          continue
+        }
+        // Rotate saturated group to best qualified alternative from a group under cap
+        const alt = (f.qualifiedAlternatives || []).find((a) => {
+          const aGrp = getAltGroup(a)
+          return (groupCounts[aGrp] || 0) < cap
+        })
+        if (alt) {
+          const aGrp = getAltGroup(alt)
+          groupCounts[aGrp] = (groupCounts[aGrp] || 0) + 1
+          seenEvents.add(f.fixtureId)
+          kept.push({ ...f, chosenMarket: alt })
+        }
+      }
+      return kept
     }
 
-    const famCounts: Record<string, number> = {}
-    const sigCounts: Record<string, number> = {}
-    return fixtures.map((f) => {
-      if (!f.chosenMarket) return f
-      const curFam = f.chosenMarket.marketFamily || 'other'
-      const curSig = sigOf(f.chosenMarket)
-      if ((famCounts[curFam] || 0) < maxPerFam && (sigCounts[curSig] || 0) < maxPerSig) {
-        famCounts[curFam] = (famCounts[curFam] || 0) + 1
-        sigCounts[curSig] = (sigCounts[curSig] || 0) + 1
-        return f
+    let cap = getMaxPerBalanceGroup(fixtures.length)
+    let balanced = applyWithCap(fixtures, cap)
+    const actualCap = getMaxPerBalanceGroup(balanced.length)
+    if (actualCap < cap) {
+      balanced = applyWithCap(balanced, actualCap)
+    }
+
+    const ordered = orderItemsWithoutConsecutiveRepeats(balanced, getFixtureGroup)
+    const noB2B: FixtureAnalysisResult[] = []
+    for (const f of ordered) {
+      if (noB2B.length > 0 && getFixtureGroup(noB2B[noB2B.length - 1]) === getFixtureGroup(f)) {
+        continue
       }
-      // Rotate saturated market to the best qualified alternative from a fresh family on the same match
-      const alt = (f.qualifiedAlternatives || []).find((a) => {
-        const aFam = a.marketFamily || 'other'
-        const aSig = sigOf(a)
-        const oddsDiff = Math.abs(Math.log(a.decimalOdds / Math.max(1.05, f.chosenMarket!.decimalOdds)))
-        return oddsDiff <= 0.45 && (famCounts[aFam] || 0) < maxPerFam && (sigCounts[aSig] || 0) < maxPerSig
-      })
-      const chosen = alt || f.chosenMarket
-      const rFam = chosen.marketFamily || 'other'
-      const rSig = sigOf(chosen)
-      famCounts[rFam] = (famCounts[rFam] || 0) + 1
-      sigCounts[rSig] = (sigCounts[rSig] || 0) + 1
-      return alt ? { ...f, chosenMarket: alt } : f
-    })
+      noB2B.push(f)
+    }
+    return noB2B
   }
 
   // Case A: No target odds requested — pick top targetGamesCount with multi-market diversity
   if (!targetOdds || targetOdds <= 1.0) {
     const count = Math.max(1, targetGamesCount || Math.min(10, pool.length))
-    const selected = diversifySelectionList(pool.slice(0, Math.min(count, pool.length)))
+    const selected = diversifySelectionList(pool.slice(0, Math.min(count * 2, pool.length))).slice(0, count)
     const totalOdds = selected.reduce((acc, f) => acc * (f.chosenMarket?.decimalOdds || 1), 1)
 
     return {
@@ -690,9 +721,6 @@ export function assembleTargetOddsTicket(
   }
 
   // Case B: Target Odds Solver (Target Multiplier requested)
-
-  // Dynamic maximum legs to genuinely reach target odds:
-  // Allows up to 25 legs so safe banker odds (1.25 - 1.35) can reach 10x, 20x, 50x without artificial truncation!
   const targetLog = Math.log(targetOdds)
   const maxSelections = Math.min(
     pool.length,
@@ -760,41 +788,41 @@ export function assembleTargetOddsTicket(
     }
   }
 
-  // ── Balanced Diversity Filter: Scale core families naturally, cap niche props at <= 2 ──
-  if (bestCombination.length > 2) {
-    const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves'])
-    const maxCore = Math.max(4, Math.ceil(bestCombination.length * 0.42))
-    const maxNiche = 2
-    const familyCounts: Record<string, number> = {}
+  // ── Strict Market Balance Filter (max 2 up to 12 legs, 20% above 12, first-half grouped, no back-to-back) ──
+  const explicitOverride = Boolean(bestCombination[0]?.allowedMarketFamilies && !bestCombination[0].allowedMarketFamilies.includes('ALL'))
+  if (bestCombination.length > 1 && !explicitOverride) {
+    const desiredCount = bestCombination.length
+    const cap = getMaxPerBalanceGroup(desiredCount)
+    const groupCounts: Record<string, number> = {}
     const diverse: FixtureAnalysisResult[] = []
-    const surplus: FixtureAnalysisResult[] = []
+    const seenIds = new Set<string>()
 
-    for (const f of bestCombination) {
-      const fam = f.chosenMarket?.marketFamily || 'other'
-      const cap = coreFamilies.has(fam) ? maxCore : maxNiche
-      if ((familyCounts[fam] || 0) < cap) {
-        familyCounts[fam] = (familyCounts[fam] || 0) + 1
+    const tryAdd = (f: FixtureAnalysisResult): boolean => {
+      if (!f.chosenMarket || seenIds.has(f.fixtureId)) return false
+      const grp = getFixtureGroup(f)
+      if ((groupCounts[grp] || 0) < cap) {
+        groupCounts[grp] = (groupCounts[grp] || 0) + 1
+        seenIds.add(f.fixtureId)
         diverse.push(f)
-      } else {
-        surplus.push(f)
+        return true
       }
+      const alt = (f.qualifiedAlternatives || []).find((a) => (groupCounts[getAltGroup(a)] || 0) < cap)
+      if (alt) {
+        const aGrp = getAltGroup(alt)
+        groupCounts[aGrp] = (groupCounts[aGrp] || 0) + 1
+        seenIds.add(f.fixtureId)
+        diverse.push({ ...f, chosenMarket: alt })
+        return true
+      }
+      return false
     }
 
-    if (diverse.length < bestCombination.length) {
+    for (const f of bestCombination) tryAdd(f)
+    if (diverse.length < desiredCount) {
       for (const f of pool) {
-        if (diverse.length >= bestCombination.length) break
-        if (diverse.some(d => d.fixtureId === f.fixtureId)) continue
-        const fam = f.chosenMarket?.marketFamily || 'other'
-        const cap = coreFamilies.has(fam) ? maxCore : maxNiche
-        if ((familyCounts[fam] || 0) < cap) {
-          familyCounts[fam] = (familyCounts[fam] || 0) + 1
-          diverse.push(f)
-        }
+        if (diverse.length >= desiredCount) break
+        tryAdd(f)
       }
-    }
-
-    while (diverse.length < bestCombination.length && surplus.length > 0) {
-      diverse.push(surplus.shift()!)
     }
 
     bestCombination = diversifySelectionList(diverse)

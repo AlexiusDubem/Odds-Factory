@@ -238,6 +238,8 @@ export async function answerTelegramCallback(callbackQueryId, text = '', token =
   )
 }
 
+import { selectBalancedSlipLegs } from './slip-balance.js'
+
 function scorePickForAssembly(p, { rolloverSafe = false } = {}) {
   const prob = p.probability || 0.62
   const edge = Math.max(-0.015, Math.min(0.16, p.edge || 0))
@@ -259,13 +261,14 @@ function scorePickForAssembly(p, { rolloverSafe = false } = {}) {
 }
 
 /**
- * Picks top distinct-fixture OFI selections targeting `targetOdds` with market diversity
- * and optional rotation (`excludeEventIds`) so users can draw fresh matches from the day's slate.
+ * Picks top distinct-fixture OFI selections targeting `targetOdds` with strict market balance
+ * (max 2 per group up to 12 legs, 20% above 12, first-half grouped, no back-to-back repeats)
+ * and optional rotation (`excludeEventIds`).
  */
 export function assembleSlipNearTarget(
   picks = [],
   targetOdds = 2.0,
-  { minProb = 0.64, maxLegs = 12, excludeEventIds = new Set(), rolloverSafe = false } = {}
+  { minProb = 0.64, maxLegs = 12, excludeEventIds = new Set(), rolloverSafe = false, explicitMarketOverride = false } = {}
 ) {
   const safeTarget = Math.max(1.2, Math.min(2500, Number(targetOdds) || 2.0))
   const maxSingleOdds = rolloverSafe ? (safeTarget >= 8 ? 2.15 : 1.72) : safeTarget >= 8 ? 2.55 : 2.1
@@ -301,28 +304,19 @@ export function assembleSlipNearTarget(
       .map((group) => [...group].sort((a, b) => jitteredScore(b) - jitteredScore(a)))
       .sort((a, b) => jitteredScore(b[0]) - jitteredScore(a[0]))
 
-    const selected = []
-    const usedMarkets = new Map()
-    let combined = 1.0
-
-    for (const group of rankedGroups) {
-      if (selected.length >= maxLegs) break
-      if (combined >= safeTarget * 0.94 && selected.length >= (safeTarget <= 1.65 ? 1 : 2)) break
-
-      const chosen =
-        group.find((opt) => (usedMarkets.get(opt.marketFamily || 'other') || 0) < 1) ||
-        group.find((opt) => (usedMarkets.get(opt.marketFamily || 'other') || 0) < 2) ||
-        group[0]
-      selected.push(chosen)
-      const fam = chosen.marketFamily || 'other'
-      usedMarkets.set(fam, (usedMarkets.get(fam) || 0) + 1)
-      combined *= Number(chosen.odds || 1)
-    }
+    const balanced = selectBalancedSlipLegs(rankedGroups, {
+      targetOdds: safeTarget,
+      maxLegs,
+      explicitMarketOverride,
+      stopRatio: 0.94,
+      minLegsWhenTarget: safeTarget <= 1.65 ? 1 : 2,
+    })
 
     return {
-      legs: selected,
-      combinedOdds: Number(combined.toFixed(2)),
-      survivalPct: computeSlipWinChancePct(selected),
+      legs: balanced.legs,
+      combinedOdds: balanced.combinedOdds,
+      survivalPct: computeSlipWinChancePct(balanced.legs),
+      balanceGroupCounts: balanced.balanceGroupCounts,
     }
   }
 

@@ -22,6 +22,12 @@ import { evaluateSelectionProbability, validateLlmNumberGrounding } from './_lib
 import { attachShadowReviewsToPicks } from './_lib/shadow-llm-review.js'
 import { attachShadowNewsTagsToPicks } from './_lib/prematch-news-tags.js'
 import {
+  getBalanceGroup,
+  getMaxPerBalanceGroup,
+  orderWithoutConsecutiveRepeats,
+  selectBalancedSlipLegs,
+} from './_lib/slip-balance.js'
+import {
   parseBotIntent,
   mergeDeterministicAndAiIntent,
   parseTargetOddsFromText,
@@ -602,78 +608,68 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     }
   }
 
-  const rawPool = [...byEvent.values()].map((list) => list[0])
-  // Add controlled score jitter (±0.0275) among qualified picks so concurrent users requesting the same target odds receive distinct valid slips
-  const pool = [...rawPool]
-    .map((pick) => ({ pick, rank: scoreCandidate(pick) + (Math.random() - 0.5) * 0.055 }))
+  const explicitMarketOverride =
+    !wantedMarkets.includes('ALL') || Boolean(exactPhrase) || strictIds.length > 0
+
+  // Rank distinct events by their best qualified candidate (with slight ±0.025 jitter for ticket freshness)
+  const rankedEventLists = [...byEvent.values()]
+    .map((list) => ({
+      list,
+      rank: scoreCandidate(list[0]) + (Math.random() - 0.5) * 0.05,
+    }))
     .sort((a, b) => b.rank - a.rank)
-    .map((entry) => entry.pick)
+    .map((entry) => entry.list)
 
-  const selected = []
-  const familyCounts = {}
-  const badgeCounts = {}
-  let accOdds = 1.0
-
-  for (const cand of pool) {
-    if (selected.length >= maxLegs) break
-    const fam = String(cand.marketFamily || 'other')
-    const badge = String(cand.badgeLabel || cand.market || fam).toLowerCase()
-    const famCap = wantedMarkets.includes('ALL') ? Math.max(2, Math.ceil(maxLegs * 0.25)) : maxLegs
-    const badgeCap = wantedMarkets.includes('ALL') ? Math.max(2, Math.ceil(maxLegs * 0.20)) : maxLegs
-    // If default line hits family/badge cap, rotate to the event's best alternative from a fresher market
-    let chosen = cand
-    if (wantedMarkets.includes('ALL') && ((familyCounts[fam] || 0) >= famCap || (badgeCounts[badge] || 0) >= badgeCap)) {
-      const evAlts = byEvent.get(cand.eventId) || []
-      const diverseAlt = evAlts.find((alt) => {
-        const aFam = String(alt.marketFamily || 'other')
-        const aBadge = String(alt.badgeLabel || alt.market || aFam).toLowerCase()
-        return (familyCounts[aFam] || 0) < famCap && (badgeCounts[aBadge] || 0) < badgeCap
-      })
-      if (diverseAlt) chosen = diverseAlt
-      else if (pool.length - selected.length > 4) continue
-    }
-
-    const cFam = String(chosen.marketFamily || 'other')
-    const cBadge = String(chosen.badgeLabel || chosen.market || cFam).toLowerCase()
-    selected.push(chosen)
-    familyCounts[cFam] = (familyCounts[cFam] || 0) + 1
-    badgeCounts[cBadge] = (badgeCounts[cBadge] || 0) + 1
-    accOdds *= chosen.odds
-    if (targetOdds && !targetLegs && accOdds >= targetOdds * 0.94 && selected.length >= 2) break
-  }
-
-  // Fill any remaining slots if diversity cap skipped too many while target not yet hit
-  if (selected.length < maxLegs && (!targetOdds || accOdds < targetOdds * 0.94)) {
-    const pickedIds = new Set(selected.map((s) => s.eventId))
-    for (const cand of pool) {
-      if (selected.length >= maxLegs) break
-      if (pickedIds.has(cand.eventId)) continue
-      selected.push(cand)
-      pickedIds.add(cand.eventId)
-      accOdds *= cand.odds
-      if (targetOdds && !targetLegs && accOdds >= targetOdds * 0.94 && selected.length >= 2) break
-    }
-  }
+  const balancedResult = selectBalancedSlipLegs(rankedEventLists, {
+    targetOdds,
+    targetLegs,
+    maxLegs,
+    explicitMarketOverride,
+    stopRatio: 0.94,
+    minLegsWhenTarget: 2,
+  })
+  let selected = balancedResult.legs
+  let accOdds = balancedResult.combinedOdds
 
   // Upgrade pass: if user requested a big target (e.g. 2000x) and accOdds is still below 88% of target,
-  // step up selected legs to higher-odds verified lines (>=50% probability) on the same events.
-  if (targetOdds && accOdds < targetOdds * 0.88) {
+  // step up selected legs to higher-odds verified lines on the same events while strictly preserving balance caps.
+  if (targetOdds && accOdds < targetOdds * 0.88 && selected.length > 0) {
+    const cap = explicitMarketOverride ? selected.length : getMaxPerBalanceGroup(selected.length)
+    const groupCounts = {}
+    for (const s of selected) {
+      const g = getBalanceGroup(s)
+      groupCounts[g] = (groupCounts[g] || 0) + 1
+    }
     const upgradeCandidates = []
     for (let i = 0; i < selected.length; i++) {
       const cur = selected[i]
+      const curGrp = getBalanceGroup(cur)
       const alts = byEvent.get(cur.eventId) || []
       const stronger = alts
-        .filter((a) => a.odds > cur.odds * 1.08 && (a.probability || 0) >= 0.54 && (a.edge ?? 0) >= -0.015 && !a.optaStats?.trapWarning)
-        .sort((a, b) => (b.probability || 0) * 0.65 + (b.edge || 0) - ((a.probability || 0) * 0.65 + (a.edge || 0)))[0]
+        .filter((a) => {
+          if (!(a.odds > cur.odds * 1.08 && (a.probability || 0) >= 0.54 && (a.edge ?? 0) >= -0.015 && !a.optaStats?.trapWarning)) return false
+          if (explicitMarketOverride) return true
+          const aGrp = getBalanceGroup(a)
+          return aGrp === curGrp || (groupCounts[aGrp] || 0) < cap
+        })
+        .sort((a, b) => scoreCandidate(b) - scoreCandidate(a))[0]
       if (stronger) {
         upgradeCandidates.push({ index: i, cur, stronger, gain: stronger.odds / cur.odds })
       }
     }
-    upgradeCandidates.sort((a, b) => (b.stronger.probability || 0) - (a.stronger.probability || 0))
+    upgradeCandidates.sort((a, b) => scoreCandidate(b.stronger) - scoreCandidate(a.stronger))
     for (const up of upgradeCandidates) {
       if (accOdds >= targetOdds * 0.96) break
-      accOdds = (accOdds / up.cur.odds) * up.stronger.odds
+      const oldGrp = getBalanceGroup(selected[up.index])
+      const newGrp = getBalanceGroup(up.stronger)
+      if (!explicitMarketOverride && newGrp !== oldGrp && (groupCounts[newGrp] || 0) >= cap) continue
+      accOdds = (accOdds / selected[up.index].odds) * up.stronger.odds
+      groupCounts[oldGrp] = Math.max(0, (groupCounts[oldGrp] || 1) - 1)
+      groupCounts[newGrp] = (groupCounts[newGrp] || 0) + 1
       selected[up.index] = up.stronger
+    }
+    if (!explicitMarketOverride) {
+      selected = orderWithoutConsecutiveRepeats(selected)
     }
   }
 
