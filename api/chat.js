@@ -354,10 +354,20 @@ function isTopCompetitionName(league = '') {
 async function runBuildTicket(intent, userMessage, deps = {}) {
   const fetchImpl = deps.fetchImpl || fetch
   const geminiImpl = deps.callGemini || callGemini
-  const fetchSlate = deps.fetchSlate || (async (dur) => {
+  const requestedSports = Array.isArray(intent.sports) && intent.sports.length > 0
+    ? intent.sports
+    : [intent.sport && intent.sport !== 'mixed' ? intent.sport : 'football']
+  const sportQueryParam =
+    intent.sport === 'all' || requestedSports.length >= 3
+      ? 'all'
+      : requestedSports.join(',')
+  const hasNonFootball = requestedSports.some((s) => s !== 'football')
+  const isFootballOnly = requestedSports.length === 1 && requestedSports[0] === 'football'
+
+  const fetchSlate = deps.fetchSlate || (async (dur, sportParam = sportQueryParam) => {
     let payload
     await picksHandler(
-      { method: 'GET', query: { duration: dur } },
+      { method: 'GET', query: { duration: dur, sport: sportParam } },
       { status() { return this }, setHeader() {}, json(d) { payload = d } }
     )
     return payload?.picks || []
@@ -365,7 +375,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   let effectiveDuration = intent.duration || 'today_tomorrow'
   let autoExtendedNote = ''
-  let allPicks = await fetchSlate(effectiveDuration)
+  let allPicks = await fetchSlate(effectiveDuration, sportQueryParam)
 
   const wantedMarkets = Array.isArray(intent.markets) && intent.markets.length > 0 ? intent.markets : ['ALL']
   const excludedMarkets = new Set((Array.isArray(intent.excludedMarkets) ? intent.excludedMarkets : []).map((m) => String(m || '').toLowerCase()))
@@ -384,7 +394,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     const grp = getBalanceGroup(p)
     if (excludedBalanceGroups.has(grp)) return true
     if (excludedMarkets.has(fam)) return true
-    if (excludedMarkets.has('handicap') && /\b(handicap|asian\s+handicap|hcp)\b/.test(mLow)) return true
+    if (excludedMarkets.has('handicap') && /\b(handicap|asian\s+handicap|hcp|spread)\b/.test(mLow)) return true
     if (excludedMarkets.has('clean_sheet') && mLow.includes('clean sheet')) return true
     if (excludedMarkets.has('halves') && (grp === 'first_half' || grp === 'second_half')) return true
     return false
@@ -396,6 +406,8 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   const minQualityProb =
     intent.riskProfile === 'safe'
       ? 0.68
+      : hasNonFootball
+      ? (targetOdds && targetOdds >= 50 ? 0.45 : 0.50)
       : targetOdds && targetOdds >= 50
       ? 0.54
       : 0.58
@@ -527,13 +539,15 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     .slice(0, maxLegs)
     .reduce((acc, o) => acc * o, 1)
 
+  // NEVER silently expand strict 'midnight' (00:00–09:30 WAT) into daytime 3days/1week fixtures!
   if (
-    byEvent.size === 0 ||
-    (targetOdds && currentMaxAchievable < targetOdds * 0.85 && effectiveDuration !== '1week') ||
-    (targetLegs && byEvent.size < targetLegs && effectiveDuration !== '1week')
+    effectiveDuration !== 'midnight' &&
+    (byEvent.size === 0 ||
+      (targetOdds && currentMaxAchievable < targetOdds * 0.85 && effectiveDuration !== '1week') ||
+      (targetLegs && byEvent.size < targetLegs && effectiveDuration !== '1week'))
   ) {
     const widerDur = effectiveDuration === 'today' ? '3days' : '1week'
-    const widerPicks = await fetchSlate(widerDur)
+    const widerPicks = await fetchSlate(widerDur, sportQueryParam)
     let widerMap = groupEligibleByEvent(widerPicks, minLegOdds)
     if (widerMap.size < (targetLegs || 8)) {
       const softWider = groupEligibleByEvent(widerPicks, 1.15)
@@ -552,6 +566,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     .reduce((acc, o) => acc * o, 1)
 
   const needsExoticLookup =
+    isFootballOnly &&
     (byEvent.size === 0 || (Boolean(exactPhrase) && Boolean(targetOdds) && postExtendMax < targetOdds * 0.85)) &&
     (wantedMarkets.some((m) => m !== 'ALL') || exactPhrase || /\b(streak|in\s+a\s+row|corner|card|red\s+card|correct\s+score|margin|multigoal|clean\s+sheet|win\s+to\s+nil|odd\/?even|handicap|shot|combo|team\s+goal)\b/i.test(userMessage))
 
@@ -618,20 +633,22 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   }
 
   if (byEvent.size === 0) {
+    const sportLabelText = intent.sportLabel || (isFootballOnly ? 'football' : requestedSports.join(' / ').replace(/_/g, ' '))
+    const windowText = effectiveDuration === 'midnight' ? 'strict midnight window (00:00–09:30 WAT)' : 'upcoming live slate'
     const scopeText = leagueFilters.length > 0
       ? `requested league (${leagueFilters.join(', ')})`
       : exactPhrase
         ? exactPhrase
         : wantedMarkets[0] === 'ALL'
           ? (excludedMarkets.size > 0
-              ? `upcoming football markets (excluding ${[...excludedMarkets].join(', ')})`
-              : 'upcoming football fixtures')
+              ? `${sportLabelText} markets (excluding ${[...excludedMarkets].join(', ')})`
+              : `${sportLabelText} fixtures`)
           : wantedMarkets.join(', ')
     return {
       success: true,
       mode: 'build_ticket',
       targetReached: false,
-      reply: `Could not reach ${targetOdds ? `${targetOdds}x ` : ''}using only ${scopeText}: no qualifying upcoming matches offered that exact market on the live slate right now. No other markets were substituted.`,
+      reply: `Could not reach ${targetOdds ? `${targetOdds}x ` : ''}using only ${scopeText} on the ${windowText} right now${effectiveDuration === 'midnight' ? ' — I did not sneak daytime games into your midnight slip. Try widening to all 3 sports (Football, Basketball & Ice Hockey) overnight or ask for Today\'s slate.' : '. No other markets were substituted.'}`,
       slip: null,
     }
   }

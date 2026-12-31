@@ -64,39 +64,56 @@ test('parses real message: "Both team to recieve a card I need 20 odd" (single &
   }
 })
 
-test('detects non-football sports and replies football only', async () => {
-  const nonFootballPrompts = [
-    ['Give me 5 odds NBA basketball tonight', 'basketball'],
+test('supports Football, Basketball, and Ice Hockey while rejecting unsupported sports', async () => {
+  // Supported sports: Basketball, Ice Hockey, and multi-sport mixes
+  const supportedPrompts = [
+    ['Give me 5 odds NBA basketball tonight', 'basketball', ['basketball']],
+    ['NHL hockey 5 odds', 'ice_hockey', ['ice_hockey']],
+    ['200 odds basketball and ice hockey midnight games', 'mixed', ['basketball', 'ice_hockey']],
+  ]
+  for (const [msg, expectedSport, expectedSports] of supportedPrompts) {
+    const sportInfo = detectSport(msg)
+    assert.equal(sportInfo.isSupported, true, `Should support: ${msg}`)
+    assert.equal(sportInfo.sport, expectedSport)
+    assert.deepEqual(sportInfo.sports, expectedSports)
+
+    const intent = parseBotIntent(msg)
+    assert.equal(intent.mode, 'build_ticket')
+    assert.equal(intent.sport, expectedSport)
+    assert.deepEqual(intent.sports, expectedSports)
+  }
+
+  // Unsupported sports must still be rejected deterministically
+  const unsupportedPrompts = [
     ['Tennis ATP picks 10 odds', 'tennis'],
     ['NFL touchdowns 8 odds today', 'american_football'],
     ['UFC fight night 4 odds', 'mma'],
     ['IPL cricket 3 odds', 'cricket'],
     ['Virtual football 20 odds', 'virtuals'],
-    ['NHL hockey 5 odds', 'ice_hockey'],
     ['Table tennis 6 odds', 'table_tennis'],
     ['Valorant esports 5 odds', 'esports'],
   ]
 
-  for (const [msg, expectedSport] of nonFootballPrompts) {
+  for (const [msg, expectedSport] of unsupportedPrompts) {
     const sportInfo = detectSport(msg)
-    assert.equal(sportInfo.isFootball, false, `Should reject non-football: ${msg}`)
+    assert.equal(sportInfo.isSupported, false, `Should reject unsupported sport: ${msg}`)
     assert.equal(sportInfo.sport, expectedSport)
-    assert.match(sportInfo.reply, /football only/i)
+    assert.match(sportInfo.reply, /football, basketball, and ice hockey/i)
 
     const intent = parseBotIntent(msg)
     assert.equal(intent.mode, 'unsupported_sport')
     assert.equal(intent.sport, expectedSport)
-    assert.match(intent.reply, /football only/i)
+    assert.match(intent.reply, /football, basketball, and ice hockey/i)
   }
 
-  // Handler-level integration check: immediate deterministic football-only response
-  const res = await invokeChat({ message: 'Give me 5 odds NBA basketball tonight' })
+  // Handler-level integration check: immediate deterministic rejection for Tennis
+  const res = await invokeChat({ message: 'Give me 5 odds ATP tennis tonight' })
   assert.equal(res.statusCode, 200)
   assert.equal(res.data.success, true)
   assert.equal(res.data.mode, 'unsupported_sport')
-  assert.equal(res.data.sport, 'basketball')
+  assert.equal(res.data.sport, 'tennis')
   assert.equal(res.data.slip, null)
-  assert.match(res.data.reply, /football only/i)
+  assert.match(res.data.reply, /football, basketball, and ice hockey/i)
 })
 
 test('detects football markets and target odds without confusing line numbers or game counts', () => {

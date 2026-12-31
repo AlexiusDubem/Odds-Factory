@@ -124,6 +124,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   }, [])
 
   // ── User Selection Criteria ───────────────────────────────────────────────
+  const [selectedSport, setSelectedSport] = useState<'football' | 'basketball' | 'ice_hockey' | 'all'>('football')
   const [duration, setDuration] = useState<MatchDuration>('today')
   const [recentPickKeys, setRecentPickKeys] = useState<Set<string>>(() => new Set())
   const [leagueScopeMode, setLeagueScopeMode] = useState<'top10' | 'all'>('top10')
@@ -186,7 +187,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       { id: 'today', label: `Today (${todayStr})`, sub: 'Today (WAT)', icon: 'lightning', iconColor: 'text-emerald-600' },
       { id: 'tomorrow', label: `Tomorrow (${tmrwStr})`, sub: 'Tomorrow (WAT)', icon: 'sun', iconColor: 'text-amber-500' },
       { id: 'today_tomorrow', label: 'Today & Tomorrow', sub: '48h merged slate', icon: 'calendar', iconColor: 'text-blue-500' },
-      { id: 'midnight', label: 'Midnight Fixtures', sub: '10 PM – 6 AM late games', icon: 'moon', iconColor: 'text-indigo-500' },
+      { id: 'midnight', label: 'Midnight Overnight', sub: '00:00 – 09:30 WAT strict', icon: 'moon', iconColor: 'text-indigo-500' },
       { id: '3days', label: 'Next 3 Days', sub: 'Midweek & weekend', icon: 'crosshair', iconColor: 'text-purple-500' },
       { id: '1week', label: '7-Day Longshot', sub: 'Full week acca', icon: 'calendar', iconColor: 'text-emerald-600' },
     ]
@@ -214,20 +215,24 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     [selectedCompetitions]
   )
 
-  // ── Fetch Real Live Matches from SportyBet + Opta Engine (Strict No-Fallback) ──
+  // ── Fetch Real Live Matches from SportyBet + OFI Engine (Strict No-Fallback) ──
   const fetchLiveSportyBetMatches = useCallback(
-    async (selectedDuration: MatchDuration = duration) => {
+    async (
+      selectedDuration: MatchDuration = duration,
+      sportMode: 'football' | 'basketball' | 'ice_hockey' | 'all' = selectedSport
+    ) => {
       setIsLoadingLive(true)
       setFeedError(null)
       setAutoExpandNote(null)
 
-      const fetchEndpoint = async (dur: string) => {
+      const fetchEndpoint = async (dur: string, sp: string) => {
         const isProd = import.meta.env.PROD
+        const qs = `duration=${encodeURIComponent(dur)}&sport=${encodeURIComponent(sp)}`
         const urls = isProd
-          ? [`/api/today-sure-picks?duration=${dur}`]
+          ? [`/api/today-sure-picks?${qs}`]
           : [
-              `/api/local/today-sure-picks?duration=${dur}`,
-              `/api/today-sure-picks?duration=${dur}`,
+              `/api/local/today-sure-picks?${qs}`,
+              `/api/today-sure-picks?${qs}`,
             ]
         for (const u of urls) {
           try {
@@ -244,18 +249,25 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       }
 
       try {
-        let data = await fetchEndpoint(selectedDuration)
+        let data = await fetchEndpoint(selectedDuration, sportMode)
         // Automatic single silent retry on cold serverless start before surfacing error
         if (!data) {
           await new Promise((r) => setTimeout(r, 900))
-          data = await fetchEndpoint(selectedDuration)
+          data = await fetchEndpoint(selectedDuration, sportMode)
         }
 
-        // If a tight horizon returned < 20 games, automatically widen to 48h/72h so Builder stays rich like Chat
+        // If a tight daytime horizon returned < 20 games, widen to 48h/72h — NEVER widen strict 'midnight'
         const distinctFixturesCount = data?.picks ? new Set(data.picks.map((p: DailySurePick) => p.eventId)).size : 0
-        if (data && distinctFixturesCount < 20 && selectedDuration !== '3days' && selectedDuration !== '1week' && selectedDuration !== 'weekend') {
+        if (
+          data &&
+          distinctFixturesCount < 20 &&
+          selectedDuration !== 'midnight' &&
+          selectedDuration !== '3days' &&
+          selectedDuration !== '1week' &&
+          selectedDuration !== 'weekend'
+        ) {
           const fallbackHorizon = selectedDuration === 'today' ? 'today_tomorrow' : '3days'
-          const wider = await fetchEndpoint(fallbackHorizon)
+          const wider = await fetchEndpoint(fallbackHorizon, sportMode)
           if (wider && wider.picks.length > data.picks.length) {
             data = { ...wider, autoExpandedFrom: selectedDuration }
           }
@@ -276,7 +288,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             setAutoExpandNote(`Today's remaining slate had few upcoming matches — automatically loaded the next 48h schedule (${data.optaVerifiedFixtures || 0} verified games).`)
           }
           if (data.picks.length === 0) {
-            setFeedError('No qualifying upcoming Football matches are currently available across the 72h schedule. Please check back soon.')
+            setFeedError(
+              selectedDuration === 'midnight'
+                ? 'No upcoming matches in the strict 00:00–09:30 WAT midnight window for this sport right now. Try switching to All 3 Sports (Football, Basketball & Ice Hockey).'
+                : 'No qualifying upcoming matches are currently available for this selection. Please check back soon.'
+            )
           }
           setIsLoadingLive(false)
           return
@@ -293,16 +309,26 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       setIsLiveConnected(false)
       setIsLoadingLive(false)
     },
-    [duration]
+    [duration, selectedSport]
   )
 
   useEffect(() => {
-    fetchLiveSportyBetMatches(duration)
-  }, [duration, fetchLiveSportyBetMatches])
+    fetchLiveSportyBetMatches(duration, selectedSport)
+  }, [duration, selectedSport, fetchLiveSportyBetMatches])
 
   const handleDurationChange = (val: MatchDuration) => {
     setDuration(val)
-    fetchLiveSportyBetMatches(val)
+    fetchLiveSportyBetMatches(val, selectedSport)
+  }
+
+  const handleSportChange = (sp: 'football' | 'basketball' | 'ice_hockey' | 'all') => {
+    setSelectedSport(sp)
+    setSelectedCompetitions(['ALL'])
+    setSelectedMarketFamilies(['ALL'])
+    if (sp !== 'football') {
+      setLeagueScopeMode('all')
+    }
+    fetchLiveSportyBetMatches(duration, sp)
   }
 
   const handleToggleCompetition = (compId: string) => {
@@ -1158,6 +1184,41 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             </button>
           </div>
         )}
+
+        {/* 0. Sport Selector (3 Covered Sports) */}
+        <div className="space-y-1.5">
+          <label className="flex items-center justify-between text-xs font-bold text-[#35483f]">
+            <span className="flex items-center gap-1.5">
+              <UiIcon name="trophy" size={14} className="text-[#183b2d]" />
+              <span>Sport Coverage</span>
+            </span>
+            <span className="font-mono text-[10px] text-zinc-400 font-normal">Football · Basketball · Ice Hockey</span>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {([
+              { id: 'football', label: 'Football', sub: 'OFI ML + Live Stats' },
+              { id: 'basketball', label: 'Basketball', sub: 'NBA · NCAA · Global' },
+              { id: 'ice_hockey', label: 'Ice Hockey', sub: 'NHL · IIHF · Global' },
+              { id: 'all', label: 'All 3 Sports', sub: 'Merged multi-sport' },
+            ] as const).map((sp) => (
+              <button
+                key={sp.id}
+                type="button"
+                onClick={() => handleSportChange(sp.id)}
+                className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
+                  selectedSport === sp.id
+                    ? 'bg-[#183b2d] text-white border-[#183b2d] shadow-xs ring-1 ring-[#183b2d]'
+                    : 'bg-[#f8faf8] hover:bg-[#eef3f0] text-[#22332a] border-[#e3e9e5]'
+                }`}
+              >
+                <div className="font-extrabold text-xs truncate">{sp.label}</div>
+                <div className={`text-[10px] font-mono mt-0.5 truncate ${selectedSport === sp.id ? 'text-[#b4d4bd]' : 'text-zinc-500'}`}>
+                  {sp.sub}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* 1. Date & Timeframe Selector */}
         <div className="space-y-1.5">

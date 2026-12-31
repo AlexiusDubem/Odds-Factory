@@ -34,6 +34,8 @@ const UNMODELLED_MARKET_IDS = new Set([
 ])
 
 export function isUnmodelledMarket(pick = {}) {
+  const sport = String(pick?.sport || '').toLowerCase().trim()
+  if (sport === 'basketball' || sport === 'ice_hockey') return true
   const fam = String(pick?.marketFamily || '').toLowerCase().trim()
   if (UNMODELLED_FAMILIES.has(fam)) return true
   const mId = String(pick?.marketId ?? '').trim()

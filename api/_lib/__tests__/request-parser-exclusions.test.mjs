@@ -32,8 +32,13 @@ test('parseBotIntent parses exclusions, OR-combos, football-only sports, and sli
   assert.deepEqual(combo.strictMarketIds, ['858'])
 
   const nba = parseBotIntent('NBA 5 odds')
-  assert.equal(nba.mode, 'unsupported_sport')
-  assert.match(nba.reply, /football only/i)
+  assert.equal(nba.mode, 'build_ticket')
+  assert.equal(nba.sport, 'basketball')
+  assert.equal(nba.targetOdds, 5)
+
+  const tennis = parseBotIntent('Tennis 5 odds')
+  assert.equal(tennis.mode, 'unsupported_sport')
+  assert.match(tennis.reply, /football, basketball, and ice hockey/i)
 
   const rmLeg = parseBotIntent('remove leg 2', { hasCurrentPicks: true })
   assert.equal(rmLeg.mode, 'edit_slip')

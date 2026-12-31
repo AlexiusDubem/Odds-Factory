@@ -10,13 +10,29 @@
  *    natural-language sentence as team names.
  */
 
-const NON_FOOTBALL_SPORTS = [
+const SUPPORTED_SPORT_PATTERNS = [
+  {
+    sport: 'basketball',
+    label: 'Basketball',
+    pattern: /\b(basketball|nba|wnba|euroleague|eurocup|fiba|bball|ncaab|ncaa\s+basketball|nbl\s+basketball|b\.?\s*league|kbl|g\s+league|3\s*pointers?|rebounds?|assists?\s+props?)\b/i,
+  },
+  {
+    sport: 'ice_hockey',
+    label: 'Ice Hockey',
+    pattern: /\b(ice\s+hockey|hockey|nhl|khl|ahl|ohl|whl|qmjhl|iihf|world\s+juniors|stanley\s+cup)\b/i,
+  },
+  {
+    sport: 'football',
+    label: 'Football',
+    pattern: /\b(football|soccer|epl|premier\s+league|la\s*liga|serie\s*a|bundesliga|ligue\s*1|champions\s+league|ucl|europa\s+league)\b/i,
+  },
+]
+
+const UNSUPPORTED_SPORTS = [
   { sport: 'american_football', label: 'American Football (NFL)', pattern: /\b(nfl|american\s+football|super\s*bowl|touchdowns?)\b/i },
-  { sport: 'basketball', label: 'Basketball', pattern: /\b(basketball|nba|wnba|euroleague|eurocup|fiba|bball|ncaab|ncaa\s+basketball|3\s*pointers?|rebounds?|assists?\s+props?)\b/i },
   { sport: 'table_tennis', label: 'Table Tennis', pattern: /\b(table\s+tennis|ping\s+pong|tt\s+cup|setka\s+cup)\b/i },
   { sport: 'tennis', label: 'Tennis', pattern: /\b(tennis|atp|wta|wimbledon|roland\s+garros|us\s+open\s+tennis|australian\s+open|grand\s+slam|sets?\s+betting)\b/i },
   { sport: 'cricket', label: 'Cricket', pattern: /\b(cricket|ipl|t20|odi|bbl|psl\s+cricket|test\s+match|wickets?|runs?\s+over)\b/i },
-  { sport: 'ice_hockey', label: 'Ice Hockey', pattern: /\b(ice\s+hockey|hockey|nhl|khl|stanley\s+cup)\b/i },
   { sport: 'baseball', label: 'Baseball', pattern: /\b(baseball|mlb|world\s+series|home\s+runs?|innings?)\b/i },
   { sport: 'rugby', label: 'Rugby', pattern: /\b(rugby|six\s+nations|nrl|super\s+rugby)\b/i },
   { sport: 'volleyball', label: 'Volleyball', pattern: /\b(volleyball|cev|vnl)\b/i },
@@ -50,7 +66,7 @@ export const LEAGUE_ALIAS_MAP = [
   { pattern: /\b(scotland|scottish|spfl)\b/i, tokens: ['scotland'] },
   { pattern: /\b(belgium|belgian|jupiler)\b/i, tokens: ['belgium', 'pro league'] },
   { pattern: /\b(brazil|brazilian|brasileir[aã]o)\b/i, tokens: ['brazil'] },
-  { pattern: /\b(mls|usa|american\s+league)\b/i, tokens: ['usa', 'mls'] },
+  { pattern: /\b(mls|american\s+league)\b/i, tokens: ['usa', 'mls'] },
   { pattern: /\b(norway|norwegian|eliteserien)\b/i, tokens: ['norway', 'eliteserien'] },
   { pattern: /\b(sweden|swedish|allsvenskan)\b/i, tokens: ['sweden', 'allsvenskan'] },
   { pattern: /\b(japan|japanese|j-?league)\b/i, tokens: ['japan'] },
@@ -69,26 +85,96 @@ export const LEAGUE_ALIAS_MAP = [
   { pattern: /\b(colombia|colombian)\b/i, tokens: ['colombia'] },
   { pattern: /\b(china|chinese)\b/i, tokens: ['china'] },
   { pattern: /\b(korea|korean|k-?league)\b/i, tokens: ['korea'] },
+  { pattern: /\b(euroleague)\b/i, tokens: ['euroleague'] },
 ]
 
 export function detectSport(text = '') {
   const raw = String(text || '').trim()
-  if (!raw) return { sport: 'football', isFootball: true, label: 'Football', matchedTerm: null }
+  if (!raw) {
+    return {
+      sport: 'football',
+      sports: ['football'],
+      isSupported: true,
+      isFootball: true,
+      label: 'Football',
+      matchedTerm: null,
+    }
+  }
 
-  for (const entry of NON_FOOTBALL_SPORTS) {
+  for (const entry of UNSUPPORTED_SPORTS) {
     const m = raw.match(entry.pattern)
     if (m) {
       return {
         sport: entry.sport,
+        sports: [],
+        isSupported: false,
         isFootball: false,
         label: entry.label,
         matchedTerm: m[0],
-        reply: `Odds Factory supports football only right now — ${entry.label} isn't supported yet. Send a football market or target odds (for example, "10 odds Over 1.5 football today") and I can build a SportyBet football slip for you.`,
+        reply: `Odds Factory covers Football, Basketball, and Ice Hockey right now — ${entry.label} isn't supported yet. Send a Football, Basketball, or Ice Hockey request (like "10 odds football today" or "50 odds NBA and NHL midnight overs") and I'll build it for you.`,
       }
     }
   }
 
-  return { sport: 'football', isFootball: true, label: 'Football', matchedTerm: null }
+  if (/\ball\s+(?:3\s+)?sports\b|\bmulti[- ]?sport\b/i.test(raw)) {
+    return {
+      sport: 'all',
+      sports: ['football', 'basketball', 'ice_hockey'],
+      isSupported: true,
+      isFootball: false,
+      label: 'Football, Basketball & Ice Hockey',
+      matchedTerm: 'all sports',
+    }
+  }
+
+  const matched = []
+  let firstTerm = null
+  for (const entry of SUPPORTED_SPORT_PATTERNS) {
+    const m = raw.match(entry.pattern)
+    if (m) {
+      matched.push(entry)
+      if (!firstTerm) firstTerm = m[0]
+    }
+  }
+
+  // Also treat explicit "ncaa" without another sport as basketball
+  if (matched.length === 0 && /\bncaa\b/i.test(raw)) {
+    matched.push(SUPPORTED_SPORT_PATTERNS[0])
+    firstTerm = 'ncaa'
+  }
+
+  if (matched.length === 0) {
+    return {
+      sport: 'football',
+      sports: ['football'],
+      isSupported: true,
+      isFootball: true,
+      label: 'Football',
+      matchedTerm: null,
+    }
+  }
+
+  if (matched.length === 1) {
+    return {
+      sport: matched[0].sport,
+      sports: [matched[0].sport],
+      isSupported: true,
+      isFootball: matched[0].sport === 'football',
+      label: matched[0].label,
+      matchedTerm: firstTerm,
+    }
+  }
+
+  const sports = matched.map((m) => m.sport)
+  const label = matched.map((m) => m.label).join(' + ')
+  return {
+    sport: sports.length === 3 ? 'all' : 'mixed',
+    sports,
+    isSupported: true,
+    isFootball: false,
+    label,
+    matchedTerm: firstTerm,
+  }
 }
 
 export function extractRequestedLeagues(text = '') {
@@ -207,7 +293,7 @@ export function extractRequestedMarkets(text = '') {
   const isBothTeamsCard = BOTH_TEAMS_CARD_RE.test(normalized)
   const isCards = isBothTeamsCard || /\b(card|cards|booking|bookings|yellow\s+card|red\s+card)\b/.test(normalized)
   const isHalfContext = /\b(1st\s+half|first\s+half|2nd\s+half|second\s+half|half\s*time|halftime|1h|2h|halves)\b/.test(normalized)
-  const isTeamGoalContext = /\b(team\s+goals?|team\s+total|home\s+team\s+goals?|away\s+team\s+goals?|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
+  const isTeamGoalContext = /\b(team\s+goals?|team\s+totals?|team\s+(?:overs?|unders?)|individual\s+(?:overs?|unders?|totals?)|home\s+team\s+(?:goals?|overs?|unders?)|away\s+team\s+(?:goals?|overs?|unders?)|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
   const isCornerContext = normalized.includes('corner')
   const isShotContext = /\b(shot|shots|sot|shots\s+on\s+target)\b/.test(normalized)
   const isOrComboContext =
@@ -225,29 +311,33 @@ export function extractRequestedMarkets(text = '') {
     }
   }
 
-  if (!isHalfContext && !isTeamGoalContext && !isCornerContext && !isCards && !isShotContext && !isComboContext) {
-    if (normalized.includes('over 1.5') || /\bo1\.?5\b/.test(normalized)) {
+  const strippedForGameTotals = normalized
+    .replace(/\b(?:individual|team|home\s+team|away\s+team)\s+(?:overs?|unders?|totals?|goals?)\b/g, ' ')
+    .replace(/\b(?:home|away)\s+(?:over|under)\s+\d+(?:\.\d+)?\b/g, ' ')
+
+  if (!isHalfContext && !isCornerContext && !isCards && !isShotContext && !isComboContext) {
+    if (!isTeamGoalContext && (normalized.includes('over 1.5') || /\bo1\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Over 1.5'
-    } else if (normalized.includes('over 2.5') || /\bo2\.?5\b/.test(normalized)) {
+    } else if (!isTeamGoalContext && (normalized.includes('over 2.5') || /\bo2\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Over 2.5'
-    } else if (normalized.includes('over 0.5') || /\bo0\.?5\b/.test(normalized)) {
+    } else if (!isTeamGoalContext && (normalized.includes('over 0.5') || /\bo0\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Over 0.5'
-    } else if (normalized.includes('over 3.5') || /\bo3\.?5\b/.test(normalized)) {
+    } else if (!isTeamGoalContext && (normalized.includes('over 3.5') || /\bo3\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Over 3.5'
-    } else if (normalized.includes('under 2.5') || /\bu2\.?5\b/.test(normalized)) {
+    } else if (!isTeamGoalContext && (normalized.includes('under 2.5') || /\bu2\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Under 2.5'
-    } else if (normalized.includes('under 3.5') || /\bu3\.?5\b/.test(normalized)) {
+    } else if (!isTeamGoalContext && (normalized.includes('under 3.5') || /\bu3\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Under 3.5'
-    } else if (normalized.includes('under 4.5') || /\bu4\.?5\b/.test(normalized)) {
+    } else if (!isTeamGoalContext && (normalized.includes('under 4.5') || /\bu4\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Under 4.5'
-    } else if (/\b(over|under|o\/u|goals?)\b/.test(normalized) && !/\b(multigoal|goal\s+streak|both\s+teams?\s+to\s+score|goal\s*goal)\b/.test(normalized)) {
+    } else if (/\b(overs?|unders?|o\/u|totals?|points?\s+(?:over|under)|goals?)\b/.test(strippedForGameTotals) && !/\b(multigoal|goal\s+streak|both\s+teams?\s+to\s+score|goal\s*goal)\b/.test(strippedForGameTotals)) {
       addMarket('goals')
     }
   }
@@ -280,10 +370,10 @@ export function extractRequestedMarkets(text = '') {
   if (
     !isComboContext &&
     ((normalized.includes('1x2') && !normalized.includes('1h 1x2') && !normalized.includes('2h 1x2') && !normalized.includes('1up') && !normalized.includes('2up')) ||
-    /\b(straight win|home win|away win|match result|full time result|win only|direct win)\b/.test(normalized))
+    /\b(straight win|home win|away win|match result|full time result|win only|direct win|moneyline|\bml\b|winners?)\b/.test(normalized))
   ) {
     addMarket('match_result')
-    strictMarketIds.push('1')
+    strictMarketIds.push('1', '219', '406')
   }
   if (normalized.includes('1up') || normalized.includes('2up') || normalized.includes('1-up') || normalized.includes('2-up') || normalized.includes('early payout')) {
     addMarket('early_payout')
@@ -311,9 +401,9 @@ export function extractRequestedMarkets(text = '') {
     addMarket('dnb')
     strictMarketIds.push('11')
   }
-  if (/\b(handicap|asian\s+handicap|hcp)\b/.test(normalized)) {
+  if (/\b(handicaps?|asian\s+handicaps?|hcp|spreads?)\b/.test(normalized)) {
     addMarket('handicap')
-    strictMarketIds.push('14', '16')
+    strictMarketIds.push('14', '16', '223')
   }
   if (isShotContext) {
     addMarket('shots')
@@ -353,7 +443,7 @@ export function extractRequestedMarkets(text = '') {
   }
   if (isTeamGoalContext) {
     addMarket('team_goals')
-    strictMarketIds.push('19', '20', '69', '70', '91', '92')
+    strictMarketIds.push('19', '20', '69', '70', '91', '92', '227', '228')
   }
   if (!isComboContext && /\b(specials?|goal\s+streak|in\s+a\s+row|correct\s+score|winning\s+margin|multigoals?|odd\/?even|both\s+halves|ht\/?ft)\b/.test(normalized)) {
     addMarket('specials')
@@ -631,12 +721,13 @@ export function parseBotIntent(message = '', options = {}) {
   const text = String(message || '').trim()
   const lower = text.toLowerCase()
 
-  // 1. Sport detection FIRST — reject non-football sports immediately
+  // 1. Sport detection FIRST — support Football, Basketball, Ice Hockey; reject unsupported sports cleanly
   const sportInfo = detectSport(text)
-  if (!sportInfo.isFootball) {
+  if (!sportInfo.isSupported) {
     return {
       mode: 'unsupported_sport',
       sport: sportInfo.sport,
+      sports: [],
       sportLabel: sportInfo.label,
       matchedTerm: sportInfo.matchedTerm,
       reply: sportInfo.reply,
@@ -646,7 +737,12 @@ export function parseBotIntent(message = '', options = {}) {
   // 2. Edit command detection (remove, swap, change market, keep safe, adjust slip)
   const editIntent = parseEditCommand(text, hasCurrentPicks)
   if (editIntent) {
-    return editIntent
+    return {
+      ...editIntent,
+      sport: sportInfo.sport,
+      sports: sportInfo.sports,
+      sportLabel: sportInfo.label,
+    }
   }
 
   // 3. Extract markets, exclusions, target odds, leg count, leagues
@@ -664,7 +760,9 @@ export function parseBotIntent(message = '', options = {}) {
   if (pastedLegs.length > 0 && !isExplicitBuildRequest) {
     return {
       mode: 'parse_slip',
-      sport: 'football',
+      sport: sportInfo.sport,
+      sports: sportInfo.sports,
+      sportLabel: sportInfo.label,
       legs: pastedLegs,
     }
   }
@@ -680,25 +778,34 @@ export function parseBotIntent(message = '', options = {}) {
   if (!isAskForSlip) {
     return {
       mode: 'qa',
-      sport: 'football',
+      sport: sportInfo.sport,
+      sports: sportInfo.sports,
+      sportLabel: sportInfo.label,
     }
   }
 
-  const duration = lower.includes('weekend')
-    ? 'weekend'
-    : lower.includes('today only') || /\btoday\b/.test(lower)
-      ? 'today'
-      : lower.includes('tomorrow')
-        ? 'today_tomorrow'
-        : lower.includes('3 days') || lower.includes('72h')
-          ? '3days'
-          : lower.includes('week')
-            ? '1week'
-            : 'today_tomorrow'
+  const isMidnightPrompt =
+    /\b(midnight|overnight|late\s+night|till\s+(?:i\s+wake|morning)|until\s+(?:i\s+wake|morning)|while\s+i\s+sleep|after\s*(?:12|midnight)|12\s*am|run\s+till\s+(?:i\s+wake|morning))\b/i.test(lower)
+
+  const duration = isMidnightPrompt
+    ? 'midnight'
+    : lower.includes('weekend')
+      ? 'weekend'
+      : lower.includes('today only') || /\btoday\b/.test(lower)
+        ? 'today'
+        : lower.includes('tomorrow')
+          ? 'today_tomorrow'
+          : lower.includes('3 days') || lower.includes('72h')
+            ? '3days'
+            : lower.includes('week')
+              ? '1week'
+              : 'today_tomorrow'
 
   return {
     mode: 'build_ticket',
-    sport: 'football',
+    sport: sportInfo.sport,
+    sports: sportInfo.sports,
+    sportLabel: sportInfo.label,
     targetOdds: parsedTargetOdds,
     numGames: gamesMatch ? parseInt(gamesMatch[1], 10) : null,
     duration,
@@ -730,7 +837,13 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
     return heurIntent
   }
 
-  let intent = aiIntent && aiIntent.mode ? { ...aiIntent, sport: 'football' } : { ...heurIntent }
+  const lockedSport = {
+    sport: heurIntent.sport || 'football',
+    sports: Array.isArray(heurIntent.sports) && heurIntent.sports.length > 0 ? heurIntent.sports : ['football'],
+    sportLabel: heurIntent.sportLabel || 'Football',
+  }
+
+  let intent = aiIntent && aiIntent.mode ? { ...aiIntent, ...lockedSport } : { ...heurIntent, ...lockedSport }
 
   // Never allow AI to turn a natural-language sentence into fake team names
   if (intent.mode === 'parse_slip') {
@@ -739,7 +852,7 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
     const finalLegs = cleanAiLegs.length > 0 ? cleanAiLegs : cleanHeurLegs
     if (finalLegs.length === 0) {
       // Fall back to deterministic intent (build_ticket or qa)
-      intent = { ...heurIntent }
+      intent = { ...heurIntent, ...lockedSport }
     } else {
       intent.legs = finalLegs
     }
@@ -748,12 +861,16 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
   // If deterministic parser already identified a clear build_ticket with target odds or markets,
   // never let AI downgrade it into a broken parse_slip or empty qa
   if (heurIntent.mode === 'build_ticket' && intent.mode !== 'build_ticket') {
-    if (heurIntent.targetOdds !== null || (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL')) {
-      intent = { ...heurIntent }
+    if (heurIntent.targetOdds !== null || (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') || heurIntent.duration === 'midnight') {
+      intent = { ...heurIntent, ...lockedSport }
     }
   }
 
   if (intent.mode === 'build_ticket') {
+    // Always preserve strict midnight window if user requested midnight/overnight games
+    if (heurIntent.duration === 'midnight') {
+      intent.duration = 'midnight'
+    }
     if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
     if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
     const heurExM = Array.isArray(heurIntent.excludedMarkets) ? heurIntent.excludedMarkets : []

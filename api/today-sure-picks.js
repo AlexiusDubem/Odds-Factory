@@ -31,10 +31,41 @@ import {
   recordQualifiedPick,
   summarizeMarketAudit,
 } from './_lib/market-audit.js'
+import {
+  SUPPORTED_SPORTS,
+  fetchMultiSportPicks,
+  getMidnightWindowBounds,
+  isInMidnightWindow,
+} from './_lib/multi-sport-feed.js'
 
 export const config = { maxDuration: 60 }
 
 const MARKET_FAMILY_LABELS = ALLOWED_MARKET_FAMILY_LABELS
+
+function parseRequestedSports(sportParam = 'football') {
+  const raw = String(sportParam || 'football').toLowerCase().trim()
+  if (!raw || raw === 'football' || raw === 'soccer') {
+    return { sportKey: 'football', sports: ['football'] }
+  }
+  if (raw === 'all' || raw === 'multi' || raw === 'all_sports') {
+    return { sportKey: 'all', sports: [...SUPPORTED_SPORTS] }
+  }
+  const tokens = raw.split(/[,\s+]+/).map((t) => t.trim()).filter(Boolean)
+  const resolved = []
+  for (const tok of tokens) {
+    if (tok === 'football' || tok === 'soccer') {
+      if (!resolved.includes('football')) resolved.push('football')
+    } else if (tok === 'basketball' || tok === 'nba' || tok === 'bball') {
+      if (!resolved.includes('basketball')) resolved.push('basketball')
+    } else if (tok === 'ice_hockey' || tok === 'hockey' || tok === 'nhl') {
+      if (!resolved.includes('ice_hockey')) resolved.push('ice_hockey')
+    }
+  }
+  if (resolved.length === 0) return { sportKey: 'football', sports: ['football'] }
+  if (resolved.length === 3) return { sportKey: 'all', sports: resolved }
+  if (resolved.length === 1) return { sportKey: resolved[0], sports: resolved }
+  return { sportKey: resolved.join(','), sports: resolved }
+}
 
 const responseCache = new Map()
 const RESPONSE_CACHE_TTL_MS = 4 * 60 * 1000
@@ -197,8 +228,8 @@ function getDurationBounds(durationParam) {
   let timeline = '48'
   let maxHours = 24
   if (durationParam === 'midnight') {
-    timeline = '48'
-    maxHours = 36
+    timeline = '24'
+    maxHours = 24
   } else if (durationParam === 'tomorrow') {
     timeline = '48'
     maxHours = 48
@@ -244,22 +275,24 @@ function collectValidJobs(tournaments, durationParam, maxHours) {
       if (!home || !away || isAmateurOrRubbishLeague(home) || isAmateurOrRubbishLeague(away) || isAmateurOrRubbishLeague(matchLabel)) continue
 
       if (e.estimateStartTime) {
-        if (e.estimateStartTime <= now + 5 * 60 * 1000) continue
-        const diffHours = (e.estimateStartTime - now) / (3600 * 1000)
-        if (diffHours < 0.08 || diffHours > maxHours) continue
+        if (durationParam === 'midnight') {
+          if (!isInMidnightWindow(e.estimateStartTime, now)) continue
+        } else {
+          if (e.estimateStartTime <= now + 5 * 60 * 1000) continue
+          const diffHours = (e.estimateStartTime - now) / (3600 * 1000)
+          if (diffHours < 0.08 || diffHours > maxHours) continue
 
-        const matchWAT = getWATDateParts(e.estimateStartTime)
-        const isToday = matchWAT.day === nowWAT.day && matchWAT.month === nowWAT.month && matchWAT.year === nowWAT.year
-        const isTomorrow = matchWAT.day === tmrWAT.day && matchWAT.month === tmrWAT.month && matchWAT.year === tmrWAT.year
-        const isMidnightHour = matchWAT.hour >= 22 || matchWAT.hour < 6
+          const matchWAT = getWATDateParts(e.estimateStartTime)
+          const isToday = matchWAT.day === nowWAT.day && matchWAT.month === nowWAT.month && matchWAT.year === nowWAT.year
+          const isTomorrow = matchWAT.day === tmrWAT.day && matchWAT.month === tmrWAT.month && matchWAT.year === tmrWAT.year
 
-        if (durationParam === 'today' && !isToday) continue
-        if (durationParam === 'tomorrow' && !isTomorrow) continue
-        if ((durationParam === 'today_tomorrow' || durationParam === '2days') && !isToday && !isTomorrow) continue
-        if (durationParam === 'midnight' && !isMidnightHour) continue
-        if (durationParam === '3days' && diffHours > 72) continue
-        if (durationParam === 'weekend' && diffHours > 120) continue
-        if ((durationParam === '1week' || durationParam === '168h') && diffHours > 168) continue
+          if (durationParam === 'today' && !isToday) continue
+          if (durationParam === 'tomorrow' && !isTomorrow) continue
+          if ((durationParam === 'today_tomorrow' || durationParam === '2days') && !isToday && !isTomorrow) continue
+          if (durationParam === '3days' && diffHours > 72) continue
+          if (durationParam === 'weekend' && diffHours > 120) continue
+          if ((durationParam === '1week' || durationParam === '168h') && diffHours > 168) continue
+        }
       }
 
       if (e.status === 'Live' || e.status === 'Ended' || e.matchStatus === 'Live' || e.matchStatus === 'Ended') {
@@ -310,9 +343,12 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { duration = 'today', force = '' } = req.query || {}
+  const { duration = 'today', force = '', sport = 'football' } = req.query || {}
   const requestedDuration = String(duration).toLowerCase()
-  const cacheKey = `${requestedDuration}:football`
+  const { sportKey, sports: requestedSports } = parseRequestedSports(sport)
+  const includesFootball = requestedSports.includes('football')
+  const extraSports = requestedSports.filter((s) => s !== 'football')
+  const cacheKey = `${requestedDuration}:${sportKey}`
 
   const cached = responseCache.get(cacheKey)
   if (!force && cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
@@ -324,8 +360,54 @@ export default async function handler(req, res) {
   }
 
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
+  const midnightWindow = requestedDuration === 'midnight' ? getMidnightWindowBounds(Date.now()) : null
 
   try {
+    // Fast path: Basketball and/or Ice Hockey only (no football scan needed)
+    if (!includesFootball && extraSports.length > 0) {
+      const multi = await fetchMultiSportPicks({
+        sports: extraSports,
+        duration: requestedDuration,
+        maxHours,
+      })
+      const rankedPicks = selectFeedPicks(multi.picks)
+      const discoveredMarkets = rebuildDiscoveredMarkets(rankedPicks)
+      const payload = {
+        success: true,
+        duration: requestedDuration,
+        requestedDuration,
+        sport: sportKey,
+        sports: requestedSports,
+        midnightWindow,
+        autoExpandedFrom: null,
+        maxHours,
+        totalScannedFixtures: multi.totalScannedFixtures,
+        count: rankedPicks.length,
+        optaVerifiedFixtures: 0,
+        skippedNoDataFixtures: 0,
+        enrichmentHealth: null,
+        competitionsCount: multi.competitions.length,
+        competitions: multi.competitions,
+        discoveredMarkets,
+        marketAudit: null,
+        fetchedAt: new Date().toISOString(),
+        picks: rankedPicks,
+      }
+      if (rankedPicks.length > 0) {
+        responseCache.set(cacheKey, { ts: Date.now(), payload })
+      }
+      res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300')
+      return res.status(200).json(payload)
+    }
+
+    const extraSportsPromise =
+      extraSports.length > 0
+        ? fetchMultiSportPicks({
+            sports: extraSports,
+            duration: requestedDuration,
+            maxHours,
+          }).catch(() => ({ picks: [], competitions: [], totalScannedFixtures: 0 }))
+        : Promise.resolve({ picks: [], competitions: [], totalScannedFixtures: 0 })
     // Full-slate scan across Core + Expanded + Combo/OR-Combo/Clean-Sheet SportyBet markets
     // SportyBet accepts all 39 market IDs in one request, avoiding bizCode 19411 rate limits from parallel chunk storms.
     const ALL_SCAN_MARKET_IDS = [...new Set([
@@ -481,7 +563,8 @@ export default async function handler(req, res) {
     let autoExpandedFrom = null
     let validEventJobs = collectValidJobs(tournaments, effectiveDuration, effectiveMaxHours)
 
-    if (validEventJobs.length < 24 && (requestedDuration === 'today' || requestedDuration === 'tomorrow' || requestedDuration === 'midnight')) {
+    // NEVER silently auto-expand 'midnight' into daytime fixtures — midnight stays strictly overnight (00:00–09:30 WAT)
+    if (validEventJobs.length < 24 && (requestedDuration === 'today' || requestedDuration === 'tomorrow')) {
       autoExpandedFrom = requestedDuration
       effectiveDuration = 'today_tomorrow'
       effectiveMaxHours = 48
@@ -749,8 +832,15 @@ export default async function handler(req, res) {
       }
     }
 
-    const rankedPicks = selectFeedPicks(result.extractedPicks)
-    const discoveredCompetitions = [...result.verifiedCompCounts.values()].sort(
+    const extraMulti = await extraSportsPromise
+    const mergedRawPicks = extraMulti.picks.length > 0
+      ? [...result.extractedPicks, ...extraMulti.picks]
+      : result.extractedPicks
+    const rankedPicks = selectFeedPicks(mergedRawPicks)
+    const discoveredCompetitions = [
+      ...result.verifiedCompCounts.values(),
+      ...(extraMulti.competitions || []),
+    ].sort(
       (a, b) => (b.priority || 0) - (a.priority || 0)
     )
 
@@ -761,10 +851,12 @@ export default async function handler(req, res) {
       success: true,
       duration: effectiveDuration,
       requestedDuration,
-      sport: 'football',
+      sport: sportKey,
+      sports: requestedSports,
+      midnightWindow,
       autoExpandedFrom,
       maxHours: effectiveMaxHours,
-      totalScannedFixtures: validEventJobs.length,
+      totalScannedFixtures: validEventJobs.length + (extraMulti.totalScannedFixtures || 0),
       count: rankedPicks.length,
       optaVerifiedFixtures: result.verifiedCount,
       skippedNoDataFixtures: result.skippedNoDataFixtures,
