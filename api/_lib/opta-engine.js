@@ -733,8 +733,9 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   let ggOrO25 = 0, btts2Plus = 0
   let g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0
   let bttsYes = 0
-  let home0 = 0, home1 = 0, home2 = 0, home3 = 0
-  let away0 = 0, away1 = 0, away2 = 0, away3 = 0
+  let home0 = 0, home1 = 0, home2 = 0, home3 = 0, home4Plus = 0
+  let away0 = 0, away1 = 0, away2 = 0, away3 = 0, away4Plus = 0
+  let p00 = 0
 
   for (let h = 0; h <= maxG; h++) {
     const ph = poissonPmf(lh, h)
@@ -744,6 +745,7 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
       const tot = h + a
       const isGG = h > 0 && a > 0
       const isAnyCS = h === 0 || a === 0
+      if (h === 0 && a === 0) p00 += p
 
       if (h > a) {
         homeWin += p
@@ -809,11 +811,13 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
       else if (h === 1) home1 += p
       else if (h === 2) home2 += p
       else if (h === 3) home3 += p
+      else home4Plus += p
 
       if (a === 0) away0 += p
       else if (a === 1) away1 += p
       else if (a === 2) away2 += p
       else if (a === 3) away3 += p
+      else away4Plus += p
     }
   }
 
@@ -867,6 +871,7 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   const pG3 = g3 / totalMass, pG4 = g4 / totalMass, pG5 = g5 / totalMass, pG6 = g6 / totalMass
   const pH0 = home0 / totalMass, pH1 = home1 / totalMass, pH2 = home2 / totalMass, pH3 = home3 / totalMass
   const pA0 = away0 / totalMass, pA1 = away1 / totalMass, pA2 = away2 / totalMass, pA3 = away3 / totalMass
+  const p00Norm = p00 / totalMass
 
   const over0_5 = Math.max(0, 1 - pG0)
   const over1_5 = Math.max(0, 1 - (pG0 + pG1))
@@ -879,11 +884,13 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   const homeOver0_5 = Math.max(0, 1 - pH0)
   const homeOver1_5 = Math.max(0, 1 - (pH0 + pH1))
   const homeOver2_5 = Math.max(0, 1 - (pH0 + pH1 + pH2))
+  const homeOver3_5 = Math.max(0, home4Plus / totalMass)
   const awayOver0_5 = Math.max(0, 1 - pA0)
   const awayOver1_5 = Math.max(0, 1 - (pA0 + pA1))
   const awayOver2_5 = Math.max(0, 1 - (pA0 + pA1 + pA2))
+  const awayOver3_5 = Math.max(0, away4Plus / totalMass)
 
-  // Specials: clean sheets, never down, early goals (~64% match time), lead margins
+  // Specials: clean sheets, never down, early goals (~65% match time), lead margins
   const homeCleanSheet = pA0
   const awayCleanSheet = pH0
   const earlyIntensity = (lh + la) * 0.65
@@ -897,64 +904,145 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   const firstGoalHome = over0_5 * (lh / lambdaTotal)
   const firstGoalAway = over0_5 * (la / lambdaTotal)
 
-  // 1st Half (~44% scoring intensity) & 2nd Half (~56% scoring intensity) distributions
+  // Joint (1st Half × 2nd Half) score grid: 1H ~44% scoring intensity, 2H ~56% scoring intensity
   const lh1 = lh * 0.44, la1 = la * 0.44
   const lh2 = lh * 0.56, la2 = la * 0.56
+  const maxH = 5
+  const pH1Arr = [], pA1Arr = [], pH2Arr = [], pA2Arr = []
+  for (let k = 0; k <= maxH; k++) {
+    pH1Arr.push(poissonPmf(lh1, k))
+    pA1Arr.push(poissonPmf(la1, k))
+    pH2Arr.push(poissonPmf(lh2, k))
+    pA2Arr.push(poissonPmf(la2, k))
+  }
+
+  let jointMass = 0
   let fhHome = 0, fhDraw = 0, fhAway = 0, fh0 = 0, fh1 = 0, fh2 = 0, fh3 = 0, fhGG = 0, fhHomeO15 = 0
   let shHome = 0, shDraw = 0, shAway = 0, sh0 = 0, sh1 = 0, sh2 = 0, sh3 = 0, shGG = 0
   let fhHomeAndO15 = 0, fhAwayAndO15 = 0, shHomeAndO15 = 0, shAwayAndO15 = 0
-  for (let h = 0; h <= 4; h++) {
-    for (let a = 0; a <= 4; a++) {
-      const p1 = poissonPmf(lh1, h) * poissonPmf(la1, a)
-      if (h > a) fhHome += p1
-      else if (h === a) fhDraw += p1
-      else fhAway += p1
-      if (h > 0 && a > 0) fhGG += p1
-      if (h > a && h + a >= 2) fhHomeAndO15 += p1
-      if (a > h && h + a >= 2) fhAwayAndO15 += p1
-      if (h >= 2) fhHomeO15 += p1
-      if (h + a === 0) fh0 += p1
-      else if (h + a === 1) fh1 += p1
-      else if (h + a === 2) fh2 += p1
-      else if (h + a === 3) fh3 += p1
+  let fhDC1XAndO15 = 0, fhDCX2AndO15 = 0, fhDC12AndO15 = 0
+  let fhDC1XAndU15 = 0, fhDCX2AndU15 = 0, fhDC12AndU15 = 0
+  let shDC1XAndO15 = 0, shDCX2AndO15 = 0, shDC12AndO15 = 0
+  let shDC1XAndU15 = 0, shDCX2AndU15 = 0, shDC12AndU15 = 0
+  let fhHomeOver0_5 = 0, fhAwayOver0_5 = 0, shHomeOver0_5 = 0, shAwayOver0_5 = 0
+  let ftJointHome = 0, ftJointDraw = 0, ftJointAway = 0
+  let fhOrFtHome = 0, fhOrFtDraw = 0, fhOrFtAway = 0
+  let dc1XAnd1HGG = 0, dcX2And1HGG = 0, dc1XAnd2HGG = 0, dcX2And2HGG = 0
+  let winEitherHalfHome = 0, winEitherHalfAway = 0
+  let goalInBothHalves = 0, homeScoreBothHalves = 0, awayScoreBothHalves = 0, bothHalvesOver1_5 = 0
 
-      const p2 = poissonPmf(lh2, h) * poissonPmf(la2, a)
-      if (h > a) shHome += p2
-      else if (h === a) shDraw += p2
-      else shAway += p2
-      if (h > 0 && a > 0) shGG += p2
-      if (h > a && h + a >= 2) shHomeAndO15 += p2
-      if (a > h && h + a >= 2) shAwayAndO15 += p2
-      if (h + a === 0) sh0 += p2
-      else if (h + a === 1) sh1 += p2
-      else if (h + a === 2) sh2 += p2
-      else if (h + a === 3) sh3 += p2
+  for (let h1 = 0; h1 <= maxH; h1++) {
+    const ph1 = pH1Arr[h1]
+    for (let a1 = 0; a1 <= maxH; a1++) {
+      const p1 = ph1 * pA1Arr[a1]
+      const t1 = h1 + a1
+      const is1HGG = h1 > 0 && a1 > 0
+      const fhHWin = h1 > a1
+      const fhD = h1 === a1
+      const fhAWin = a1 > h1
+      for (let h2 = 0; h2 <= maxH; h2++) {
+        const ph2 = pH2Arr[h2]
+        const h = h1 + h2
+        for (let a2 = 0; a2 <= maxH; a2++) {
+          const a = a1 + a2
+          const tau = dixonColesTau(h, a, lh, la)
+          const p = Math.max(0, p1 * ph2 * pA2Arr[a2] * tau)
+          if (p <= 0) continue
+          jointMass += p
+
+          const t2 = h2 + a2
+          const is2HGG = h2 > 0 && a2 > 0
+          const shHWin = h2 > a2
+          const shD = h2 === a2
+          const shAWin = a2 > h2
+          const ftHWin = h > a
+          const ftD = h === a
+          const ftAWin = a > h
+
+          // 1H marginals
+          if (fhHWin) fhHome += p
+          else if (fhD) fhDraw += p
+          else fhAway += p
+          if (is1HGG) fhGG += p
+          if (h1 > 0) fhHomeOver0_5 += p
+          if (a1 > 0) fhAwayOver0_5 += p
+          if (h1 >= 2) fhHomeO15 += p
+          if (fhHWin && t1 >= 2) fhHomeAndO15 += p
+          if (fhAWin && t1 >= 2) fhAwayAndO15 += p
+          if (h1 >= a1) { if (t1 >= 2) fhDC1XAndO15 += p; else fhDC1XAndU15 += p }
+          if (a1 >= h1) { if (t1 >= 2) fhDCX2AndO15 += p; else fhDCX2AndU15 += p }
+          if (h1 !== a1) { if (t1 >= 2) fhDC12AndO15 += p; else fhDC12AndU15 += p }
+          if (t1 === 0) fh0 += p
+          else if (t1 === 1) fh1 += p
+          else if (t1 === 2) fh2 += p
+          else if (t1 === 3) fh3 += p
+
+          // 2H marginals
+          if (shHWin) shHome += p
+          else if (shD) shDraw += p
+          else shAway += p
+          if (is2HGG) shGG += p
+          if (h2 > 0) shHomeOver0_5 += p
+          if (a2 > 0) shAwayOver0_5 += p
+          if (shHWin && t2 >= 2) shHomeAndO15 += p
+          if (shAWin && t2 >= 2) shAwayAndO15 += p
+          if (h2 >= a2) { if (t2 >= 2) shDC1XAndO15 += p; else shDC1XAndU15 += p }
+          if (a2 >= h2) { if (t2 >= 2) shDCX2AndO15 += p; else shDCX2AndU15 += p }
+          if (h2 !== a2) { if (t2 >= 2) shDC12AndO15 += p; else shDC12AndU15 += p }
+          if (t2 === 0) sh0 += p
+          else if (t2 === 1) sh1 += p
+          else if (t2 === 2) sh2 += p
+          else if (t2 === 3) sh3 += p
+
+          // Joint Full-Time & Cross-Half Events
+          if (ftHWin) ftJointHome += p
+          else if (ftD) ftJointDraw += p
+          else ftJointAway += p
+
+          if (fhHWin || ftHWin) fhOrFtHome += p
+          if (fhD || ftD) fhOrFtDraw += p
+          if (fhAWin || ftAWin) fhOrFtAway += p
+
+          if (h >= a && is1HGG) dc1XAnd1HGG += p
+          if (a >= h && is1HGG) dcX2And1HGG += p
+          if (h >= a && is2HGG) dc1XAnd2HGG += p
+          if (a >= h && is2HGG) dcX2And2HGG += p
+
+          if (fhHWin || shHWin) winEitherHalfHome += p
+          if (fhAWin || shAWin) winEitherHalfAway += p
+          if (t1 >= 1 && t2 >= 1) goalInBothHalves += p
+          if (h1 >= 1 && h2 >= 1) homeScoreBothHalves += p
+          if (a1 >= 1 && a2 >= 1) awayScoreBothHalves += p
+          if (t1 >= 2 && t2 >= 2) bothHalvesOver1_5 += p
+        }
+      }
     }
   }
+
+  const jm = jointMass || 1
+  fhHome /= jm; fhDraw /= jm; fhAway /= jm; fhGG /= jm; fhHomeO15 /= jm
+  fh0 /= jm; fh1 /= jm; fh2 /= jm; fh3 /= jm
+  shHome /= jm; shDraw /= jm; shAway /= jm; shGG /= jm
+  sh0 /= jm; sh1 /= jm; sh2 /= jm; sh3 /= jm
+  fhHomeAndO15 /= jm; fhAwayAndO15 /= jm; shHomeAndO15 /= jm; shAwayAndO15 /= jm
+  fhDC1XAndO15 /= jm; fhDCX2AndO15 /= jm; fhDC12AndO15 /= jm
+  fhDC1XAndU15 /= jm; fhDCX2AndU15 /= jm; fhDC12AndU15 /= jm
+  shDC1XAndO15 /= jm; shDCX2AndO15 /= jm; shDC12AndO15 /= jm
+  shDC1XAndU15 /= jm; shDCX2AndU15 /= jm; shDC12AndU15 /= jm
+  fhHomeOver0_5 /= jm; fhAwayOver0_5 /= jm; shHomeOver0_5 /= jm; shAwayOver0_5 /= jm
+  ftJointHome /= jm; ftJointDraw /= jm; ftJointAway /= jm
+  fhOrFtHome /= jm; fhOrFtDraw /= jm; fhOrFtAway /= jm
+  dc1XAnd1HGG /= jm; dcX2And1HGG /= jm; dc1XAnd2HGG /= jm; dcX2And2HGG /= jm
+  winEitherHalfHome /= jm; winEitherHalfAway /= jm
+  goalInBothHalves /= jm; homeScoreBothHalves /= jm; awayScoreBothHalves /= jm; bothHalvesOver1_5 /= jm
+
   const fhOver0_5 = Math.max(0, 1 - fh0)
   const fhOver1_5 = Math.max(0, 1 - (fh0 + fh1))
   const shOver0_5 = Math.max(0, 1 - sh0)
   const shOver1_5 = Math.max(0, 1 - (sh0 + sh1))
 
-  const fhHomeOver0_5 = 1 - poissonPmf(lh1, 0)
-  const fhAwayOver0_5 = 1 - poissonPmf(la1, 0)
-  const shHomeOver0_5 = 1 - poissonPmf(lh2, 0)
-  const shAwayOver0_5 = 1 - poissonPmf(la2, 0)
-
-  // Win Either Half / Score Both Halves / Never Down
-  const winEitherHalfHome = 1 - (1 - fhHome) * (1 - shHome)
-  const winEitherHalfAway = 1 - (1 - fhAway) * (1 - shAway)
-  const goalInBothHalves = fhOver0_5 * shOver0_5
-  const homeScoreBothHalves = fhHomeOver0_5 * shHomeOver0_5
-  const awayScoreBothHalves = fhAwayOver0_5 * shAwayOver0_5
-  const bothHalvesOver1_5 = fhOver1_5 * shOver1_5
   const neverDownHome = Math.min(0.95, homeWin + draw * 0.42)
   const neverDownAway = Math.min(0.92, awayWin + draw * 0.42)
-
-  // 1H Result or Match Result (Market 1179)
-  const fhOrFtHome = 1 - (1 - fhHome) * (1 - homeWin)
-  const fhOrFtDraw = 1 - (1 - fhDraw) * (1 - draw)
-  const fhOrFtAway = 1 - (1 - fhAway) * (1 - awayWin)
 
   // 1UP Early Payout (lead by 1+ goal at any time in match) & 2UP Early Payout
   const oneUpHome = Math.min(0.96, homeWin + draw * 0.56 + awayWin * 0.22)
@@ -968,6 +1056,10 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     homeWin,
     draw,
     awayWin,
+    p00: p00Norm,
+    ftJointHome,
+    ftJointDraw,
+    ftJointAway,
     homeWinBy1,
     homeWinBy2Plus,
     awayWinBy1,
@@ -999,11 +1091,11 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     homeOver0_5,
     homeOver1_5,
     homeOver2_5,
-    homeOver3_5: Math.max(0.02, homeOver2_5 * 0.40),
+    homeOver3_5,
     awayOver0_5,
     awayOver1_5,
     awayOver2_5,
-    awayOver3_5: Math.max(0.02, awayOver2_5 * 0.40),
+    awayOver3_5,
     bttsYes,
     btts2Plus,
     anyLead1Goal,
@@ -1012,7 +1104,7 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     firstGoalAway,
     dnbHome: (homeWin + awayWin) > 0 ? homeWin / (homeWin + awayWin) : 0.5,
     dnbAway: (homeWin + awayWin) > 0 ? awayWin / (homeWin + awayWin) : 0.5,
-    // Combo probabilities
+    // Combo probabilities (exact score-grid sums)
     homeAndO15,
     awayAndO15,
     drawAndO15,
@@ -1048,11 +1140,11 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     fhOrFtHome,
     fhOrFtDraw,
     fhOrFtAway,
-    dc1XAnd1HGG: Math.min(0.95, (homeWin + draw) * fhGG * 1.05),
-    dcX2And1HGG: Math.min(0.95, (awayWin + draw) * fhGG * 1.05),
-    dc1XAnd2HGG: Math.min(0.95, (homeWin + draw) * shGG * 1.05),
-    dcX2And2HGG: Math.min(0.95, (awayWin + draw) * shGG * 1.05),
-    // Halves & Multi-goals
+    dc1XAnd1HGG,
+    dcX2And1HGG,
+    dc1XAnd2HGG,
+    dcX2And2HGG,
+    // Halves & Multi-goals (joint score-grid derived)
     winEitherHalfHome,
     winEitherHalfAway,
     goalInBothHalves,
@@ -1069,6 +1161,12 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     fhDC1X: Math.min(0.97, fhHome + fhDraw),
     fhDCX2: Math.min(0.97, fhAway + fhDraw),
     fhDC12: Math.min(0.96, fhHome + fhAway),
+    fhDC1XAndO15,
+    fhDCX2AndO15,
+    fhDC12AndO15,
+    fhDC1XAndU15,
+    fhDCX2AndU15,
+    fhDC12AndU15,
     fhOver0_5,
     fhOver1_5,
     fhHomeOver0_5,
@@ -1082,6 +1180,12 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     shDC1X: Math.min(0.97, shHome + shDraw),
     shDCX2: Math.min(0.97, shAway + shDraw),
     shDC12: Math.min(0.96, shHome + shAway),
+    shDC1XAndO15,
+    shDCX2AndO15,
+    shDC12AndO15,
+    shDC1XAndU15,
+    shDCX2AndU15,
+    shDC12AndU15,
     shOver0_5,
     shOver1_5,
     shHomeOver0_5,
@@ -1851,8 +1955,20 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     else if (oLower.includes('away') && oLower.includes('over 1.5')) optaProb = p.shAwayAndO15
   } else if (mId === '900042' || mId === '900043') {
     const is1H = mId === '900042'
-    if (oLower.includes('home/draw') && oLower.includes('over 1.5')) optaProb = is1H ? (p.fhDC1X * p.fhOver1_5) : (p.shDC1X * p.shOver1_5)
-    else if (oLower.includes('draw/away') && oLower.includes('over 1.5')) optaProb = is1H ? (p.fhDCX2 * p.fhOver1_5) : (p.shDCX2 * p.shOver1_5)
+    const isUnder = oLower.includes('under 1.5')
+    if (oLower.includes('home/draw') || oLower.includes('1x')) {
+      optaProb = is1H
+        ? (isUnder ? p.fhDC1XAndU15 : p.fhDC1XAndO15)
+        : (isUnder ? p.shDC1XAndU15 : p.shDC1XAndO15)
+    } else if (oLower.includes('draw/away') || oLower.includes('x2')) {
+      optaProb = is1H
+        ? (isUnder ? p.fhDCX2AndU15 : p.fhDCX2AndO15)
+        : (isUnder ? p.shDCX2AndU15 : p.shDCX2AndO15)
+    } else if (oLower.includes('home/away') || oLower.includes('12')) {
+      optaProb = is1H
+        ? (isUnder ? p.fhDC12AndU15 : p.fhDC12AndO15)
+        : (isUnder ? p.shDC12AndU15 : p.shDC12AndO15)
+    }
   }
   // 14. Expanded Team Categories (60303-60307 Team Lead Anytime, 91/92 2H Team Goals, 900302/900303 1H Team Corners, 900546/900547/900552/900553/900393/900394 Team & Match Shots / SOT)
   else if (mId === '60303' && oLower === 'yes') {
@@ -2000,12 +2116,19 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     } else if (mId === '37' && (spec.includes('1.5') || oLower.includes('1.5')) && oLower.includes('over')) {
       if (oLower.includes('home') || oLower.includes(homeTeam.toLowerCase())) ofiProb = ofiProbs.homeAndOver15
       else if (oLower.includes('away') || oLower.includes(awayTeam.toLowerCase())) ofiProb = ofiProbs.awayAndOver15
-    } else if ((mId === '546' || mId === '547') && (spec.includes('1.5') || oLower.includes('1.5')) && oLower.includes('over')) {
+    } else if (mId === '547' && (spec.includes('1.5') || oLower.includes('1.5')) && oLower.includes('over')) {
       if (oLower.includes('1x') || oLower.includes('home/draw') || oLower.includes('home or draw')) ofiProb = ofiProbs.dc1XAndOver15
       else if (oLower.includes('x2') || oLower.includes('draw/away') || oLower.includes('away or draw')) ofiProb = ofiProbs.dcX2AndOver15
     }
     if (ofiProb != null && !isNaN(ofiProb)) {
-      rawOfiProb = Number(Math.max(0.01, Math.min(0.99, ofiProb)).toFixed(6))
+      const marketIsUnmodelled = isUnmodelledMarket({
+        marketId: mId,
+        marketName: marketDesc,
+        market: `${marketDesc} ${outcomeDesc}`,
+      })
+      if (!marketIsUnmodelled) {
+        rawOfiProb = Number(Math.max(0.01, Math.min(0.99, ofiProb)).toFixed(6))
+      }
       const ofiWeight = opta?.ofiProfile?.knownHome || opta?.ofiProfile?.knownAway ? 0.38 : 0.22
       optaProb = (1 - ofiWeight) * optaProb + ofiWeight * Math.max(0.05, Math.min(0.95, ofiProb))
     }
