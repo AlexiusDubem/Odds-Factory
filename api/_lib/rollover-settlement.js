@@ -342,29 +342,100 @@ export function evaluateLegAgainstResult(leg, matchRes) {
   const mentionsAway = marketOnly.includes('away') || (awayNorm && mNorm.includes(awayNorm)) || /\(2\)/.test(marketOnly)
   const halfScores = resolveHalfScores(matchRes)
 
-  // 1) Combos (1X2 & O/U, 1X2 & GG, GG & O/U, DC & O/U, DC & GG, Home/Away or O2.5/GG, Win to Nil, Clean Sheet, Win Either Half, Score Both Halves)
+  // 1) Combos (1X2 & O/U, 1X2 & GG, GG & O/U, DC & O/U, DC & GG, Home/Draw/Away or O/U 2.5 / GG / Any Clean Sheet, GG or O2.5, Win to Nil, Clean Sheet, Win Either Half, Score Both Halves, 1H or FT Result)
   const isCombo =
-    ['31', '32', '33', '34', '35', '36', '37', '50', '51', '56', '57', '58', '546', '547', '854', '858', '860', '862'].includes(mId) ||
+    ['31', '32', '33', '34', '35', '36', '37', '50', '51', '56', '57', '58', '78', '79', '540', '541', '542', '543', '544', '545', '546', '547', '854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '1179', '800833'].includes(mId) ||
     mText.includes('&') ||
     mText.includes('win to nil') ||
     mText.includes('clean sheet') ||
     mText.includes('win either half') ||
     mText.includes('score in both halves') ||
     mText.includes('both halves over 1.5') ||
-    /\b(home|away)\s+or\s+(over|gg|btts)/i.test(mText)
+    /\b(home|draw|away|gg|btts)\b.*\bor\b.*\b(over|under|gg|btts|clean sheet)/i.test(mText)
 
   if (isCombo) {
+    // 1a) OR-Combos: 854..865 (Home/Draw/Away or Over/Under 2.5 / GG / Any Clean Sheet) & 800833 (GG or Over 2.5)
+    const isOrComboId = ['854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '800833'].includes(mId)
+    const isOrComboText = /\b(home|draw|away|gg|btts)\b.*\bor\b.*\b(over|under|gg|btts|clean sheet)/i.test(mText)
+    if (isOrComboId || isOrComboText) {
+      const wantsNo = /\(\s*no\s*\)|\bno\b/.test(marketOnly) && !/\byes\b/.test(marketOnly)
+      const isGG = h >= 1 && a >= 1
+      const isAnyCS = h === 0 || a === 0
+      const isO25 = total >= 3
+      const isU25 = total <= 2
+      let conditionMet = null
+
+      if (mId === '854') conditionMet = h > a || isO25
+      else if (mId === '855') conditionMet = h > a || isU25
+      else if (mId === '856') conditionMet = h === a || isO25
+      else if (mId === '857') conditionMet = h === a || isU25
+      else if (mId === '858') conditionMet = a > h || isO25
+      else if (mId === '859') conditionMet = a > h || isU25
+      else if (mId === '860') conditionMet = h > a || isGG
+      else if (mId === '861') conditionMet = h === a || isGG
+      else if (mId === '862') conditionMet = a > h || isGG
+      else if (mId === '863') conditionMet = h > a || isAnyCS
+      else if (mId === '864') conditionMet = h === a || isAnyCS
+      else if (mId === '865') conditionMet = a > h || isAnyCS
+      else if (mId === '800833' || /\b(gg|btts)\s+or\s+over\s*2\.5\b/i.test(mText)) conditionMet = isGG || isO25
+      else {
+        const part1 = /\bdraw\s+or\b/i.test(mText)
+          ? h === a
+          : (mentionsAway && !mentionsHome)
+            ? a > h
+            : h > a
+        const part2 = mText.includes('clean sheet')
+          ? isAnyCS
+          : (mText.includes('gg') || mText.includes('btts'))
+            ? isGG
+            : mText.includes('under')
+              ? isU25
+              : isO25
+        conditionMet = part1 || part2
+      }
+
+      const won = wantsNo ? !conditionMet : conditionMet
+      return won
+        ? { status: 'won', reason: `${scoreStr} — OR Combo cleared Won.` }
+        : { status: 'lost', reason: `${scoreStr} — OR Combo missed.` }
+    }
+
+    // 1b) 1st Half Result or Match Result (Market 1179)
+    if (mId === '1179' || mText.includes('1st half result or match result')) {
+      if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle 1H or FT Result.` }
+      const { htH, htA } = halfScores
+      if (marketOnly.includes('draw') || marketOnly === 'x') {
+        const won = htH === htA || h === a
+        return won
+          ? { status: 'won', reason: `HT ${htH}-${htA}, ${scoreStr} — 1H or FT Draw Won.` }
+          : { status: 'lost', reason: `HT ${htH}-${htA}, ${scoreStr} — 1H or FT Draw missed.` }
+      }
+      if (mentionsAway && !mentionsHome) {
+        const won = htA > htH || a > h
+        return won
+          ? { status: 'won', reason: `HT ${htH}-${htA}, ${scoreStr} — 1H or FT Away Won.` }
+          : { status: 'lost', reason: `HT ${htH}-${htA}, ${scoreStr} — 1H or FT Away missed.` }
+      }
+      const won = htH > htA || h > a
+      return won
+        ? { status: 'won', reason: `HT ${htH}-${htA}, ${scoreStr} — 1H or FT Home Won.` }
+        : { status: 'lost', reason: `HT ${htH}-${htA}, ${scoreStr} — 1H or FT Home missed.` }
+    }
+
     if (mId === '33' || mId === '34' || mText.includes('win to nil')) {
       const pickAway = mId === '34' || (mentionsAway && !mentionsHome)
-      const won = pickAway ? (a > h && h === 0) : (h > a && a === 0)
+      const isNo = /\(\s*no\s*\)|\bno\b/.test(marketOnly) && !/\byes\b/.test(marketOnly)
+      const baseWon = pickAway ? (a > h && h === 0) : (h > a && a === 0)
+      const won = isNo ? !baseWon : baseWon
       return won
-        ? { status: 'won', reason: `${pickAway ? away : home} won to nil (${scoreStr}) — Green!` }
+        ? { status: 'won', reason: `${pickAway ? away : home} Win to Nil (${scoreStr}) — Green!` }
         : { status: 'lost', reason: `${scoreStr} — Win to Nil missed.` }
     }
     if (mId === '31' || mId === '32' || mText.includes('clean sheet')) {
+      const isNo = /\(\s*no\s*\)|\bno\b/.test(marketOnly) && !/\byes\b/.test(marketOnly)
+      const isAny = mText.includes('any team clean sheet') || mText.includes('any clean sheet')
       const pickAway = mId === '32' || (mentionsAway && !mentionsHome)
-      const isNo = /\bno\b/.test(marketOnly)
-      const keptClean = pickAway ? h === 0 : a === 0
+      const keptClean = isAny ? (h === 0 || a === 0) : (pickAway ? h === 0 : a === 0)
       const won = isNo ? !keptClean : keptClean
       return won
         ? { status: 'won', reason: `${scoreStr} — Clean Sheet settled Won.` }
@@ -373,56 +444,66 @@ export function evaluateLegAgainstResult(leg, matchRes) {
     if (mId === '50' || mId === '51' || mText.includes('win either half')) {
       if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Win Either Half.` }
       const pickAway = mId === '51' || (mentionsAway && !mentionsHome)
+      const isNo = /\(\s*no\s*\)|\bno\b/.test(marketOnly) && !/\byes\b/.test(marketOnly)
       const won1H = pickAway ? halfScores.htA > halfScores.htH : halfScores.htH > halfScores.htA
       const won2H = pickAway ? halfScores.shA > halfScores.shH : halfScores.shH > halfScores.shA
-      return (won1H || won2H)
+      const baseWon = won1H || won2H
+      const won = isNo ? !baseWon : baseWon
+      return won
         ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Win Either Half Won.` }
         : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Win Either Half missed.` }
     }
     if (mId === '56' || mId === '57' || mText.includes('score in both halves')) {
       if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Score Both Halves.` }
       const pickAway = mId === '57' || (mentionsAway && !mentionsHome)
+      const isNo = /\(\s*no\s*\)|\bno\b/.test(marketOnly) && !/\byes\b/.test(marketOnly)
       const s1 = pickAway ? halfScores.htA >= 1 : halfScores.htH >= 1
       const s2 = pickAway ? halfScores.shA >= 1 : halfScores.shH >= 1
-      return (s1 && s2)
+      const won = isNo ? !(s1 && s2) : (s1 && s2)
+      return won
         ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Scored in Both Halves Won.` }
         : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Scored in Both Halves missed.` }
     }
     if (mId === '58' || mText.includes('both halves over 1.5')) {
       if (!halfScores) return { status: 'pending', reason: `${scoreStr} — half-time score required to settle Both Halves Over 1.5.` }
+      const isNo = /\(\s*no\s*\)|\bno\b/.test(marketOnly) && !/\byes\b/.test(marketOnly)
       const ok = (halfScores.htH + halfScores.htA >= 2) && (halfScores.shH + halfScores.shA >= 2)
-      return ok
+      const won = isNo ? !ok : ok
+      return won
         ? { status: 'won', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Both Halves Over 1.5 Won.` }
         : { status: 'lost', reason: `HT ${halfScores.htH}-${halfScores.htA}, ${scoreStr} — Both Halves Over 1.5 missed.` }
     }
-    if (mId === '854' || mId === '858' || mId === '860' || mId === '862' || /\b(home|away)\s+or\s+(over|gg|btts)/i.test(mText)) {
-      const sideOk = (mId === '858' || mId === '862' || (mentionsAway && !mentionsHome)) ? a > h : h > a
-      const secondOk = (mId === '860' || mId === '862' || mText.includes('gg') || mText.includes('btts'))
-        ? (h >= 1 && a >= 1)
-        : total >= 3
-      return (sideOk || secondOk)
-        ? { status: 'won', reason: `${scoreStr} — OR Combo cleared Won.` }
-        : { status: 'lost', reason: `${scoreStr} — OR Combo missed.` }
-    }
-    // Generic "&" AND combos (e.g. "Home & Over 1.5", "1X & Over 1.5", "Home & GG", "GG & Over 2.5")
-    if (mText.includes('&') || ['35', '36', '37', '546', '547'].includes(mId)) {
+    // Generic "&" AND combos (including half combos 78, 79, 540..547, 35, 36, 37)
+    if (mText.includes('&') || ['35', '36', '37', '78', '79', '540', '541', '542', '543', '544', '545', '546', '547'].includes(mId)) {
+      const isHalf1Combo = ['78', '79', '542'].includes(mId) || (/\b(1st half|1h)\b/.test(mText) && !['540'].includes(mId))
+      const isHalf2Combo = ['543', '544', '545'].includes(mId) || (/\b(2nd half|2h)\b/.test(mText) && !['541'].includes(mId))
+      if ((isHalf1Combo || isHalf2Combo || mId === '540' || mId === '541') && !halfScores) {
+        return { status: 'pending', reason: `${scoreStr} — half-time score required to settle half combo.` }
+      }
+      const ch = isHalf1Combo ? halfScores.htH : isHalf2Combo ? halfScores.shH : h
+      const ca = isHalf1Combo ? halfScores.htA : isHalf2Combo ? halfScores.shA : a
+      const cTot = ch + ca
+
       let part1Ok = null
       let part2Ok = null
-      if (marketOnly.includes('1x') || marketOnly.includes('home/draw') || marketOnly.includes('home or draw')) part1Ok = h >= a
-      else if (marketOnly.includes('x2') || marketOnly.includes('draw/away') || marketOnly.includes('draw or away')) part1Ok = a >= h
-      else if (marketOnly.includes('12') || marketOnly.includes('home/away') || marketOnly.includes('home or away')) part1Ok = h !== a
-      else if (mentionsHome && !mentionsAway) part1Ok = h > a
-      else if (mentionsAway && !mentionsHome) part1Ok = a > h
-      else if (marketOnly.includes('draw')) part1Ok = h === a
-      else if (mText.includes('gg') || mText.includes('btts') || mId === '36') part1Ok = h >= 1 && a >= 1
+      if (marketOnly.includes('1x') || marketOnly.includes('home/draw') || marketOnly.includes('home or draw')) part1Ok = ch >= ca
+      else if (marketOnly.includes('x2') || marketOnly.includes('draw/away') || marketOnly.includes('draw or away')) part1Ok = ca >= ch
+      else if (marketOnly.includes('12') || marketOnly.includes('home/away') || marketOnly.includes('home or away')) part1Ok = ch !== ca
+      else if (mentionsHome && !mentionsAway) part1Ok = ch > ca
+      else if (mentionsAway && !mentionsHome) part1Ok = ca > ch
+      else if (marketOnly.includes('draw')) part1Ok = ch === ca
+      else if (mText.includes('gg') || mText.includes('btts') || mId === '36') part1Ok = ch >= 1 && ca >= 1
 
       const ouMatch = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
       if (ouMatch) {
-        const st = settleOverUnderLine(total, parseFloat(ouMatch[2]), ouMatch[1])
+        const st = settleOverUnderLine(cTot, parseFloat(ouMatch[2]), ouMatch[1])
         part2Ok = st === 'won'
-      } else if (mText.includes('gg') || mText.includes('btts') || mId === '35' || mId === '546') {
+      } else if (mText.includes('gg') || mText.includes('btts') || ['35', '78', '540', '541', '542', '543', '545', '546'].includes(mId)) {
         const wantsNo = /\bno\b|\bng\b/.test(marketOnly)
-        part2Ok = wantsNo ? !(h >= 1 && a >= 1) : (h >= 1 && a >= 1)
+        const gh = mId === '540' ? halfScores.htH : mId === '541' ? halfScores.shH : ch
+        const ga = mId === '540' ? halfScores.htA : mId === '541' ? halfScores.shA : ca
+        const ggHit = gh >= 1 && ga >= 1
+        part2Ok = wantsNo ? !ggHit : ggHit
       }
 
       if (part1Ok !== null && part2Ok !== null) {

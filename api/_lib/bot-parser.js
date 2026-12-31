@@ -156,7 +156,12 @@ export function extractRequestedMarkets(text = '') {
   const isTeamGoalContext = /\b(team\s+goals?|team\s+total|home\s+team\s+goals?|away\s+team\s+goals?|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
   const isCornerContext = normalized.includes('corner')
   const isShotContext = /\b(shot|shots|sot|shots\s+on\s+target)\b/.test(normalized)
-  const isComboContext = /\b(combo|combos|1x2\s*&\s*|dc\s*&\s*|double\s+chance\s*&\s*|win\s*&\s*over|win\s*&\s*gg|btts\s*&\s*over|gg\s*&\s*over|and\s+over\s+\d)\b/.test(normalized)
+  const isOrComboContext =
+    /\b(home|draw|away|gg|btts)\b[^,.]*\bor\b[^,.]*\b(gg|btts|over\s*2\.5|under\s*2\.5|any\s*clean\s*sheet|clean\s*sheet)\b/.test(normalized) ||
+    /\bany\s+(?:team\s+)?clean\s+sheet\b/.test(normalized)
+  const isComboContext =
+    isOrComboContext ||
+    /\b(combo|combos|1x2\s*&\s*|dc\s*&\s*|double\s+chance\s*&\s*|win\s*&\s*over|win\s*&\s*gg|btts\s*&\s*over|gg\s*&\s*over|and\s+over\s+\d|clean\s+sheet|win\s+to\s+nil)\b/.test(normalized)
 
   if (isCards) {
     addMarket('cards')
@@ -262,12 +267,41 @@ export function extractRequestedMarkets(text = '') {
   }
   if (isComboContext) {
     addMarket('combos')
+    if (isOrComboContext) {
+      if (normalized.includes('clean sheet')) {
+        if (/\bhome\b/.test(normalized) && !/\bdraw\b|\baway\b/.test(normalized)) strictMarketIds.push('863')
+        else if (/\bdraw\b/.test(normalized) && !/\bhome\b|\baway\b/.test(normalized)) strictMarketIds.push('864')
+        else if (/\baway\b/.test(normalized) && !/\bhome\b|\bdraw\b/.test(normalized)) strictMarketIds.push('865')
+        else strictMarketIds.push('863', '864', '865', '31', '32')
+      } else if ((/\bgg\b|\bbtts\b/.test(normalized)) && normalized.includes('over')) {
+        strictMarketIds.push('800833')
+      } else if (/\bgg\b|\bbtts\b/.test(normalized)) {
+        if (/\bhome\b/.test(normalized) && !/\bdraw\b|\baway\b/.test(normalized)) strictMarketIds.push('860')
+        else if (/\bdraw\b/.test(normalized) && !/\bhome\b|\baway\b/.test(normalized)) strictMarketIds.push('861')
+        else if (/\baway\b/.test(normalized) && !/\bhome\b|\bdraw\b/.test(normalized)) strictMarketIds.push('862')
+        else strictMarketIds.push('860', '861', '862')
+      } else if (normalized.includes('under')) {
+        if (/\bhome\b/.test(normalized) && !/\bdraw\b|\baway\b/.test(normalized)) strictMarketIds.push('855')
+        else if (/\bdraw\b/.test(normalized) && !/\bhome\b|\baway\b/.test(normalized)) strictMarketIds.push('857')
+        else if (/\baway\b/.test(normalized) && !/\bhome\b|\bdraw\b/.test(normalized)) strictMarketIds.push('859')
+        else strictMarketIds.push('855', '857', '859')
+      } else if (normalized.includes('over')) {
+        if (/\bhome\b/.test(normalized) && !/\bdraw\b|\baway\b/.test(normalized)) strictMarketIds.push('854')
+        else if (/\bdraw\b/.test(normalized) && !/\bhome\b|\baway\b/.test(normalized)) strictMarketIds.push('856')
+        else if (/\baway\b/.test(normalized) && !/\bhome\b|\bdraw\b/.test(normalized)) strictMarketIds.push('858')
+        else strictMarketIds.push('854', '856', '858')
+      }
+    } else if (normalized.includes('clean sheet')) {
+      strictMarketIds.push('31', '32', '863', '864', '865')
+    } else if (normalized.includes('win to nil')) {
+      strictMarketIds.push('33', '34')
+    }
   }
   if (isTeamGoalContext) {
     addMarket('team_goals')
     strictMarketIds.push('19', '20', '69', '70', '91', '92')
   }
-  if (/\b(specials?|goal\s+streak|in\s+a\s+row|correct\s+score|winning\s+margin|multigoals?|odd\/?even|clean\s+sheet|win\s+to\s+nil|both\s+halves|ht\/?ft)\b/.test(normalized)) {
+  if (!isComboContext && /\b(specials?|goal\s+streak|in\s+a\s+row|correct\s+score|winning\s+margin|multigoals?|odd\/?even|both\s+halves|ht\/?ft)\b/.test(normalized)) {
     addMarket('specials')
   }
 

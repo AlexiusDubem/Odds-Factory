@@ -22,6 +22,7 @@ import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import {
   CORE_SPORTYBET_MARKET_IDS,
   EXPANDED_SCAN_MARKET_IDS,
+  COMBO_SPECIAL_SCAN_MARKET_IDS,
   ALLOWED_MARKET_FAMILY_LABELS,
 } from './_lib/allowed-markets.js'
 import {
@@ -325,9 +326,11 @@ export default async function handler(req, res) {
   const { timeline, maxHours } = getDurationBounds(requestedDuration)
 
   try {
-    // Full-slate scan across Core + Expanded SportyBet markets, up to 5,000 events (50 pages x 100)
+    // Full-slate scan across Core + Expanded + Combo/OR-Combo/Clean-Sheet SportyBet markets
     const CHUNK_CORE = CORE_SPORTYBET_MARKET_IDS.join('%2C')
     const CHUNK_EXPANDED = EXPANDED_SCAN_MARKET_IDS.join('%2C')
+    const CHUNK_COMBO_A = COMBO_SPECIAL_SCAN_MARKET_IDS.slice(0, 11).join('%2C')
+    const CHUNK_COMBO_B = COMBO_SPECIAL_SCAN_MARKET_IDS.slice(11).join('%2C')
 
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
       if (!marketParam) return { tournaments: [], totalNum: 0 }
@@ -406,19 +409,25 @@ export default async function handler(req, res) {
     }
 
     const fetchFootballTournamentsMultiPage = async (queryTimeline) => {
-      const [p1CoreRes, p1ExpRes] = await Promise.all([
+      const [p1CoreRes, p1ExpRes, p1ComboARes, p1ComboBRes] = await Promise.all([
         fetchChunk(CHUNK_CORE, queryTimeline, 1),
         fetchChunk(CHUNK_EXPANDED, queryTimeline, 1),
+        fetchChunk(CHUNK_COMBO_A, queryTimeline, 1),
+        fetchChunk(CHUNK_COMBO_B, queryTimeline, 1),
       ])
       const totalNum = Number(p1CoreRes?.totalNum || p1ExpRes?.totalNum || 0)
       const totalPages = totalNum > 0 ? Math.min(50, Math.max(1, Math.ceil(totalNum / 100))) : 8
       const extraLists = []
-      const BATCH_SIZE = 10
+      const BATCH_SIZE = 6
       for (let startPg = 2; startPg <= totalPages; startPg += BATCH_SIZE) {
         const batchReqs = []
         for (let pg = startPg; pg < Math.min(totalPages + 1, startPg + BATCH_SIZE); pg++) {
           batchReqs.push(fetchChunk(CHUNK_CORE, queryTimeline, pg))
           batchReqs.push(fetchChunk(CHUNK_EXPANDED, queryTimeline, pg))
+          if (pg <= 6) {
+            batchReqs.push(fetchChunk(CHUNK_COMBO_A, queryTimeline, pg))
+            batchReqs.push(fetchChunk(CHUNK_COMBO_B, queryTimeline, pg))
+          }
         }
         const batchRes = await Promise.all(batchReqs)
         for (const r of batchRes) {
@@ -428,6 +437,8 @@ export default async function handler(req, res) {
       return mergeTournamentLists([
         p1CoreRes.tournaments || [],
         p1ExpRes.tournaments || [],
+        p1ComboARes.tournaments || [],
+        p1ComboBRes.tournaments || [],
         ...extraLists,
       ])
     }

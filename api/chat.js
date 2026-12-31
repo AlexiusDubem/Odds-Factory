@@ -184,9 +184,48 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
         if (shotIds.has(mId) || mLower.includes('shot')) {
           score = (!lineNum || spec.includes(lineNum) || oLower.includes(lineNum)) ? 96 : 86
         }
+      } else if (
+        /\b(home|draw|away|gg|btts)\b.*\bor\b.*\b(gg|btts|over|under|clean sheet)\b/.test(w) ||
+        w.includes('any clean sheet')
+      ) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        const outcomeOk = wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74')
+        const wantDraw = /\bdraw\b/.test(w)
+        const wantAway = /\baway\b/.test(w) || (aNorm && w.includes(aNorm))
+        const wantHome = /\bhome\b/.test(w) || (hNorm && w.includes(hNorm))
+        if (outcomeOk) {
+          if (w.includes('clean sheet')) {
+            if (wantHome && mId === '863') score = 100
+            else if (wantDraw && mId === '864') score = 100
+            else if (wantAway && mId === '865') score = 100
+            else if (['863', '864', '865'].includes(mId)) score = 95
+            else if ((mId === '31' || mId === '32') && !/\bor\b/.test(w)) score = 92
+          } else if ((w.includes('gg') || w.includes('btts')) && w.includes('over')) {
+            if (mId === '800833') score = 100
+          } else if (w.includes('gg') || w.includes('btts')) {
+            if (wantHome && mId === '860') score = 100
+            else if (wantDraw && mId === '861') score = 100
+            else if (wantAway && mId === '862') score = 100
+            else if (['860', '861', '862'].includes(mId)) score = 95
+          } else if (w.includes('under')) {
+            if (wantHome && mId === '855') score = 100
+            else if (wantDraw && mId === '857') score = 100
+            else if (wantAway && mId === '859') score = 100
+            else if (['855', '857', '859'].includes(mId)) score = 95
+          } else if (w.includes('over')) {
+            if (wantHome && mId === '854') score = 100
+            else if (wantDraw && mId === '856') score = 100
+            else if (wantAway && mId === '858') score = 100
+            else if (['854', '856', '858'].includes(mId)) score = 95
+          }
+        }
       } else if (w.includes('combo') || w.includes('&') || w.includes('win to nil') || w.includes('clean sheet') || w.includes('win either half') || w.includes('and over') || w.includes('and gg')) {
-        const comboIds = new Set(['31', '32', '33', '34', '35', '36', '37', '50', '51', '56', '57', '58', '546', '547', '854', '858', '860', '862'])
-        if (comboIds.has(mId) || mLower.includes('&')) score = 92
+        const comboIds = new Set([
+          '31', '32', '33', '34', '35', '36', '37', '50', '51', '56', '57', '58',
+          '540', '541', '542', '543', '544', '545', '546', '547',
+          '854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '1179', '800833',
+        ])
+        if (comboIds.has(mId) || mLower.includes('&') || mLower.includes('clean sheet')) score = 92
       } else if (w.includes('multigoal') || w.includes('special') || w.includes('odd even') || w.includes('correct score') || w.includes('ht ft') || w.includes('both halves')) {
         const specIds = new Set(['47', '548', '549', '550', '552', '553', '60000', '60180', '60210', '60300', '60301', '900984'])
         if (specIds.has(mId) || mLower.includes('multigoal') || mLower.includes('odd/even') || mLower.includes('correct score')) score = 92

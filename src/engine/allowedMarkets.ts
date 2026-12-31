@@ -32,26 +32,82 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '19',    // Home Team Total Goals
   '20',    // Away Team Total Goals
   '29',    // GG/NG (BTTS)
-  '30',    // Both Teams to Score & Over/Under
-  '35',    // 1X2 & Over/Under
-  '36',    // 1X2 & GG/NG
-  '37',    // Double Chance & Over/Under
+  '30',    // Teams to Score
+  '31',    // Home Team Clean Sheet
+  '32',    // Away Team Clean Sheet
+  '33',    // Home Team to Win to Nil
+  '34',    // Away Team to Win to Nil
+  '35',    // 1X2 & GG/NG
+  '36',    // Over/Under & GG/NG
+  '37',    // 1X2 & Over/Under
+  '50',    // Home Win Either Half
+  '51',    // Away Win Either Half
+  '56',    // Home Score Both Halves
+  '57',    // Away Score Both Halves
+  '58',    // Both Halves Over 1.5
   '60',    // 1H 1X2
   '63',    // 1H Double Chance
   '68',    // 1H Over/Under
+  '69',    // 1H Home Team Over/Under
+  '70',    // 1H Away Team Over/Under
   '75',    // 1H GG/NG
+  '76',    // 1H Home Clean Sheet
+  '77',    // 1H Away Clean Sheet
+  '78',    // 1H 1X2 & GG/NG
+  '79',    // 1H 1X2 & Over/Under
   '83',    // 2H 1X2
+  '85',    // 2H Double Chance
   '90',    // 2H Over/Under
+  '91',    // 2H Home Team Over/Under
+  '92',    // 2H Away Team Over/Under
+  '95',    // 2H GG/NG
+  '96',    // 2H Home Clean Sheet
+  '97',    // 2H Away Clean Sheet
   '136',   // Bookings / Cards
   '137',   // Total Cards
   '166',   // Corners Over/Under
   '177',   // 1H Corners
+  '540',   // Double Chance & 1H GG/NG
+  '541',   // Double Chance & 2H GG/NG
+  '542',   // 1H Double Chance & GG/NG
+  '543',   // 2H 1X2 & GG/NG
+  '544',   // 2H 1X2 & Over/Under
+  '545',   // 2H Double Chance & GG/NG
+  '546',   // Double Chance & GG/NG
+  '547',   // Double Chance & Over/Under
+  '854',   // Home Team or Over 2.5
+  '855',   // Home Team or Under 2.5
+  '856',   // Draw or Over 2.5
+  '857',   // Draw or Under 2.5
+  '858',   // Away or Over 2.5
+  '859',   // Away or Under 2.5
+  '860',   // Home Team or GG
+  '861',   // Draw or GG
+  '862',   // Away Team or GG
+  '863',   // Home Team or Any Clean Sheet
+  '864',   // Draw or Any Clean Sheet
+  '865',   // Away Team or Any Clean Sheet
+  '1179',  // 1H Result or Match Result
+  '60000', // GG/NG 2+
   '60100', // 1X2 - 2UP
   '60200', // 1X2 - 1UP
+  '800833', // GG or Over 2.5 Goals
+  '900393', // Shots on Target O/U
+  '900394', // Shots O/U
+  '900546', // Home SOT O/U
+  '900547', // Away SOT O/U
+  '900552', // Home Shots O/U
+  '900553', // Away Shots O/U
 ])
 
 export const ALLOWED_MARKET_ID_LIST = [
-  1, 10, 11, 14, 16, 18, 19, 20, 29, 30, 35, 36, 37, 60, 63, 68, 75, 83, 90, 136, 137, 166, 177, 60100, 60200,
+  1, 10, 11, 14, 16, 18, 19, 20, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+  50, 51, 56, 57, 58, 60, 63, 68, 69, 70, 75, 76, 77, 78, 79,
+  83, 85, 90, 91, 92, 95, 96, 97, 136, 137, 166, 177,
+  540, 541, 542, 543, 544, 545, 546, 547,
+  854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865,
+  1179, 60000, 60100, 60200, 800833,
+  900393, 900394, 900546, 900547, 900552, 900553,
 ] as const
 
 export const ALLOWED_MARKET_FAMILIES: readonly AllowedMarketFamily[] = [
@@ -243,6 +299,30 @@ export function explainMarketInPlainEnglish(
     }
     const minNeeded = Math.floor(line) + 1
     return `Needs ${minNeeded} or more total corners combined from both teams.`
+  }
+
+  // OR-Combos: Home/Draw/Away or Over/Under 2.5 / GG / Any Clean Sheet, and GG or Over 2.5
+  if (['854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '800833'].includes(id) || /\bor\s+(gg|over\s*2\.5|under\s*2\.5|any\s*clean\s*sheet)\b/.test(m)) {
+    const isNo = /\(\s*no\s*\)|\bno\b/.test(m) && !/\byes\b/.test(m)
+    const prefix = isNo ? 'Wins only if NEITHER condition happens: ' : 'Wins if EITHER condition happens: '
+    if (id === '800833' || (m.includes('gg') && m.includes('2.5'))) return `${prefix}both teams score (GG) OR there are 3+ total goals.`
+    if (id === '863' || (m.includes('clean sheet') && !picksAway() && !picksDraw())) return `${prefix}${h} wins OR at least one team keeps a clean sheet.`
+    if (id === '864' || (m.includes('clean sheet') && picksDraw())) return `${prefix}match ends in a draw OR at least one team keeps a clean sheet.`
+    if (id === '865' || (m.includes('clean sheet') && picksAway())) return `${prefix}${a} wins OR at least one team keeps a clean sheet.`
+    if (id === '860') return `${prefix}${h} wins OR both teams score (GG).`
+    if (id === '861') return `${prefix}match ends in a draw OR both teams score (GG).`
+    if (id === '862') return `${prefix}${a} wins OR both teams score (GG).`
+    if (id === '854') return `${prefix}${h} wins OR 3+ total goals are scored.`
+    if (id === '856') return `${prefix}match ends in a draw OR 3+ total goals are scored.`
+    if (id === '858') return `${prefix}${a} wins OR 3+ total goals are scored.`
+    return `${prefix}your chosen OR-combo condition lands at full time.`
+  }
+
+  // Clean Sheet (31/32)
+  if (id === '31' || id === '32' || m.includes('clean sheet')) {
+    const team = id === '32' || picksAway() ? a : h
+    const isNo = /\(\s*no\s*\)|\bno\b/.test(m)
+    return isNo ? `${team} must concede at least 1 goal.` : `${team} must concede 0 goals (keep a clean sheet).`
   }
 
   // Full-Match Goals Over/Under

@@ -180,8 +180,15 @@ export function isMarketFamilyAllowed(marketFamily: string, marketName: string, 
     if (a === 'cards' && (nameLower.includes('card') || nameLower.includes('booking'))) return true
     if (a === 'team_goals' && (nameLower.includes('team total') || nameLower.includes('team goals') || nameLower.includes('home over') || nameLower.includes('away over'))) return true
     if (a === 'shots' && (nameLower.includes('shot') || nameLower.includes('sot'))) return true
-    if (a === 'combos' && (nameLower.includes('&') || nameLower.includes('combo'))) return true
-    if (a === 'specials' && (nameLower.includes('streak') || nameLower.includes('multigoal') || nameLower.includes('winning margin') || nameLower.includes('clean sheet') || nameLower.includes('win to nil'))) return true
+    if (
+      a === 'combos' &&
+      (nameLower.includes('&') ||
+        nameLower.includes('combo') ||
+        nameLower.includes('clean sheet') ||
+        nameLower.includes('win to nil') ||
+        /\b(home|draw|away|gg|btts)\b.*\bor\b.*\b(gg|btts|over|under|clean sheet)\b/.test(nameLower))
+    ) return true
+    if (a === 'specials' && (nameLower.includes('streak') || nameLower.includes('multigoal') || nameLower.includes('winning margin'))) return true
   }
 
   return false

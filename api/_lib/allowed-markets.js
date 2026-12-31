@@ -6,20 +6,41 @@
  *   Corners (166), 1X2 2UP (60100), 1X2 1UP (60200)
  * - Expanded Popular Markets: BTTS/GG (29, 30), Draw No Bet (11), Handicaps (14, 16),
  *   1H Over/Under (68), 1H GG/NG (75), 1H DC (63), 1H Corners (177, 900302, 900303),
- *   2H 1X2 (83), 2H Over/Under (90), Team Totals (19, 20, 91, 92), Bookings/Cards (136, 137),
+ *   2H 1X2 (83), 2H DC (85), 2H Over/Under (90), Team Totals (19, 20, 91, 92), Bookings/Cards (136, 137),
  *   Shots & SOT (900393, 900394, 900546, 900547, 900552, 900553),
- *   Combos (31, 32, 33, 34, 35, 36, 37, 50, 51, 56, 57, 58, 540, 541, 544, 854, 858, 860, 862, 900042, 900043),
+ *   Combos & OR-Combos (31, 32, 33, 34, 35, 36, 37, 50, 51, 56, 57, 58, 78, 79, 540..546,
+ *   854..865 [Home/Draw/Away or Over/Under 2.5 / GG / Any Clean Sheet], 800833 [GG or Over 2.5],
+ *   1179 [1H or FT Result], 900042, 900043),
  *   Early/Team Specials & Goal Streaks (60000, 60300, 60301, 60303, 60304, 60306, 60307)
  * - Plus ANY specific SportyBet event market requested by a user in AI Analyst or Match Inspector.
  */
 
 export const CORE_SPORTYBET_MARKET_IDS = [1, 10, 18, 60, 166, 60100, 60200]
 
-export const EXPANDED_SCAN_MARKET_IDS = [29, 11, 14, 68, 75, 177, 136, 35, 36, 37]
+export const EXPANDED_SCAN_MARKET_IDS = [29, 11, 14, 16, 68, 75, 177, 136, 35, 36, 37]
+
+export const COMBO_SPECIAL_SCAN_MARKET_IDS = [
+  19, 20, 31, 32, 63, 83, 90, 546,
+  854, 855, 856, 857, 858, 859,
+  860, 861, 862, 863, 864, 865,
+  800833,
+]
+
+export const OR_COMBO_MARKET_IDS = [
+  854, 855, 856, 857, 858, 859,
+  860, 861, 862, 863, 864, 865,
+  800833,
+]
 
 export const ALLOWED_SPORTYBET_MARKET_IDS = [
   ...CORE_SPORTYBET_MARKET_IDS,
   ...EXPANDED_SCAN_MARKET_IDS,
+  ...COMBO_SPECIAL_SCAN_MARKET_IDS,
+  30, 33, 34, 50, 51, 56, 57, 58, 76, 77, 78, 79, 85, 91, 92, 95, 96, 97,
+  137, 540, 541, 542, 543, 544, 545, 547, 548, 549, 550, 552, 553, 1179,
+  60000, 60300, 60301, 60303, 60304, 60306, 60307,
+  900042, 900043, 900300, 900301, 900302, 900303,
+  900393, 900394, 900546, 900547, 900552, 900553, 900984,
 ]
 
 export const ALLOWED_SPORTYBET_MARKET_ID_SET = new Set(
@@ -77,7 +98,7 @@ export const ALLOWED_MARKET_FAMILY_LABELS = {
   },
   combos: {
     label: 'Combos',
-    desc: '1X2 + Over/Under, 1X2 + GG, Double Chance Combos',
+    desc: '1X2 + Over/Under, 1X2 + GG, OR-Combos (Home/Draw/Away or GG/O2.5/Any Clean Sheet), DC Combos & Clean Sheets',
   },
   specials: {
     label: 'Specials',
