@@ -917,9 +917,8 @@ export function parseBotIntent(message = '', options = {}) {
     outcomePolarity,
   } = extractRequestedMarkets(lower)
   const leagueFilters = extractRequestedLeagues(text)
-  const autoBookRequested =
-    /\bbook\s+(?:on\s+)?(?:football\.?com|sporty(?:bet)?|it|this|for\s+me|me|now)\b/i.test(lower) ||
-    /\b(?:booking\s+code|share\s*code|give\s+me\s+(?:the\s+)?code|football\.?com\s+code|sporty(?:bet)?\s+code)\b/i.test(lower)
+  const wantsBookingCode = detectBookingCodePreference(lower)
+  const autoBookRequested = wantsBookingCode === true
 
   // 4. Pasted slip detection — ONLY when lines genuinely contain team names
   const pastedLegs = extractPastedSlipLegs(text)
@@ -933,6 +932,8 @@ export function parseBotIntent(message = '', options = {}) {
       sport: sportInfo.sport,
       sports: sportInfo.sports,
       sportLabel: sportInfo.label,
+      wantsBookingCode,
+      autoBookRequested,
       legs: pastedLegs,
     }
   }
@@ -973,6 +974,7 @@ export function parseBotIntent(message = '', options = {}) {
       sport: sportInfo.sport,
       sports: sportInfo.sports,
       sportLabel: sportInfo.label,
+      wantsBookingCode,
     }
   }
 
@@ -1007,6 +1009,7 @@ export function parseBotIntent(message = '', options = {}) {
     exactMarketPhrase,
     teamSideRule,
     outcomePolarity,
+    wantsBookingCode,
     autoBookRequested,
     excludedMarkets,
     excludedBalanceGroups,
@@ -1026,95 +1029,224 @@ export function parseBotIntent(message = '', options = {}) {
   }
 }
 
-export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '') {
-  // Deterministic sport guard and edit commands always win
-  if (heurIntent.mode === 'unsupported_sport' || heurIntent.mode === 'edit_slip') {
-    return heurIntent
-  }
+/**
+ * Detects whether the user explicitly asked FOR a booking code (true),
+ * explicitly asked for NO booking code (false), or left it unspecified (null).
+ */
+export function detectBookingCodePreference(rawText = '') {
+  const lower = String(rawText || '').toLowerCase()
+  if (!lower.trim()) return null
 
-  const lockedSport = {
+  const explicitlyNoCode =
+    /\b(?:no\s+(?:booking\s+)?code|without\s+(?:a\s+)?(?:booking\s+)?code|don'?t\s+(?:book|generate\s+(?:a\s+)?code|give\s+(?:me\s+)?(?:a\s+)?code)|do\s+not\s+(?:book|generate\s+(?:a\s+)?code)|no\s+booking|not\s+book(?:ed)?\s+yet|just\s+(?:list|show|give|tell|explain)\s+(?:me\s+)?(?:the\s+)?(?:games?|picks?|matches?|options?)(?:\s+first|\s+only)?\b(?!.*\b(?:code|book)\b))/i.test(lower)
+  if (explicitlyNoCode) return false
+
+  const explicitlyWantsCode =
+    /\bbook\s+(?:on\s+)?(?:football\.?com|sporty(?:bet)?|it|this|for\s+me|me|now)\b/i.test(lower) ||
+    /\b(?:booking\s+code|share\s*code|give\s+me\s+(?:the\s+|a\s+)?code|send\s+(?:me\s+)?(?:the\s+|a\s+)?code|generate\s+(?:the\s+|a\s+)?code|football\.?com\s+code|sporty(?:bet)?\s+code|with\s+(?:a\s+)?code)\b/i.test(lower)
+  if (explicitlyWantsCode) return true
+
+  return null
+}
+
+function normalizeAiSports(aiSports, fallbackSportInfo) {
+  const allowed = new Set(['football', 'basketball', 'ice_hockey'])
+  if (Array.isArray(aiSports) && aiSports.length > 0) {
+    const clean = [...new Set(aiSports.map((s) => String(s || '').toLowerCase().trim()).filter((s) => allowed.has(s)))]
+    if (clean.length > 0) {
+      const sport = clean.length >= 3 ? 'all' : clean.length === 1 ? clean[0] : 'mixed'
+      const sportLabel = clean.map((s) => (s === 'ice_hockey' ? 'Ice Hockey' : s === 'basketball' ? 'Basketball' : 'Football')).join(' + ')
+      return { sport, sports: clean, sportLabel }
+    }
+  }
+  return fallbackSportInfo
+}
+
+export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '') {
+  const fallbackSport = {
     sport: heurIntent.sport || 'football',
     sports: Array.isArray(heurIntent.sports) && heurIntent.sports.length > 0 ? heurIntent.sports : ['football'],
     sportLabel: heurIntent.sportLabel || 'Football',
   }
 
-  let intent = aiIntent && aiIntent.mode ? { ...aiIntent, ...lockedSport } : { ...heurIntent, ...lockedSport }
+  // Always block explicitly unsupported sports (tennis, cricket, virtuals, etc.)
+  if (heurIntent.mode === 'unsupported_sport' && (!aiIntent || aiIntent.mode !== 'cannot_fulfill')) {
+    return heurIntent
+  }
 
-  // Never allow AI to turn a natural-language sentence into fake team names
-  if (intent.mode === 'parse_slip') {
-    const cleanAiLegs = sanitizeParsedLegs(intent.legs)
+  // Offline / timeout / unit-test fallback when AI intent is unavailable
+  if (!aiIntent || !aiIntent.mode) {
+    if (heurIntent.mode === 'edit_slip') return heurIntent
+    return { ...heurIntent, ...fallbackSport }
+  }
+
+  const aiMode = String(aiIntent.mode || '').toLowerCase().trim()
+
+  // 1. AI explicitly says Odds Factory CANNOT fulfill this request -> NEVER silently substitute a random slip!
+  if (aiMode === 'cannot_fulfill' || aiMode === 'unsupported_sport') {
+    return {
+      mode: 'cannot_fulfill',
+      reason: String(aiIntent.cannotFulfillReason || aiIntent.reply || '').trim(),
+      ...normalizeAiSports(aiIntent.sports, fallbackSport),
+    }
+  }
+
+  // 2. AI explicitly recognizes conversational QA / question / complaint / advice -> NEVER hijack into build_ticket!
+  if (aiMode === 'qa') {
+    return {
+      mode: 'qa',
+      conversationalQa: true,
+      wantsBookingCode: aiIntent.wantsBookingCode ?? heurIntent.wantsBookingCode ?? null,
+      ...normalizeAiSports(aiIntent.sports, fallbackSport),
+    }
+  }
+
+  // 3. AI or deterministic edit_slip
+  if (aiMode === 'edit_slip') {
+    const baseEdit = heurIntent.mode === 'edit_slip' ? heurIntent : {}
+    const aiEditAction = String(aiIntent.editAction || baseEdit.editAction || 'adjust_slip').toLowerCase()
+    const normalizedAction =
+      aiEditAction === 'remove_leg' || aiEditAction === 'remove'
+        ? 'remove'
+        : aiEditAction === 'swap_leg' || aiEditAction === 'swap'
+          ? 'swap'
+          : aiEditAction === 'change_market'
+            ? 'change_market'
+            : aiEditAction === 'keep_safe'
+              ? 'remove'
+              : baseEdit.editAction || 'adjust_slip'
+    const resolvedWantsCode =
+      typeof aiIntent.wantsBookingCode === 'boolean'
+        ? aiIntent.wantsBookingCode
+        : (heurIntent.wantsBookingCode ?? null)
+    return {
+      ...baseEdit,
+      mode: 'edit_slip',
+      ...normalizeAiSports(aiIntent.sports, fallbackSport),
+      editAction: normalizedAction,
+      targetLegIndex: Number.isInteger(aiIntent.targetLegIndex) ? aiIntent.targetLegIndex : (baseEdit.targetLegIndex ?? null),
+      targetTeam: aiIntent.targetTeam || baseEdit.targetTeam || null,
+      keepGreenOnly: Boolean(aiIntent.keepGreenOnly || aiEditAction === 'keep_safe' || baseEdit.keepGreenOnly),
+      keepSameMarket: Boolean(aiIntent.keepSameMarket || baseEdit.keepSameMarket),
+      targetOdds: aiIntent.targetOdds ?? baseEdit.targetOdds ?? heurIntent.targetOdds ?? null,
+      markets: Array.isArray(aiIntent.markets) && aiIntent.markets.length > 0 ? aiIntent.markets : (baseEdit.markets || ['ALL']),
+      strictMarketIds: Array.isArray(aiIntent.strictMarketIds) && aiIntent.strictMarketIds.length > 0 ? aiIntent.strictMarketIds : (baseEdit.strictMarketIds || []),
+      strictMarketsOnly: true,
+      exactMarketPhrase: aiIntent.exactMarketPhrase || baseEdit.exactMarketPhrase || '',
+      excludedMarkets: [...new Set([...(baseEdit.excludedMarkets || []), ...(Array.isArray(aiIntent.excludedMarkets) ? aiIntent.excludedMarkets : [])])],
+      excludedBalanceGroups: [...new Set([...(baseEdit.excludedBalanceGroups || []), ...(Array.isArray(aiIntent.excludedBalanceGroups) ? aiIntent.excludedBalanceGroups : [])])],
+      leagueFilters: [...new Set([...(baseEdit.leagueFilters || []), ...(Array.isArray(aiIntent.leagueFilters) ? aiIntent.leagueFilters : [])])],
+      wantsBookingCode: resolvedWantsCode,
+      autoBookRequested: resolvedWantsCode === true,
+      bookmaker: aiIntent.bookmaker || undefined,
+    }
+  }
+
+  // 4. Pasted slip parsing (never allow sentences as fake team names)
+  if (aiMode === 'parse_slip') {
+    const cleanAiLegs = sanitizeParsedLegs(aiIntent.legs)
     const cleanHeurLegs = sanitizeParsedLegs(heurIntent.legs)
     const finalLegs = cleanAiLegs.length > 0 ? cleanAiLegs : cleanHeurLegs
-    if (finalLegs.length === 0) {
-      // Fall back to deterministic intent (build_ticket or qa)
-      intent = { ...heurIntent, ...lockedSport }
-    } else {
-      intent.legs = finalLegs
-    }
-  }
-
-  // If deterministic parser already identified a clear build_ticket with target odds or markets,
-  // never let AI downgrade it into a broken parse_slip or empty qa
-  if (heurIntent.mode === 'build_ticket' && intent.mode !== 'build_ticket') {
-    if (heurIntent.targetOdds !== null || (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') || heurIntent.duration === 'midnight' || heurIntent.autoBookRequested) {
-      intent = { ...heurIntent, ...lockedSport }
-    }
-  }
-
-  if (intent.mode === 'build_ticket') {
-    // Always preserve strict midnight window if user requested midnight/overnight games
-    if (heurIntent.duration === 'midnight') {
-      intent.duration = 'midnight'
-    }
-    if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
-    if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
-    if (heurIntent.teamSideRule) intent.teamSideRule = heurIntent.teamSideRule
-    if (heurIntent.outcomePolarity) intent.outcomePolarity = heurIntent.outcomePolarity
-    if (heurIntent.autoBookRequested) intent.autoBookRequested = true
-    const heurExM = Array.isArray(heurIntent.excludedMarkets) ? heurIntent.excludedMarkets : []
-    const heurExG = Array.isArray(heurIntent.excludedBalanceGroups) ? heurIntent.excludedBalanceGroups : []
-    intent.excludedMarkets = [...new Set([...heurExM, ...(Array.isArray(intent.excludedMarkets) ? intent.excludedMarkets : [])])]
-    intent.excludedBalanceGroups = [...new Set([...heurExG, ...(Array.isArray(intent.excludedBalanceGroups) ? intent.excludedBalanceGroups : [])])]
-
-    if (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') {
-      const aiMarkets = Array.isArray(intent.markets) && intent.markets[0] !== 'ALL' ? intent.markets : []
-      // If deterministic parser detected cards (e.g. "both teams to receive a card"), never let AI inject btts
-      const filteredAi = heurIntent.markets.includes('cards') && BOTH_TEAMS_CARD_RE.test(userText)
-        ? aiMarkets.filter((m) => m !== 'btts')
-        : aiMarkets
-      intent.markets = [...new Set([...heurIntent.markets, ...filteredAi])]
-      // Conflict guard: never leave an explicitly requested market in excludedMarkets
-      const reqSet = new Set(intent.markets.map((m) => String(m).toLowerCase()))
-      intent.excludedMarkets = intent.excludedMarkets.filter((m) => !reqSet.has(String(m).toLowerCase()))
-    } else if (heurExM.length > 0 || heurExG.length > 0) {
-      // Drop any excluded market that AI mistakenly returned as a positive request
-      intent.markets = (Array.isArray(intent.markets) ? intent.markets : ['ALL']).filter(
-        (m) => !intent.excludedMarkets.includes(m)
-      )
-      if (intent.markets.length === 0) intent.markets = ['ALL']
-      if (intent.markets[0] === 'ALL') {
-        intent.strictMarketsOnly = false
-        intent.strictMarketIds = []
+    if (finalLegs.length > 0) {
+      const resolvedWantsCode =
+        typeof aiIntent.wantsBookingCode === 'boolean'
+          ? aiIntent.wantsBookingCode
+          : (heurIntent.wantsBookingCode ?? null)
+      return {
+        mode: 'parse_slip',
+        ...normalizeAiSports(aiIntent.sports, fallbackSport),
+        legs: finalLegs,
+        wantsBookingCode: resolvedWantsCode,
+        autoBookRequested: resolvedWantsCode === true,
+        bookmaker: aiIntent.bookmaker || undefined,
       }
     }
-    if (heurIntent.markets?.length > 1 || /\b(etc|options|mixed|variety)\b/i.test(userText)) {
+    return { ...heurIntent, ...fallbackSport }
+  }
+
+  // 5. build_ticket — AI is primary, enriched with exact SportyBet/Football.com IDs and explicit guardrails
+  const resolvedSport = normalizeAiSports(aiIntent.sports, fallbackSport)
+  // If user text explicitly named basketball/ice hockey, never let AI drop it
+  const finalSport =
+    heurIntent.sport && heurIntent.sport !== 'football' && resolvedSport.sport === 'football'
+      ? fallbackSport
+      : resolvedSport
+
+  const detCodePref = detectBookingCodePreference(userText)
+  // Explicit "no code" ALWAYS wins; otherwise trust AI's wantsBookingCode, then deterministic preference
+  const resolvedWantsCode =
+    detCodePref === false
+      ? false
+      : typeof aiIntent.wantsBookingCode === 'boolean'
+        ? aiIntent.wantsBookingCode
+        : detCodePref
+
+  const intent = {
+    ...heurIntent,
+    ...aiIntent,
+    mode: 'build_ticket',
+    ...finalSport,
+    wantsBookingCode: resolvedWantsCode,
+    autoBookRequested: resolvedWantsCode === true,
+  }
+
+  if (heurIntent.duration === 'midnight' || aiIntent.duration === 'midnight') {
+    intent.duration = 'midnight'
+  }
+  if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
+  if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
+  if (!intent.teamSideRule && heurIntent.teamSideRule) intent.teamSideRule = heurIntent.teamSideRule
+  if (!intent.outcomePolarity && heurIntent.outcomePolarity) intent.outcomePolarity = heurIntent.outcomePolarity
+
+  const heurExM = Array.isArray(heurIntent.excludedMarkets) ? heurIntent.excludedMarkets : []
+  const heurExG = Array.isArray(heurIntent.excludedBalanceGroups) ? heurIntent.excludedBalanceGroups : []
+  const aiExM = Array.isArray(aiIntent.excludedMarkets) ? aiIntent.excludedMarkets : []
+  intent.excludedMarkets = [...new Set([...heurExM, ...aiExM])]
+  intent.excludedBalanceGroups = [...new Set([...heurExG, ...(Array.isArray(aiIntent.excludedBalanceGroups) ? aiIntent.excludedBalanceGroups : [])])]
+
+  const aiMarkets = Array.isArray(aiIntent.markets) && aiIntent.markets.length > 0 ? aiIntent.markets : null
+  const heurMarkets = Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL' ? heurIntent.markets : null
+
+  if (aiMarkets && aiMarkets[0] !== 'ALL') {
+    const filteredAi = heurMarkets?.includes('cards') && BOTH_TEAMS_CARD_RE.test(userText)
+      ? aiMarkets.filter((m) => m !== 'btts')
+      : aiMarkets
+    intent.markets = [...new Set([...filteredAi, ...(heurMarkets || [])])]
+  } else if (heurMarkets) {
+    intent.markets = heurMarkets
+  } else {
+    intent.markets = ['ALL']
+  }
+
+  // Conflict guard: never leave an explicitly requested market inside excludedMarkets
+  if (intent.markets[0] !== 'ALL') {
+    const reqSet = new Set(intent.markets.map((m) => String(m).toLowerCase()))
+    intent.excludedMarkets = intent.excludedMarkets.filter((m) => !reqSet.has(String(m).toLowerCase()))
+  } else if (intent.excludedMarkets.length > 0 || intent.excludedBalanceGroups.length > 0) {
+    intent.strictMarketsOnly = false
+    intent.strictMarketIds = []
+  }
+
+  // Preserve exact SportyBet/Football.com ID mappings for strict single-market requests (2UP, Underdog 2UP No, 1X2, Corners, Cards, GoalRush, etc.)
+  if (heurIntent.strictMarketIds?.length && (!intent.strictMarketIds || intent.strictMarketIds.length === 0)) {
+    if (aiIntent.strictMarketsOnly === true || heurIntent.strictMarketsOnly === true || intent.teamSideRule || intent.outcomePolarity) {
+      intent.strictMarketIds = heurIntent.strictMarketIds
+      intent.strictMarketsOnly = true
+    }
+  }
+  if (!intent.exactMarketPhrase && heurIntent.exactMarketPhrase && intent.markets.length === 1) {
+    intent.exactMarketPhrase = heurIntent.exactMarketPhrase
+  }
+  if (intent.markets.length > 1 || /\b(etc|options|mixed|variety)\b/i.test(userText)) {
+    if (aiIntent.strictMarketsOnly !== true) {
       intent.strictMarketsOnly = false
       intent.strictMarketIds = []
     }
-    if (heurIntent.strictMarketIds?.length && (!intent.strictMarketIds || intent.strictMarketIds.length === 0) && heurIntent.strictMarketsOnly) {
-      intent.strictMarketIds = heurIntent.strictMarketIds
-      intent.markets = heurIntent.markets
-      intent.strictMarketsOnly = true
-    }
-    if (heurIntent.exactMarketPhrase && !intent.exactMarketPhrase && heurIntent.markets?.length === 1) {
-      intent.exactMarketPhrase = heurIntent.exactMarketPhrase
-    }
-    if (heurIntent.strictMarketsOnly) intent.strictMarketsOnly = true
-    if (Array.isArray(heurIntent.leagueFilters) && heurIntent.leagueFilters.length > 0) {
-      const aiLeagues = Array.isArray(intent.leagueFilters) ? intent.leagueFilters : []
-      intent.leagueFilters = [...new Set([...heurIntent.leagueFilters, ...aiLeagues])]
-    }
   }
+
+  const aiLeagues = Array.isArray(aiIntent.leagueFilters) ? aiIntent.leagueFilters : []
+  const heurLeagues = Array.isArray(heurIntent.leagueFilters) ? heurIntent.leagueFilters : []
+  intent.leagueFilters = [...new Set([...aiLeagues, ...heurLeagues])]
 
   return intent
 }

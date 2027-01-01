@@ -455,6 +455,7 @@ async function handleSwapAndBook(jid) {
 async function attachBookingCodeToSlip(data) {
   const picks = data?.slip?.picks
   if (!data?.success || !Array.isArray(picks) || picks.length === 0) return data
+  if (data.wantsBookingCode === false) return data
   if (data.slip.bookingCode) return data
 
   const selections = picks
@@ -469,16 +470,19 @@ async function attachBookingCodeToSlip(data) {
     .filter((s) => s.eventId && s.marketId && s.outcomeId)
 
   if (selections.length === 0) {
-    data.slip.bookingError = 'Missing market selection IDs for SportyBet booking.'
+    data.slip.bookingError = 'Missing market selection IDs for SportyBet / Football.com booking.'
     return data
   }
 
+  const targetBookmaker = data.bookmaker || data.slip?.bookmaker || 'sportybet'
   try {
-    const booked = await bookSelections(selections)
+    const booked = await bookSelections(selections, targetBookmaker)
     if (booked?.shareCode) {
       data.slip.bookingCode = booked.shareCode
+      if (booked.sportybetUrl) data.slip.sportybetUrl = booked.sportybetUrl
+      if (booked.footballComUrl) data.slip.footballComUrl = booked.footballComUrl
     } else {
-      data.slip.bookingError = booked?.error || 'SportyBet could not book these selections.'
+      data.slip.bookingError = booked?.error || `${targetBookmaker === 'football' ? 'Football.com' : 'SportyBet'} could not book these selections.`
       if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
         data.slip.failedLegIndices = booked.failedLegIndices
         data.slip.failedLegs = booked.failedLegs || []

@@ -84,8 +84,15 @@ export function buildOpenWebAppMessage() {
 const FRUSTRATION_RE =
   /\b(not\s+working|doesn'?t\s+work|does\s+not\s+work|broken|useless|annoying|frustrat(?:ed|ing)|waste\s+of\s+time|terrible|stupid\s+bot|dumb\s+bot|not\s+listening|wrong\s+again|still\s+wrong|wtf|tired\s+of\s+this|nothing\s+works|can'?t\s+even|doesn'?t\s+understand|stop\s+giving\s+me)\b/i
 
+const ACTIONABLE_BETTING_RE =
+  /\b(\d+(?:\.\d+)?\s*(?:k\s*)?(?:odds?|x|games?|legs?|matches?)|football\.?com|sporty(?:bet)?|basketball|nba|ncaa|euroleague|hockey|nhl|over\s+\d|under\s+\d|2up|1up|3up|1x2|double\s+chance|corner|card|btts|gg\/?ng|handicap|spread|book\s+(?:on|it|me)|give\s+me|build\s+me|swap\s+leg|remove\s+leg)\b/i
+
 export function isUserFrustrated(text = '') {
-  return FRUSTRATION_RE.test(String(text || ''))
+  const s = String(text || '')
+  if (!FRUSTRATION_RE.test(s)) return false
+  // If the user is also giving a concrete instruction/correction, let the AI handle it directly!
+  if (ACTIONABLE_BETTING_RE.test(s)) return false
+  return true
 }
 
 /**

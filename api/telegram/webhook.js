@@ -114,14 +114,14 @@ function buildDualBookmakerButtons(shareCode, booked = {}) {
   ]
 }
 
-async function bookSelectionsList(selections = []) {
+async function bookSelectionsList(selections = [], bookmaker = 'sportybet') {
   const valid = selections.map(toBookSelection).filter((s) => s.eventId && s.marketId && s.outcomeId)
   if (valid.length === 0) {
     return { success: false, error: 'No bookable selections found.' }
   }
   const res = await invokeLocalHandler(bookHandler, {
     method: 'POST',
-    body: { selections: valid, device: 'web', source: 'betslip' },
+    body: { selections: valid, bookmaker, device: 'web', source: 'betslip' },
   })
   return res.data || { success: false, error: 'Booking failed.' }
 }
@@ -618,8 +618,20 @@ async function handleChatPrompt(
   let markup = {}
 
   let bookedShareCode = null
-  if (bookable.length > 0 && autoBook) {
-    const booked = await bookSelectionsList(bookable)
+  const shouldAutoBook = autoBook && data.wantsBookingCode !== false
+  const targetBookmaker = data.bookmaker || data.slip?.bookmaker || 'sportybet'
+  if (data.slip?.bookingCode) {
+    bookedShareCode = data.slip.bookingCode
+    if (!String(data.reply || '').includes(bookedShareCode)) {
+      lines.push('', `🎟️ <b>Booking Code:</b> <code>${escapeHtml(bookedShareCode)}</code>`)
+    }
+    markup = {
+      reply_markup: {
+        inline_keyboard: [buildDualBookmakerButtons(bookedShareCode, data.slip)],
+      },
+    }
+  } else if (bookable.length > 0 && shouldAutoBook) {
+    const booked = await bookSelectionsList(bookable, targetBookmaker)
     if (booked?.shareCode) {
       bookedShareCode = booked.shareCode
       lines.push('', `🎟️ <b>Booking Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)

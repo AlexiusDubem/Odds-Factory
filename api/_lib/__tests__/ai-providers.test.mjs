@@ -155,10 +155,12 @@ test('chat build_ticket prompt excludes raw user text/PII and rejects ungrounded
 
   assert.ok(capturedPrompts.length >= 1)
   for (const p of capturedPrompts) {
+    // PII is stripped from EVERY prompt, including the intent interpreter.
     assert.doesNotMatch(p, /john\.smith@example\.com/)
     assert.doesNotMatch(p, /2348099988877/)
-    assert.doesNotMatch(p, /my private note/)
     assert.doesNotMatch(p, /User asked:/)
+    // Only the intent interpreter (which must read the PII-stripped request) may see free text.
+    if (!/primary natural-language brain/.test(p)) assert.doesNotMatch(p, /my private note/)
   }
 
   const p1Out = payload.slip.picks.find((x) => x.id === 'p1')

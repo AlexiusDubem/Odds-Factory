@@ -597,28 +597,32 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     /\b(1\.10|1\.12|over\s*0\.5|ultra\s*safe|tiny\s*odds)\b/i.test(userMessage)
   const minQualityProb =
     intent.riskProfile === 'safe'
-      ? 0.68
+      ? (hasNonFootball ? 0.52 : 0.68)
       : hasNonFootball
-      ? (targetOdds && targetOdds >= 50 ? 0.45 : 0.50)
+      ? (targetOdds && targetOdds >= 50 ? 0.34 : 0.42)
       : targetOdds && targetOdds >= 50
-      ? 0.54
-      : 0.58
+      ? 0.50
+      : 0.56
   const minLegOdds = usedDirectCustomOnly
     ? 1.02
+    : hasNonFootball
+    ? 1.12
     : wantsMicroOdds
     ? 1.12
     : targetOdds && targetOdds >= 80
-    ? 1.24
+    ? 1.22
     : intent.riskProfile === 'safe'
     ? 1.18
-    : 1.21
+    : 1.20
   const maxLegOdds = usedDirectCustomOnly
     ? 6.5
-    : intent.riskProfile === 'safe'
-      ? 1.75
-      : targetOdds && targetOdds >= 200
-      ? 2.85
-      : 2.35
+    : hasNonFootball
+      ? (targetOdds && targetOdds >= 50 ? 3.50 : 2.85)
+      : intent.riskProfile === 'safe'
+        ? 1.75
+        : targetOdds && targetOdds >= 100
+        ? 2.85
+        : 2.35
 
   const maxLegs =
     targetLegs ||
@@ -627,18 +631,18 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       : usedDirectCustomOnly
       ? 10
       : targetOdds >= 1000
-      ? 34
+      ? 35
       : targetOdds >= 300
-      ? 30
+      ? 32
       : targetOdds >= 80
-      ? 25
+      ? 28
       : targetOdds >= 25
-      ? 18
+      ? 20
       : targetOdds >= 10
       ? 14
       : 10)
   const idealPerLeg = targetOdds
-    ? Math.min(maxLegOdds, Math.max(minLegOdds, Math.pow(targetOdds, 1 / Math.max(3, Math.min(maxLegs, targetLegs || (targetOdds >= 500 ? 22 : targetOdds >= 80 ? 18 : 12))))))
+    ? Math.min(maxLegOdds, Math.max(minLegOdds, Math.pow(targetOdds, 1 / Math.max(3, Math.min(maxLegs, targetLegs || (targetOdds >= 500 ? 22 : targetOdds >= 80 ? 16 : 10))))))
     : intent.riskProfile === 'safe'
     ? 1.28
     : intent.riskProfile === 'booming'
@@ -878,10 +882,15 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   let selected = balancedResult.legs
   let accOdds = balancedResult.combinedOdds
 
-  // Upgrade pass: if user requested a big target (e.g. 2000x) and accOdds is still below 88% of target,
-  // step up selected legs to higher-odds verified lines on the same events while strictly preserving balance caps.
+  // Upgrade pass: if user requested a big target (e.g. 100x / 2000x) and accOdds is still below 88% of target,
+  // step up selected legs to higher-odds verified lines on the same events while preserving balance caps.
+  const distinctNonFootballGroups = hasNonFootball && !requestedSports.includes('football')
+    ? Math.max(1, new Set(rankedEventLists.flat().map((p) => getBalanceGroup(p))).size)
+    : null
+  const minUpgradeProb = hasNonFootball ? 0.34 : 0.50
+
   if (targetOdds && accOdds < targetOdds * 0.88 && selected.length > 0) {
-    const cap = explicitMarketOverride ? selected.length : getMaxPerBalanceGroup(selected.length)
+    const cap = explicitMarketOverride ? selected.length : getMaxPerBalanceGroup(selected.length, distinctNonFootballGroups)
     const groupCounts = {}
     for (const s of selected) {
       const g = getBalanceGroup(s)
@@ -894,7 +903,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       const alts = byEvent.get(cur.eventId) || []
       const stronger = alts
         .filter((a) => {
-          if (!(a.odds > cur.odds * 1.08 && (a.probability || 0) >= 0.54 && (a.edge ?? 0) >= -0.015 && !a.optaStats?.trapWarning)) return false
+          if (!(a.odds > cur.odds * 1.08 && (a.probability || 0) >= minUpgradeProb && (a.edge ?? 0) >= -0.015 && !a.optaStats?.trapWarning)) return false
           if (explicitMarketOverride) return true
           const aGrp = getBalanceGroup(a)
           return aGrp === curGrp || (groupCounts[aGrp] || 0) < cap
@@ -915,6 +924,23 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       groupCounts[newGrp] = (groupCounts[newGrp] || 0) + 1
       selected[up.index] = up.stronger
     }
+
+    // Additional backfill pass for Basketball / Ice Hockey high-odds targets when unused fixtures remain
+    if (hasNonFootball && accOdds < targetOdds * 0.90 && selected.length < maxLegs) {
+      const usedEvents = new Set(selected.map((s) => s.eventId))
+      for (const opts of rankedEventLists) {
+        if (selected.length >= maxLegs || accOdds >= targetOdds * 0.96) break
+        const evId = opts[0]?.eventId
+        if (!evId || usedEvents.has(evId)) continue
+        const prevGrp = selected.length > 0 ? getBalanceGroup(selected[selected.length - 1]) : null
+        const picked = opts.find((o) => getBalanceGroup(o) !== prevGrp) || opts[0]
+        if (!picked) continue
+        usedEvents.add(evId)
+        selected.push(picked)
+        accOdds *= Number(picked.odds || 1)
+      }
+    }
+
     if (!explicitMarketOverride) {
       selected = orderWithoutConsecutiveRepeats(selected)
     }
@@ -1041,14 +1067,15 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   const slipMetrics = computeSlipMetrics(shadowReviewedLegs)
   const warningText = slipMetrics.warning || ''
   const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
+  const wantsBookingCode = intent.wantsBookingCode ?? (intent.autoBookRequested ? true : null)
 
-  // Auto-book directly on Football.com / SportyBet when user explicitly asked to book (e.g. "Book on football.com")
+  // Auto-book directly on Football.com / SportyBet ONLY when user asked to book (never when they said "no code")
   let autoBookingCode = null
   let autoBookingError = null
   let autoFailedLegIndices = []
   let autoSportybetUrl = null
   let autoFootballComUrl = null
-  if (intent.autoBookRequested && shadowReviewedLegs.length > 0 && (!deps.fetchSlate || deps.bookHandler)) {
+  if (wantsBookingCode === true && shadowReviewedLegs.length > 0 && (!deps.fetchSlate || deps.bookHandler)) {
     try {
       const bookFn = deps.bookHandler || bookHandler
       const selections = buildBookingSelections(shadowReviewedLegs)
@@ -1096,6 +1123,7 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     success: true,
     mode: 'build_ticket',
     bookmaker: activeBookmaker,
+    wantsBookingCode,
     targetReached,
     reply: baseReply,
     slip: {
@@ -1757,86 +1785,125 @@ export default async function handler(req, res, deps = {}) {
     const hasCurrentPicks = Array.isArray(currentPicks) && currentPicks.length > 0
     const heurIntent = parseBotIntent(userText, { hasCurrentPicks })
 
-    // 1. Non-football sport guard — always reply football-only immediately
+    // 1. Explicit unsupported sport guard (tennis, cricket, UFC, virtuals, etc.)
     if (heurIntent.mode === 'unsupported_sport') {
       return res.status(200).json({
         success: true,
         mode: 'unsupported_sport',
         bookmaker: activeBookmaker,
+        wantsBookingCode: false,
         sport: heurIntent.sport,
         reply: heurIntent.reply,
         slip: null,
       })
     }
 
-    // 2. Deterministic edit commands (remove, swap, change market, keep safe)
-    if (heurIntent.mode === 'edit_slip') {
-      const result = await runEditSlip({ ...heurIntent, bookmaker: activeBookmaker }, userText, currentPicks, effectiveDeps)
-      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
-    }
-
     const sanitizedHistory = (Array.isArray(history) ? history : [])
-      .slice(-4)
-      .map((h) => `${h.role}: ${stripUserPii(String(h.text || '').slice(0, 220))}`)
+      .slice(-6)
+      .map((h) => `${h.role}: ${stripUserPii(String(h.text || '').slice(0, 260))}`)
       .join('\n')
     const sanitizedUserText = stripUserPii(userText)
+    const activeSlipSummary = hasCurrentPicks
+      ? currentPicks
+          .slice(0, 12)
+          .map((p, idx) => `#${idx + 1} ${p.matchLabel || `${p.homeTeam || ''} vs ${p.awayTeam || ''}`}: ${p.market} @${p.odds}`)
+          .join(' | ')
+      : 'None'
 
-    const isUnambiguousBuild =
-      heurIntent.mode === 'build_ticket' &&
-      (heurIntent.targetOdds !== null ||
-        (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') ||
-        (Array.isArray(heurIntent.excludedMarkets) && heurIntent.excludedMarkets.length > 0))
-    const isUnambiguousQa = heurIntent.mode === 'qa' && Boolean(heurIntent.conversationalQa)
+    // 2. AI-FIRST Natural Language Command & Intent Interpreter (NEVER bypassed by rigid regex!)
+    // Always let the LLM read the user's full message, conversation history, and active slip
+    // so it understands exact instructions, booking-code preference, exact market requests,
+    // and honestly refuses anything Odds Factory cannot fulfill.
+    const aiIntent = await geminiImpl({
+      prompt: `You are the primary natural-language brain and instruction interpreter for Odds Factory.
+Your #1 job is OBEDIENCE AND HONESTY: understand EXACTLY what the human is asking for in plain, messy, casual, Nigerian/international English, follow-up replies, or complaints. NEVER force a generic slip if the user asked for something different or something we cannot do.
 
-    // Use AI intent parser ONLY when deterministic intent is genuinely ambiguous (always PII-stripped)
-    const aiIntent = isUnambiguousBuild || isUnambiguousQa
-      ? null
-      : await geminiImpl({
-          prompt: `You are the smart natural-language intent parser for Odds Factory (Football, Basketball & Ice Hockey intelligence).
-Understand casual human phrasing, slang, typos, and multi-market requests — never take phrasing overly literally.
-CRITICAL: If the user is just chatting, asking for your opinion, reacting to a past slip, or asking a general question (e.g. "yo bro what do you think about high odds midnight games?", "haha I lost my slip"), ALWAYS classify as "qa" — NEVER force "build_ticket"!
-NEVER invent or treat a sentence (e.g. "Both team to recieve a card I need 20 odd") as team names in parse_slip.
-Examples:
-- "yo bro what do you think about betting high odds midnight games?" -> mode:"qa"
-- "book 100 odds with markets options, over goals, 1 X2, double chance and etc" -> mode:"build_ticket", targetOdds:100, markets:["goals","match_result","double_chance"], strictMarketsOnly:false
-- "200 odds basketball and ice hockey midnight games with overs, unders and individual overs" -> mode:"build_ticket", targetOdds:200, duration:"midnight", markets:["goals","team_goals"], strictMarketsOnly:false
-- "Both team to recieve a card I need 20 odd" -> mode:"build_ticket", targetOdds:20, markets:["cards"], exactMarketPhrase:"Both Teams to Receive a Card", strictMarketsOnly:true
-- "only 1*2" or "1x2 only" -> mode:"build_ticket", markets:["match_result"], strictMarketIds:["1"], strictMarketsOnly:true
-- "safe 5 odds" -> mode:"build_ticket", targetOdds:5, riskProfile:"safe", markets:["ALL"], strictMarketsOnly:false
+WHAT ODDS FACTORY CAN DO LIVE:
+- Sports (3 ONLY): "football", "basketball" (NBA, NCAA, Euroleague, NBL, global), "ice_hockey" (NHL, KHL, IIHF, global).
+- Bookmakers (2 ONLY): "sportybet" and "football" (Football.com). We CANNOT generate Bet9ja, 1xBet, BetKing, MSport, or Betway booking codes.
+- Live Football Markets: 1X2, Double Chance, Draw No Bet, Early Payout (1UP/2UP/3UP, Any/Home/Away Team 1UP/2UP/3UP Yes or No — including dynamic Underdog/Favorite side selection), Over/Under Goals, GG/NG (BTTS), Team Totals, Handicaps/Asian Handicaps, Corners, Cards/Bookings, 1st/2nd Half markets, Clean Sheets, Win to Nil, Combos (AND / OR), Multigoals, Goals in a Row, Football.com GoalRush & EarlyGoals.
+- Live Basketball Markets: Winner (incl. OT), Handicap/Spread (incl. OT), Over/Under Points (incl. OT), Home/Away Team Totals (full game & 1st half).
+- Live Ice Hockey Markets: Winner (incl. OT & SO), 1X2 (Reg.), Double Chance (Reg.), Over/Under Goals, Team Totals, Handicap.
+- WHAT WE CANNOT DO (MUST return mode:"cannot_fulfill"):
+  - Any other sport (tennis, cricket, UFC/MMA, boxing, NFL, MLB, esports/virtuals, table tennis, horse racing).
+  - Booking codes for unsupported bookmakers (Bet9ja, 1xBet, BetKing, MSport, Bet9ja code conversion without a screenshot).
+  - Player prop markets we do not scan live (e.g. "Haaland to score a header", "LeBron 30+ points", "player shots/assists/tackles/cards"), 1-minute interval props, throw-ins, offsides, woodwork, or guaranteed/fixed/sure-win promises.
 
-Classify the user's latest message into ONE of 3 modes:
-1. "parse_slip": ONLY if the user pasted specific team names (Football, Basketball, or Ice Hockey) and markets (to audit or book). Extract "legs": [{ "homeTeam": "...", "awayTeam": "...", "wantedMarket": "..." }]. Never put sentences or market phrases into homeTeam/awayTeam.
-2. "build_ticket": ONLY when the user is actively asking Odds Factory to build/book/generate a slip or picks right now.
-   CRITICAL: Only set strictMarketsOnly=true when the user clearly says "only", "just", "strictly", or names ONE single exact market without "etc/options/mixed". If they list multiple markets or say "etc/options/mixed", include ALL named markets and set strictMarketsOnly=false!
-   Extract:
-   - targetOdds (number|null — expand shorthand: "2k" = 2000, "1.5k" = 1500, "500 odds" = 500, "10x" = 10, "book 100" = 100)
-   - numGames (number|null)
-   - duration ("today"|"today_tomorrow"|"midnight"|"weekend"|"3days"|"1week")
-   - markets (array from ["ALL","match_result","early_payout","double_chance","goals","btts","dnb","handicap","corners","halves","team_goals","cards","shots","combos","specials"])
-   - strictMarketIds (array: ["1"] ONLY if user strictly wants 1X2 straight win only; ["10"] ONLY if strictly Double Chance only; ["60"] ONLY if strictly 1H 1X2 only; ["166"] ONLY if strictly full-match Corners only; ["177"] ONLY if strictly 1H Corners only; ["29"] ONLY if strictly BTTS/GG only; ["11"] ONLY if strictly Draw No Bet only; ["136","137"] ONLY if strictly Cards/Bookings only; else [])
-   - strictMarketsOnly (boolean)
-   - leagueFilters (array of lowercase country/league names if user asked for specific league(s), else [])
-   - teamFilters (array of lowercase team names if user asked for specific team(s) in a build request, else [])
-   - top10Only (boolean — true ONLY if user specifically requests Top 10 / major leagues)
-   - exactMarketPhrase (e.g. "Over 1.5", "Underdog 2UP No", or "Both Teams to Receive a Card" ONLY if user asked for an exact line/market, else "")
-   - teamSideRule ("underdog"|"favorite"|"home"|"away"|"any"|null — e.g. "underdog" when user wants Home/Away team market on whichever side is the underdog)
-   - outcomePolarity ("yes"|"no"|null — e.g. "no" for "2UP No", "Home team 2UP No", "Clean Sheet No", "Goals in a Row No")
-   - riskProfile ("safe"|"balanced"|"booming")
-3. "qa": User is chatting, reacting, asking for opinions, or asking a question.
+CRITICAL INSTRUCTION RULES:
+1. Classify the user's latest message into ONE of 5 modes:
+   - "cannot_fulfill": The user asked for a sport, bookmaker code, or market/prop Odds Factory genuinely does NOT support live. Set "cannotFulfillReason" to a short, honest, friendly plain-text explanation of why we can't do that exact thing and what we CAN do instead. NEVER build a random substitute slip!
+   - "qa": The user is chatting, complaining, asking a question, asking why something happened, asking for advice/opinion, or reacting (e.g. "why did basketball only give 4 games?", "what do you think about 100 odds?", "how does 2UP settle?", "bro this is wrong"). NEVER build a slip when they are just talking or asking a question!
+   - "edit_slip": The user wants to modify the Active Slip (remove a leg/team/risky picks, swap a game, change market on a leg or all legs). Only choose this if they actually want to edit a slip.
+   - "parse_slip": ONLY if the user pasted specific real match names + selections to audit or book. Never put a normal sentence into homeTeam/awayTeam.
+   - "build_ticket": The user is actively asking to generate/build/book picks or a slip right now (including follow-up corrections like "No, make it underdog team 2UP No on football.com").
+2. KNOW WHEN THE USER WANTS A BOOKING CODE OR NOT ("wantsBookingCode"):
+   - Set wantsBookingCode: true ONLY if they ask to book / get a code / generate a SportyBet or Football.com code (e.g. "book on football.com", "give me the code", "book 50 odds").
+   - Set wantsBookingCode: false if they explicitly say NO code / don't book / just list the games / show picks first (e.g. "no code", "don't book yet", "just list the picks").
+   - Set wantsBookingCode: null if they didn't specify either way.
+3. DETECT BOOKMAKER ("bookmaker"):
+   - "football" if they mention Football.com / football.com; "sportybet" if they mention SportyBet; else null.
+4. DETECT SPORT(S) ("sports"):
+   - Array from ["football","basketball","ice_hockey"]. Recognize NBA/NCAA/Euroleague teams (Lakers, Celtics, Warriors, etc.) as ["basketball"] and NHL teams (Oilers, Maple Leafs, Rangers, etc.) as ["ice_hockey"] even if the word basketball/hockey isn't typed!
+5. STRICT MARKET OBEDIENCE:
+   - Set strictMarketsOnly: true whenever the user asks for ONE specific market/option (e.g. "underdog team 2UP No", "only corners", "just over 2.5", "spreads only") so we NEVER sneak in other markets!
+   - Set strictMarketsOnly: false when they ask for a mix, general odds ("100 odds basketball"), or list multiple markets with "and/or/etc/mix".
 
-Recent conversation context:
+RETURN ONLY VALID JSON with applicable fields:
+{
+  "mode": "build_ticket" | "edit_slip" | "parse_slip" | "qa" | "cannot_fulfill",
+  "cannotFulfillReason": string | null,
+  "wantsBookingCode": true | false | null,
+  "bookmaker": "sportybet" | "football" | null,
+  "sports": ["football" | "basketball" | "ice_hockey"],
+  "targetOdds": number | null,
+  "numGames": number | null,
+  "duration": "today" | "today_tomorrow" | "midnight" | "weekend" | "3days" | "1week",
+  "markets": ["ALL" | "match_result" | "early_payout" | "double_chance" | "goals" | "btts" | "dnb" | "handicap" | "corners" | "halves" | "team_goals" | "cards" | "shots" | "combos" | "specials"],
+  "excludedMarkets": string[],
+  "strictMarketIds": string[],
+  "strictMarketsOnly": boolean,
+  "exactMarketPhrase": string,
+  "teamSideRule": "underdog" | "favorite" | "home" | "away" | "any" | null,
+  "outcomePolarity": "yes" | "no" | null,
+  "leagueFilters": string[],
+  "teamFilters": string[],
+  "top10Only": boolean,
+  "riskProfile": "safe" | "balanced" | "booming",
+  "editAction": "remove_leg" | "swap_leg" | "change_market" | "keep_safe" | "adjust_slip" | null,
+  "targetLegIndex": number | null,
+  "targetTeam": string | null,
+  "keepGreenOnly": boolean,
+  "legs": [{ "homeTeam": string, "awayTeam": string, "wantedMarket": string }]
+}
+
+Active Slip: ${activeSlipSummary}
+Recent Conversation:
 ${sanitizedHistory || 'None'}
 
-Latest message: "${sanitizedUserText.replace(/"/g, '\\"')}"
-
-Return ONLY valid JSON matching the selected mode fields.`,
-          json: true,
-          temperature: 0.1,
-          maxOutputTokens: 1200,
-          timeoutMs: 7000,
-        })
+Latest User Message: "${sanitizedUserText.replace(/"/g, '\\"')}"`,
+      json: true,
+      temperature: 0.05,
+      maxOutputTokens: 1200,
+      timeoutMs: 8000,
+    })
 
     const intent = mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText)
+    const resolvedBookmaker = resolveBookmaker(intent.bookmaker || bookmaker, userText)
+    const resolvedDeps = { ...effectiveDeps, bookmaker: resolvedBookmaker }
+
+    // Honest refusal when the user asked for something Odds Factory cannot actually fulfill
+    if (intent.mode === 'cannot_fulfill') {
+      const fallbackRefusal =
+        'I cannot fulfill that exact request live on SportyBet / Football.com right now, so I will not substitute random picks you did not ask for. Tell me which Football, Basketball, or Ice Hockey market you want on SportyBet or Football.com instead.'
+      return res.status(200).json({
+        success: true,
+        mode: 'cannot_fulfill',
+        bookmaker: resolvedBookmaker,
+        wantsBookingCode: false,
+        reply: applyAiResponseGuardrails(intent.reason, fallbackRefusal),
+        slip: null,
+      })
+    }
 
     // Carry over targetOdds / numGames from the most recent user message in history
     // when the user sends a follow-up market correction (e.g. "No, the option is underdog team 2UP No. Book on football.com")
@@ -1851,18 +1918,18 @@ Return ONLY valid JSON matching the selected mode fields.`,
     }
 
     if (intent.mode === 'edit_slip') {
-      const result = await runEditSlip({ ...intent, bookmaker: activeBookmaker }, userText, currentPicks, effectiveDeps)
-      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
+      const result = await runEditSlip({ ...intent, bookmaker: resolvedBookmaker }, userText, currentPicks, resolvedDeps)
+      return res.status(200).json({ bookmaker: resolvedBookmaker, wantsBookingCode: intent.wantsBookingCode ?? null, ...result })
     }
 
     if (intent.mode === 'parse_slip') {
-      const result = await runParseAndAuditSlip(userText, intent.legs, activeBookmaker)
-      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
+      const result = await runParseAndAuditSlip(userText, intent.legs, resolvedBookmaker)
+      return res.status(200).json({ bookmaker: resolvedBookmaker, wantsBookingCode: intent.wantsBookingCode ?? null, ...result })
     }
 
     if (intent.mode === 'build_ticket') {
-      const result = await runBuildTicket({ ...intent, bookmaker: activeBookmaker }, userText, effectiveDeps)
-      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
+      const result = await runBuildTicket({ ...intent, bookmaker: resolvedBookmaker }, userText, resolvedDeps)
+      return res.status(200).json({ bookmaker: resolvedBookmaker, wantsBookingCode: intent.wantsBookingCode ?? null, ...result })
     }
 
     // Conversational QA grounded in active slip + full market rules catalog (PII stripped)
@@ -1871,7 +1938,7 @@ Return ONLY valid JSON matching the selected mode fields.`,
       : 'No active slip attached.'
     const matchedRulesContext = formatMarketRulesContext(userText, 4)
     const includeNewYearOnce = shouldIncludeNewYearGreeting({ history })
-    const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
+    const bmLabel = resolvedBookmaker === 'football' ? 'Football.com' : 'SportyBet'
 
     const qaAnswer = await geminiImpl({
       prompt: `You are Odds Factory — talk freely like a sharp, warm, honest human sports buddy who actually watches matches and chats naturally with people (not a stiff corporate bot).

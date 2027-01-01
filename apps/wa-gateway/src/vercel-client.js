@@ -73,8 +73,8 @@ export function askVercelAnalyst(message, history = [], currentPicks = [], media
   )
 }
 
-export function bookSelections(selections = []) {
-  return postJson('/api/book', { selections, device: 'web', source: 'betslip' }, 20000)
+export function bookSelections(selections = [], bookmaker = 'sportybet') {
+  return postJson('/api/book', { selections, bookmaker, device: 'web', source: 'betslip' }, 20000)
 }
 
 export function loadBookingCode(code) {

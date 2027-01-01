@@ -150,22 +150,26 @@ async function handleBookCachedPicks(waId) {
 async function attachCloudBookingCode(res) {
   const picks = res?.slip?.picks
   if (!Array.isArray(picks) || picks.length === 0 || res.slip.bookingCode) return res
+  if (res.wantsBookingCode === false) return res
   const selections = buildBookingSelections(picks)
   if (selections.length === 0) return res
 
+  const targetBookmaker = res.bookmaker || res.slip?.bookmaker || 'sportybet'
   try {
     const bookedRes = await invokeLocalHandler(bookHandler, {
       method: 'POST',
-      body: { selections, device: 'web', source: 'betslip' },
+      body: { selections, bookmaker: targetBookmaker, device: 'web', source: 'betslip' },
     })
     const booked = bookedRes.data
     if (booked?.shareCode) {
       res.slip.bookingCode = booked.shareCode
+      if (booked.sportybetUrl) res.slip.sportybetUrl = booked.sportybetUrl
+      if (booked.footballComUrl) res.slip.footballComUrl = booked.footballComUrl
       res.slip.bookingError = null
       res.slip.failedLegIndices = []
     } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
       res.slip.failedLegIndices = booked.failedLegIndices
-      res.slip.bookingError = booked?.error || 'SportyBet rejected one or more legs.'
+      res.slip.bookingError = booked?.error || `${targetBookmaker === 'football' ? 'Football.com' : 'SportyBet'} rejected one or more legs.`
     } else if (booked?.error) {
       res.slip.bookingError = booked.error
     }

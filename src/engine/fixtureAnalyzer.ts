@@ -215,9 +215,12 @@ export function analyzeFixtureIndependently(
   const kickoff = first.kickoff
   const dataAgeMinutes = first.dataAgeMinutes || 3
 
-  // 1. Build the complete fixture market book for Dixon-Coles calibration
+  const isNonFootballFixture =
+    first.sport === 'basketball' || first.sport === 'ice_hockey'
+
+  // 1. Build the complete fixture market book for Dixon-Coles calibration (Football only)
   const marketBook: MarketLine[] = fixtureMarkets.map(toMarketLine)
-  const model = buildFootballModel(marketBook)
+  const model = isNonFootballFixture ? null : buildFootballModel(marketBook)
 
   // 2. Filter markets to only those strictly within allowed policy AND user's permitted families
   const candidateMarkets = fixtureMarkets.filter(pick =>
@@ -252,7 +255,7 @@ export function analyzeFixtureIndependently(
     }
   }
 
-  // 3. Evaluate each candidate market using calibrated model & fair market odds
+  // 3. Evaluate each candidate market using calibrated model (Football) or vig-free live odds (Basketball / Ice Hockey)
   interface EvaluatedCandidate {
     pick: DailySurePick
     calcProb: number
@@ -271,11 +274,50 @@ export function analyzeFixtureIndependently(
     const mLower = pick.market.toLowerCase()
     const outcomeLower = selectedOutcome(pick)
     const nameLower = pick.marketName.toLowerCase()
+    const pickIsNonFootball = isNonFootballFixture || pick.sport === 'basketball' || pick.sport === 'ice_hockey'
+
+    if (pickIsNonFootball) {
+      const trueProb =
+        typeof pick.probability === 'number' && Number.isFinite(pick.probability) && pick.probability > 0
+          ? pick.probability
+          : typeof pick.marketProbability === 'number' && Number.isFinite(pick.marketProbability) && pick.marketProbability > 0
+            ? pick.marketProbability
+            : (odds > 1 ? Math.min(0.95, 1 / odds) : 0)
+      const edge = 0
+      const ev = Number((trueProb * odds - 1).toFixed(4))
+
+      let disqualification: string | undefined
+      if (odds < minOdds) {
+        disqualification = `Odds @${odds.toFixed(2)} below minimum threshold of @${minOdds.toFixed(2)}.`
+      } else if (odds > maxOdds) {
+        disqualification = `Odds @${odds.toFixed(2)} above maximum threshold of @${maxOdds.toFixed(2)}.`
+      } else if (trueProb < minProb) {
+        disqualification = `Implied probability ${(trueProb * 100).toFixed(1)}% below required minimum of ${(minProb * 100).toFixed(0)}%.`
+      }
+
+      // Score cleanly across all Basketball / Ice Hockey families (Winner, Spread/Handicap, Over/Under, Team Totals)
+      let score = trueProb * 85
+      if (odds >= 1.25 && odds <= 2.15) score += 18
+      else if (odds >= 1.12 && odds < 1.25) score += 10
+      else if (odds > 2.15 && odds <= 3.10) score += 12
+      if (pick.marketFamily === 'match_result') score += 6
+      else if (pick.marketFamily === 'goals' || pick.marketFamily === 'team_goals' || pick.marketFamily === 'handicap') score += 5
+
+      evaluated.push({
+        pick,
+        calcProb: trueProb,
+        ev,
+        edge,
+        score,
+        reasonNotChosen: disqualification,
+      })
+      continue
+    }
 
     const line = marketBook.find(item =>
       item.marketName === toMarketLine(pick).marketName && item.selection === pick.market && item.odds === odds
     ) ?? toMarketLine(pick)
-    const calibrated = evaluateCalibratedLine(line, marketBook, model)
+    const calibrated = evaluateCalibratedLine(line, marketBook, model!)
     if (!calibrated && !pick.optaStats) continue
 
     // Prioritize genuine scraped Opta probability & edge whenever Opta stats are present
@@ -453,7 +495,9 @@ export function analyzeFixtureIndependently(
       alternativesConsidered: alternatives,
       evidence: [
         `Evaluated ${evaluated.length} markets for this fixture.`,
-        `Market-calibrated goal expectancy: ${model.expectedGoals.toFixed(2)} (Home: ${model.lambdaHome.toFixed(2)}, Away: ${model.lambdaAway.toFixed(2)}).`,
+        model
+          ? `Market-calibrated goal expectancy: ${model.expectedGoals.toFixed(2)} (Home: ${model.lambdaHome.toFixed(2)}, Away: ${model.lambdaAway.toFixed(2)}).`
+          : 'Market-based evaluation (no goal model for this sport).',
         `None of the available markets satisfied the safety and EV requirements.`,
       ],
       riskFlags: ['No market offers acceptable risk/return profile under current constraints.'],
@@ -566,10 +610,15 @@ export function assembleTargetOddsTicket(
   const getCompPriority = (league: string = '') => {
     const l = league.toLowerCase()
     if (l.includes('uefa champions league') || (l.includes('champions league') && !l.includes('afc') && !l.includes('caf') && !l.includes('concacaf'))) return 1200
+    if (/\bnba\b/.test(l)) return 1100
+    if (/\bnhl\b/.test(l)) return 1050
     if (l.includes('europa league')) return 1000
+    if (/\beuroleague\b/.test(l)) return 960
     if (l.includes('conference league')) return 900
+    if (/\bncaa\b/.test(l)) return 880
     if (l.includes('premier league') && !l.includes('northern') && !l.includes('southern')) return 850
     if (l.includes('la liga') || l.includes('serie a') || l.includes('bundesliga') || l.includes('ligue 1')) return 800
+    if (/\bkhl\b|\bnbl\b|\bacb\b|\bbleague\b|\bahl\b/.test(l)) return 700
     if (l.includes('copa del rey') || l.includes('fa cup') || l.includes('dfb pokal') || l.includes('coppa italia')) return 650
     if (l.includes('npfl') || l.includes('eredivisie') || l.includes('primeira liga')) return 500
     if (l.includes('afc') || l.includes('caf')) return 200
@@ -611,6 +660,25 @@ export function assembleTargetOddsTicket(
       badgeLabel: a.rawPick?.badgeLabel,
     })
 
+  // Detect limited-family non-football pools (Basketball = 4 families, Ice Hockey = 5 families)
+  // so they scale cleanly to 100x+ instead of capping at 4-8 games!
+  const poolDistinctGroups = new Set<string>()
+  let poolHasNonFootball = false
+  let poolHasFootball = false
+  for (const f of pool) {
+    const sp = f.chosenMarket?.rawPick?.sport
+    if (sp === 'basketball' || sp === 'ice_hockey') poolHasNonFootball = true
+    else poolHasFootball = true
+    poolDistinctGroups.add(getFixtureGroup(f))
+    for (const alt of f.qualifiedAlternatives || []) {
+      poolDistinctGroups.add(getAltGroup(alt))
+    }
+  }
+  const limitedSportGroupCount =
+    poolHasNonFootball && !poolHasFootball && poolDistinctGroups.size > 0 && poolDistinctGroups.size <= 5
+      ? poolDistinctGroups.size
+      : undefined
+
   const diversifySelectionList = (fixtures: FixtureAnalysisResult[]): FixtureAnalysisResult[] => {
     if (fixtures.length <= 1) return fixtures
     const anyAllowedAll = fixtures[0]?.allowedMarketFamilies?.includes('ALL')
@@ -646,9 +714,9 @@ export function assembleTargetOddsTicket(
       return kept
     }
 
-    let cap = getMaxPerBalanceGroup(fixtures.length)
+    let cap = getMaxPerBalanceGroup(fixtures.length, limitedSportGroupCount)
     let balanced = applyWithCap(fixtures, cap)
-    const actualCap = getMaxPerBalanceGroup(balanced.length)
+    const actualCap = getMaxPerBalanceGroup(balanced.length, limitedSportGroupCount)
     if (actualCap < cap) {
       balanced = applyWithCap(balanced, actualCap)
     }
@@ -656,7 +724,7 @@ export function assembleTargetOddsTicket(
     const ordered = orderItemsWithoutConsecutiveRepeats(balanced, getFixtureGroup)
     const noB2B: FixtureAnalysisResult[] = []
     for (const f of ordered) {
-      if (noB2B.length > 0 && getFixtureGroup(noB2B[noB2B.length - 1]) === getFixtureGroup(f)) {
+      if (limitedSportGroupCount === undefined && noB2B.length > 0 && getFixtureGroup(noB2B[noB2B.length - 1]) === getFixtureGroup(f)) {
         continue
       }
       noB2B.push(f)
@@ -683,7 +751,7 @@ export function assembleTargetOddsTicket(
   const targetLog = Math.log(targetOdds)
   const maxSelections = Math.min(
     pool.length,
-    Math.max(12, Math.ceil(targetLog / Math.log(1.22)) + 3)
+    Math.min(35, Math.max(12, Math.ceil(targetLog / Math.log(1.18)) + 4))
   )
 
   let bestCombination: FixtureAnalysisResult[] = []
@@ -715,7 +783,7 @@ export function assembleTargetOddsTicket(
   // 2. Beam Subset Search across candidates to find optimal target match
   type BeamState = { fixtures: FixtureAnalysisResult[]; currentLog: number; currentOdds: number }
   let beam: BeamState[] = [{ fixtures: [], currentLog: 0, currentOdds: 1.0 }]
-  const candidateWindow = pool.slice(0, Math.min(pool.length, 65))
+  const candidateWindow = pool.slice(0, Math.min(pool.length, 120))
 
   for (const f of candidateWindow) {
     const fOdds = f.chosenMarket?.decimalOdds || 1.0
@@ -747,11 +815,11 @@ export function assembleTargetOddsTicket(
     }
   }
 
-  // ── Strict Market Balance Filter (max 2 up to 12 legs, 20% above 12, first-half grouped, no back-to-back) ──
+  // ── Market Balance Filter (Football: max 2 up to 12 legs, 20% above 12; Basketball/Hockey: proportional across all available families) ──
   const explicitOverride = Boolean(bestCombination[0]?.allowedMarketFamilies && !bestCombination[0].allowedMarketFamilies.includes('ALL'))
   if (bestCombination.length > 1 && !explicitOverride) {
     const desiredCount = bestCombination.length
-    const cap = getMaxPerBalanceGroup(desiredCount)
+    const cap = getMaxPerBalanceGroup(desiredCount, limitedSportGroupCount)
     const groupCounts: Record<string, number> = {}
     const diverse: FixtureAnalysisResult[] = []
     const seenIds = new Set<string>()
@@ -786,6 +854,35 @@ export function assembleTargetOddsTicket(
 
     bestCombination = diversifySelectionList(diverse)
     bestOdds = bestCombination.reduce((acc, f) => acc * (f.chosenMarket?.decimalOdds || 1.0), 1.0)
+
+    // Backfill pass: if balancing left total odds materially below targetOdds and unused qualified fixtures remain
+    // (critical for Basketball/Hockey 100x+ targets), keep adding balanced legs until target is reached!
+    if (limitedSportGroupCount !== undefined && bestOdds < targetOdds * 0.88) {
+      const used = new Set(bestCombination.map(f => f.fixtureId))
+      const counts: Record<string, number> = {}
+      for (const f of bestCombination) {
+        const g = getFixtureGroup(f)
+        counts[g] = (counts[g] || 0) + 1
+      }
+      for (const f of pool) {
+        if (bestCombination.length >= maxSelections || bestOdds >= targetOdds * 0.96) break
+        if (!f.chosenMarket || used.has(f.fixtureId)) continue
+        const allOpts = [f.chosenMarket, ...(f.qualifiedAlternatives || [])]
+        const prevGrp = bestCombination.length > 0 ? getFixtureGroup(bestCombination[bestCombination.length - 1]) : null
+        // Pick an under-represented / non-repeating option on this match
+        const chosenAlt =
+          allOpts.find((a) => getAltGroup(a) !== prevGrp && (counts[getAltGroup(a)] || 0) <= Math.ceil(bestCombination.length / limitedSportGroupCount)) ||
+          allOpts.find((a) => getAltGroup(a) !== prevGrp) ||
+          f.chosenMarket
+        used.add(f.fixtureId)
+        const g = getAltGroup(chosenAlt)
+        counts[g] = (counts[g] || 0) + 1
+        bestCombination.push({ ...f, chosenMarket: chosenAlt })
+        bestOdds *= chosenAlt.decimalOdds || 1.0
+      }
+      bestCombination = orderItemsWithoutConsecutiveRepeats(bestCombination, getFixtureGroup)
+      bestOdds = bestCombination.reduce((acc, f) => acc * (f.chosenMarket?.decimalOdds || 1.0), 1.0)
+    }
   }
 
   const achievedOdds = Number(bestOdds.toFixed(2))

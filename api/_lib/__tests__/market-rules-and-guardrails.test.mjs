@@ -454,3 +454,169 @@ test('api/chat builds Underdog Team 2UP No slip and auto-books directly on Footb
   assert.ok(jsonBody.slip.picks.every((p) => p.modelRationale.length > 10))
   assert.match(jsonBody.reply, /FB2UP9/)
 })
+
+test('100x Basketball slip scales cleanly past 4 games across all 4 Basketball market families', async () => {
+  const families = [
+    { fam: 'match_result', mId: '219', name: 'Winner (incl. OT)', label: 'Winner (incl. OT)', odds: 1.48, prob: 0.65 },
+    { fam: 'goals', mId: '225', name: 'Over/Under Points (incl. OT)', label: 'Over 218.5 Points', odds: 1.85, prob: 0.51 },
+    { fam: 'team_goals', mId: '227', name: 'Home Team Total Points', label: 'Team Over 110.5 Points', odds: 1.82, prob: 0.52 },
+    { fam: 'handicap', mId: '223', name: 'Handicap (incl. OT)', label: 'Home -3.5 Handicap (incl. OT)', odds: 1.88, prob: 0.50 },
+  ]
+  const mockPicks = []
+  for (let i = 1; i <= 20; i++) {
+    for (const f of families) {
+      mockPicks.push({
+        id: `b-${i}-${f.mId}`,
+        eventId: `sr:match:bball-${i}`,
+        sport: 'basketball',
+        homeTeam: `Home ${i}`,
+        awayTeam: `Away ${i}`,
+        matchLabel: `Home ${i} vs Away ${i}`,
+        league: 'USA · NBA',
+        kickoff: '01:00 WAT',
+        estimateStartTime: Date.now() + 7200 * 1000,
+        market: f.label,
+        marketName: f.name,
+        marketFamily: f.fam,
+        marketId: f.mId,
+        outcomeId: '4',
+        specifier: '',
+        odds: f.odds,
+        probability: f.prob,
+        rawModelProbability: null,
+        marketProbability: f.prob,
+        probabilitySource: 'market-based',
+        ratingLabel: 'market-based',
+        edge: null,
+        modelRationale: `Basketball live line priced around ${Math.round(f.prob * 100)}% implied probability.`,
+      })
+    }
+  }
+
+  let statusCode = 0
+  let jsonBody = null
+  let bookCalled = false
+  await chatHandler(
+    {
+      method: 'POST',
+      headers: {},
+      body: {
+        message: 'Give me 100 odds basketball, no code yet',
+      },
+    },
+    {
+      status(code) { statusCode = code; return this },
+      setHeader() {},
+      json(payload) { jsonBody = payload; return this },
+    },
+    {
+      callGemini: async ({ prompt }) => {
+        if (prompt.includes('primary natural-language brain')) {
+          return {
+            mode: 'build_ticket',
+            wantsBookingCode: false,
+            bookmaker: null,
+            sports: ['basketball'],
+            targetOdds: 100,
+            duration: 'today_tomorrow',
+            markets: ['ALL'],
+            strictMarketsOnly: false,
+            riskProfile: 'booming',
+          }
+        }
+        return null
+      },
+      fetchSlate: async () => mockPicks,
+      bookHandler: async (_req, res) => {
+        bookCalled = true
+        return res.status(200).json({ success: true, shareCode: 'SHOULD_NOT_RUN' })
+      },
+    }
+  )
+
+  assert.equal(statusCode, 200)
+  assert.equal(jsonBody.success, true)
+  assert.equal(jsonBody.wantsBookingCode, false)
+  assert.equal(bookCalled, false, 'Must NEVER auto-book when user explicitly says no code')
+  assert.equal(jsonBody.slip.bookingCode, undefined)
+  assert.ok(jsonBody.slip.picks.length >= 8, `Expected >= 8 basketball legs for 100x, got ${jsonBody.slip.picks.length}`)
+  assert.ok(jsonBody.slip.combinedOdds >= 85, `Expected combinedOdds >= 85x for 100x basketball target, got ${jsonBody.slip.combinedOdds}x`)
+  const uniqueFams = new Set(jsonBody.slip.picks.map((p) => p.marketFamily))
+  assert.ok(uniqueFams.size >= 3, `Expected diversified Basketball families, got ${[...uniqueFams].join(', ')}`)
+})
+
+test('AI-first intent honors cannot_fulfill and QA without building unwanted slips', async () => {
+  // 1. cannot_fulfill (e.g. Bet9ja booking code or player header prop)
+  let status1 = 0
+  let body1 = null
+  await chatHandler(
+    {
+      method: 'POST',
+      headers: {},
+      body: { message: 'Give me 10 odds Bet9ja code of Haaland to score a header' },
+    },
+    {
+      status(code) { status1 = code; return this },
+      setHeader() {},
+      json(payload) { body1 = payload; return this },
+    },
+    {
+      callGemini: async () => ({
+        mode: 'cannot_fulfill',
+        cannotFulfillReason: 'I cannot generate Bet9ja codes or live player header-goal props. I only build and book live Football, Basketball, and Ice Hockey slips on SportyBet and Football.com.',
+        wantsBookingCode: false,
+      }),
+      fetchSlate: async () => {
+        throw new Error('fetchSlate must NOT be called on cannot_fulfill')
+      },
+    }
+  )
+
+  assert.equal(status1, 200)
+  assert.equal(body1.mode, 'cannot_fulfill')
+  assert.equal(body1.slip, null)
+  assert.equal(body1.wantsBookingCode, false)
+  assert.match(body1.reply, /Bet9ja/i)
+
+  // 2. AI-first QA: question mentioning "100 odds basketball" must NOT be hijacked into build_ticket
+  let status2 = 0
+  let body2 = null
+  let geminiCalls = 0
+  await chatHandler(
+    {
+      method: 'POST',
+      headers: {},
+      body: { message: 'Why did 100 odds basketball only give me 4 games earlier?' },
+    },
+    {
+      status(code) { status2 = code; return this },
+      setHeader() {},
+      json(payload) { body2 = payload; return this },
+    },
+    {
+      callGemini: async () => {
+        geminiCalls += 1
+        if (geminiCalls === 1) {
+          return { mode: 'qa', wantsBookingCode: false, sports: ['basketball'] }
+        }
+        return 'Earlier the Basketball builder capped each market family at 2 picks, which squeezed 4 basketball families down to a handful of legs. That restriction is now removed.'
+      },
+      fetchSlate: async () => {
+        throw new Error('fetchSlate must NOT be called when AI classifies question as qa')
+      },
+    }
+  )
+
+  assert.equal(status2, 200)
+  assert.equal(body2.mode, 'qa')
+  assert.equal(body2.slip, null)
+  assert.match(body2.reply, /restriction is now removed/i)
+})
+
+test('isUserFrustrated ignores messages that contain concrete betting commands so AI handles them directly', async () => {
+  const { isUserFrustrated } = await import('../bot-ux.js')
+  assert.equal(isUserFrustrated("this bot isn't working, so annoying"), true)
+  assert.equal(isUserFrustrated('wtf stop giving me 4 games, give me 100 odds basketball on football.com'), false)
+  assert.equal(isUserFrustrated('wrong again, make it underdog team 2UP No'), false)
+})
+

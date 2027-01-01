@@ -60,8 +60,13 @@ export function getBalanceGroup(item: BalanceableItem): string {
   return 'specials'
 }
 
-export function getMaxPerBalanceGroup(totalLegs: number): number {
+export function getMaxPerBalanceGroup(totalLegs: number, availableGroups?: number): number {
   const n = Math.max(1, Math.floor(Number(totalLegs) || 1))
+  // Sports with few market families (e.g. Basketball has 4, Ice Hockey has 5) cannot physically
+  // reach 10-30 legs under a flat cap of 2 — scale proportionally while still rotating every family.
+  if (typeof availableGroups === 'number' && availableGroups > 0 && availableGroups <= 5) {
+    return Math.max(2, Math.ceil(n / availableGroups) + 1)
+  }
   if (n <= 12) return 2
   return Math.max(2, Math.floor(n * 0.2))
 }

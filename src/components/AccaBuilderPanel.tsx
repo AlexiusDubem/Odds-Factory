@@ -337,10 +337,15 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setSelectedSport(sp)
     setSelectedCompetitions(['ALL'])
     setSelectedMarketFamilies(['ALL'])
+    let nextDuration = duration
     if (sp !== 'football') {
       setLeagueScopeMode('all')
+      if (duration === 'today') {
+        nextDuration = 'today_tomorrow'
+        setDuration('today_tomorrow')
+      }
     }
-    fetchLiveSportyBetMatches(duration, sp)
+    fetchLiveSportyBetMatches(nextDuration, sp)
   }
 
   const handleToggleCompetition = (compId: string) => {
@@ -572,35 +577,70 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
       setAnalysisProgress({ current: 0, total: fixturePool.length })
 
-      // Step 2: Independently analyze each fixture
-      const evaluatedFixtures: FixtureAnalysisResult[] = []
-      let processedFixtures = 0
-      const risk = activeRisk
+      // Step 2: Independently analyze each fixture (using sport-appropriate odds/probability thresholds)
+      const isNonFootballSport = selectedSport === 'basketball' || selectedSport === 'ice_hockey'
+      const target = useTargetOdds ? targetOdds : undefined
+      const gamesLimit = useTargetOdds ? undefined : numGames
 
-      for (const marketsForFixture of fixturePool) {
-        const analysis = analyzeFixtureIndependently(
-          marketsForFixture,
-          selectedMarketFamilies,
-          risk.minOdds,
-          risk.maxOdds,
-          risk.minProb
-        )
+      const effectiveRisk = isNonFootballSport
+        ? activeRiskLevel === 1
+          ? {
+              ...activeRisk,
+              minOdds: 1.12,
+              maxOdds: target && target >= 25 ? 2.50 : 2.00,
+              minProb: target && target >= 25 ? 0.40 : 0.48,
+            }
+          : activeRiskLevel === 2
+            ? { ...activeRisk, minOdds: 1.15, maxOdds: 2.95, minProb: 0.36 }
+            : { ...activeRisk, minOdds: 1.25, maxOdds: 3.80, minProb: 0.28 }
+        : activeRisk
 
-        evaluatedFixtures.push(analysis)
-        processedFixtures++
-        setAnalysisProgress({ current: processedFixtures, total: fixturePool.length })
+      const runFixtureEvalPass = async (minO: number, maxO: number, minP: number) => {
+        const results: FixtureAnalysisResult[] = []
+        let doneCount = 0
+        for (const marketsForFixture of fixturePool) {
+          const analysis = analyzeFixtureIndependently(
+            marketsForFixture,
+            selectedMarketFamilies,
+            minO,
+            maxO,
+            minP
+          )
+          results.push(analysis)
+          doneCount++
+          setAnalysisProgress({ current: doneCount, total: fixturePool.length })
+          if (doneCount % 2 === 0) {
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+          }
+        }
+        return results
+      }
 
-        if (processedFixtures % 2 === 0) {
-          await new Promise<void>(resolve => setTimeout(resolve, 0))
+      let risk = effectiveRisk
+      let evaluatedFixtures = await runFixtureEvalPass(risk.minOdds, risk.maxOdds, risk.minProb)
+
+      // Step 3: Assemble combination matching Target Multiplier or Top N Games
+      let assembly = assembleTargetOddsTicket(evaluatedFixtures, target, gamesLimit)
+
+      // If chasing a high target multiplier (e.g. 50x / 100x) and strict risk cut off too many fixtures,
+      // automatically widen the odds/prob window so the user's target odds is not artificially strangled.
+      if (target && target >= 20 && assembly.achievedOdds < target * 0.72) {
+        const widenedRisk = {
+          ...risk,
+          minOdds: 1.12,
+          maxOdds: Math.max(risk.maxOdds, isNonFootballSport ? 3.50 : 2.85),
+          minProb: Math.min(risk.minProb, isNonFootballSport ? 0.32 : 0.44),
+        }
+        const widenedEval = await runFixtureEvalPass(widenedRisk.minOdds, widenedRisk.maxOdds, widenedRisk.minProb)
+        const widenedAssembly = assembleTargetOddsTicket(widenedEval, target, gamesLimit)
+        if (widenedAssembly.achievedOdds > assembly.achievedOdds) {
+          risk = widenedRisk
+          evaluatedFixtures = widenedEval
+          assembly = widenedAssembly
         }
       }
 
       setAnalyzedFixtures(evaluatedFixtures)
-
-      // Step 3: Assemble combination matching Target Multiplier or Top N Games
-      const target = useTargetOdds ? targetOdds : undefined
-      const gamesLimit = useTargetOdds ? undefined : numGames
-      const assembly = assembleTargetOddsTicket(evaluatedFixtures, target, gamesLimit)
       setAssemblyResult(assembly)
 
       // Step 4: Map qualified fixture selections to DailySurePick format
@@ -635,7 +675,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
       // ── Step 5: Intelligent Market Mixing ──────────────────────────────────
       // Case A: User selected 2+ specific markets (e.g. 1X2 + Corners) -> Round-robin mix cleanly across ALL selected markets
-      // Case B: User clicked ALL Markets -> Balanced mix across smart core families (no repetitive spam)
+      // Case B: User clicked ALL Markets on Football -> Balanced mix across all core families (never choke Basketball/Hockey)
       const explicitFamilies = selectedMarketFamilies.includes('ALL') ? [] : selectedMarketFamilies
       if (finalPicks.length >= 2) {
         if (explicitFamilies.length >= 2) {
@@ -680,9 +720,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
             }
           }
           finalPicks = mixed
-        } else if (explicitFamilies.length === 0) {
-          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves'])
-          const diversePoolFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves'])
+        } else if (explicitFamilies.length === 0 && !isNonFootballSport) {
+          const coreFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves', 'team_goals', 'handicap', 'btts', 'dnb'])
+          const diversePoolFamilies = new Set(['early_payout', 'goals', 'double_chance', 'match_result', 'corners', 'halves', 'team_goals', 'handicap', 'btts', 'dnb', 'combos', 'cards'])
           const maxCore = Math.max(2, Math.ceil(finalPicks.length * 0.28))
           const maxNiche = Math.max(2, Math.ceil(finalPicks.length * 0.22))
           const familyCounts: Record<string, number> = {}
