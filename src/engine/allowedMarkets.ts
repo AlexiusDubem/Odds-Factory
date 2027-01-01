@@ -314,6 +314,56 @@ export function explainMarketInPlainEnglish(
   const picksDraw = () =>
     /\bdraw\b|\(x\)|^x$/.test(m)
 
+  // Any / Home / Away Team 1UP, 2UP, 3UP
+  if (['60300', '60301', '60302'].includes(id) || /\bany team\s*(1up|2up|3up)\b/.test(`${m} ${name}`)) {
+    const lvl = id === '60302' || m.includes('3up') ? 3 : id === '60301' || m.includes('2up') ? 2 : 1
+    return `Wins if EITHER ${h} or ${a} leads by ${lvl}+ goal${lvl > 1 ? 's' : ''} at any point during regular time — final score does not matter.`
+  }
+
+  // 1X2 Never Down
+  if (id === '60210' || m.includes('never down') || name.includes('never down')) {
+    if (picksDraw()) return `Match must finish level in regular time.`
+    const team = picksAway() ? a : h
+    return `${team} must win the match without ever falling behind at any point.`
+  }
+
+  // 1X2 DrawSave
+  if (id === '60101' || m.includes('drawsave') || name.includes('drawsave')) {
+    const team = picksAway() ? a : h
+    return `Wins if ${team} wins; if the match finishes in a draw, your stake is protected under DrawSave.`
+  }
+
+  // EarlyGoals
+  if (['60180', '60181', '60182'].includes(id) || m.includes('earlygoal') || name.includes('earlygoal')) {
+    return `Settles Over early if the goal trigger hits in time (Over 1.5: 1 goal by 9:59, Over 2.5: 2 by 29:59, Over 3.5: 3 by 49:59) — otherwise settles on 90-minute goals.`
+  }
+
+  // Goals in a Row / Goal Streaks
+  if (['60010', '60011', '60012', '60020', '60021', '60022'].includes(id) || m.includes('in a row') || name.includes('in a row')) {
+    const streak = ['60020', '60021', '60022'].includes(id) || m.includes('3') ? 3 : 2
+    return `Wins if a team scores ${streak} straight unanswered goals without the opponent scoring in between during regular time.`
+  }
+
+  // Home No Bet / Away No Bet / Draw No Bet
+  if (m.includes('home no bet') || name.includes('home no bet')) {
+    return `Refunds your stake if ${h} wins; otherwise settles on Draw or ${a}.`
+  }
+  if (m.includes('away no bet') || name.includes('away no bet')) {
+    return `Refunds your stake if ${a} wins; otherwise settles on ${h} or Draw.`
+  }
+  if (id === '11' || m.includes('draw no bet') || name.includes('draw no bet') || /\bdnb\b/.test(m)) {
+    const team = picksAway() ? a : h
+    return `Wins if ${team} wins in 90 minutes; if it ends in a draw, your stake is refunded (1.00x).`
+  }
+
+  // Sending Off / Bookings
+  if (m.includes('sending off') || name.includes('sending off')) {
+    return `Settles as Yes if any player on the pitch receives a red card (straight red or second yellow) in regular time.`
+  }
+  if (m.includes('booking') || name.includes('booking') || m.includes('card') || name.includes('card')) {
+    return `Regular-time player cards only: yellow = 1 card (10 pts), red or 2nd yellow = 2 cards (25 pts), max 3 cards (35 pts) per player.`
+  }
+
   // 1X2 1UP Early Payout
   if (id === '60200' || m.includes('1up') || name.includes('1up')) {
     const team = picksAway() ? a : h
