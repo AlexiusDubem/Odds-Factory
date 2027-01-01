@@ -1,27 +1,27 @@
 {
-  "run_at": "2026-12-31T09:57:48Z",
+  "run_at": "2027-01-01T13:24:12Z",
   "status": "kept_live",
   "promoted": false,
-  "reason": "Kept ofi-v2.lr-only.cand-20251017: candidate ofi-v2.monthly.202612310958 did not pass strict gate (ll_ok=False, br_ok=False, any_better=False, ece_ok=True).",
+  "reason": "Kept ofi-v2.lr-only.cand-20251017: candidate ofi-v2.monthly.202701011325 did not pass strict gate (ll_ok=False, br_ok=False, any_better=False, ece_ok=True).",
   "live_version": "ofi-v2.lr-only.cand-20251017",
-  "candidate_version": "ofi-v2.monthly.202612310958",
-  "candidate_train_end_date": "2026-11-01",
+  "candidate_version": "ofi-v2.monthly.202701011325",
+  "candidate_train_end_date": "2026-11-03",
   "test_window": [
-    "2026-11-02",
-    "2026-12-28"
+    "2026-11-04",
+    "2026-12-30"
   ],
-  "test_matches": 1877,
+  "test_matches": 1886,
   "live_metrics": {
-    "logloss_1x2": 1.00641,
-    "brier_1x2": 0.60181,
-    "ece_1x2": 0.02098,
-    "samples": 1877
+    "logloss_1x2": 1.00916,
+    "brier_1x2": 0.60369,
+    "ece_1x2": 0.02663,
+    "samples": 1886
   },
   "candidate_metrics": {
-    "logloss_1x2": 1.00753,
-    "brier_1x2": 0.60261,
-    "ece_1x2": 0.01913,
-    "samples": 1877
+    "logloss_1x2": 1.01063,
+    "brier_1x2": 0.60473,
+    "ece_1x2": 0.0253,
+    "samples": 1886
   },
   "rollback_command": "python -m ofi_ml.rollback_model --previous --apply"
 }
