@@ -16,7 +16,9 @@ import { parseBetSlipScreenshot } from './_lib/screenshot-parser.js'
 import picksHandler from './today-sure-picks.js'
 import loadHandler from './load.js'
 import evalLegsHandler from './eval-legs.js'
-import { extractAuditedLegsFromShareData } from './_lib/bot-brain.js'
+import bookHandler from './book.js'
+import { buildBookingSelections, extractAuditedLegsFromShareData } from './_lib/bot-brain.js'
+import { scanLiveBookmakerCustomMarkets } from './_lib/custom-market-scanner.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
@@ -483,7 +485,6 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   let effectiveDuration = intent.duration || 'today_tomorrow'
   let autoExtendedNote = ''
-  let allPicks = await fetchSlate(effectiveDuration, sportQueryParam)
 
   const wantedMarkets = Array.isArray(intent.markets) && intent.markets.length > 0 ? intent.markets : ['ALL']
   const excludedMarkets = new Set((Array.isArray(intent.excludedMarkets) ? intent.excludedMarkets : []).map((m) => String(m || '').toLowerCase()))
@@ -491,9 +492,89 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   const strictIds = Array.isArray(intent.strictMarketIds) ? intent.strictMarketIds.map(String) : []
   const strictOnly = Boolean(intent.strictMarketsOnly) || strictIds.length > 0
   const exactPhrase = String(intent.exactMarketPhrase || '').toLowerCase().trim()
+  const teamSideRule = intent.teamSideRule || null
+  const outcomePolarity = intent.outcomePolarity || null
   const rawTargetOdds = intent.targetOdds || parseTargetOddsFromText(userMessage)
   const targetOdds = rawTargetOdds ? Math.max(1.5, Math.min(10000, Number(rawTargetOdds))) : null
   const targetLegs = intent.numGames ? Math.max(2, Math.min(35, Number(intent.numGames))) : null
+  const leagueFilters = Array.isArray(intent.leagueFilters) ? intent.leagueFilters.filter(Boolean) : []
+  const teamFilters = Array.isArray(intent.teamFilters) ? intent.teamFilters.map((t) => String(t || '').toLowerCase().trim()).filter(Boolean) : []
+
+  // Direct Live Bookmaker Scanner for exact Yes/No, Underdog/Favorite, or Football.com-specific markets
+  // (bypasses SportyBet-only OFI filtering & 1.15 odds floor so @1.04-@1.14 Underdog 2UP No & Football.com-only lines ALWAYS work!)
+  const isStrictCustomPolarityOrSide =
+    isFootballOnly &&
+    strictIds.length > 0 &&
+    (teamSideRule === 'underdog' || teamSideRule === 'favorite' || Boolean(outcomePolarity))
+  const shouldAlsoDirectScanBookmaker =
+    isFootballOnly &&
+    strictIds.length > 0 &&
+    !deps.fetchSlate &&
+    (isStrictCustomPolarityOrSide || activeBookmaker === 'football')
+
+  let allPicks = []
+  let usedDirectCustomOnly = false
+  const scanCustomFn = deps.scanCustomMarkets || scanLiveBookmakerCustomMarkets
+
+  if (isStrictCustomPolarityOrSide && (!deps.fetchSlate || deps.scanCustomMarkets)) {
+    let customPicks = await scanCustomFn({
+      bookmaker: activeBookmaker,
+      strictMarketIds: strictIds,
+      teamSideRule,
+      outcomePolarity,
+      duration: effectiveDuration,
+      leagueFilters,
+      teamFilters,
+      fetchImpl,
+    }).catch(() => [])
+
+    const maxCustomOdds = customPicks.slice(0, 28).reduce((acc, p) => acc * (p.odds || 1), 1)
+    if (
+      effectiveDuration !== 'midnight' &&
+      (customPicks.length < (targetLegs || 8) || (targetOdds && maxCustomOdds < targetOdds * 0.85))
+    ) {
+      const widerCustom = await scanCustomFn({
+        bookmaker: activeBookmaker,
+        strictMarketIds: strictIds,
+        teamSideRule,
+        outcomePolarity,
+        duration: '1week',
+        leagueFilters,
+        teamFilters,
+        fetchImpl,
+      }).catch(() => [])
+      if (widerCustom.length > customPicks.length) {
+        customPicks = widerCustom
+        autoExtendedNote = `Checked the 7-day ${activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'} schedule to find enough live ${exactPhrase || 'matching'} games.`
+      }
+    }
+    allPicks = customPicks
+    usedDirectCustomOnly = true
+  } else {
+    allPicks = await fetchSlate(effectiveDuration, sportQueryParam)
+    if (shouldAlsoDirectScanBookmaker) {
+      const extraBmPicks = await scanCustomFn({
+        bookmaker: activeBookmaker,
+        strictMarketIds: strictIds,
+        teamSideRule,
+        outcomePolarity,
+        duration: effectiveDuration,
+        leagueFilters,
+        teamFilters,
+        fetchImpl,
+      }).catch(() => [])
+      if (extraBmPicks.length > 0) {
+        const seenKeys = new Set(allPicks.map((p) => `${p.eventId}-${p.marketId}-${p.outcomeId}`))
+        for (const ep of extraBmPicks) {
+          const k = `${ep.eventId}-${ep.marketId}-${ep.outcomeId}`
+          if (!seenKeys.has(k)) {
+            seenKeys.add(k)
+            allPicks.push(ep)
+          }
+        }
+      }
+    }
+  }
 
   const isPickExcluded = (p) => {
     if (excludedMarkets.size === 0 && excludedBalanceGroups.size === 0) return false
@@ -509,6 +590,9 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   }
 
   const wantsMicroOdds =
+    usedDirectCustomOnly ||
+    outcomePolarity === 'no' ||
+    teamSideRule === 'underdog' ||
     exactPhrase.includes('0.5') ||
     /\b(1\.10|1\.12|over\s*0\.5|ultra\s*safe|tiny\s*odds)\b/i.test(userMessage)
   const minQualityProb =
@@ -519,15 +603,18 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       : targetOdds && targetOdds >= 50
       ? 0.54
       : 0.58
-  const minLegOdds = wantsMicroOdds
+  const minLegOdds = usedDirectCustomOnly
+    ? 1.02
+    : wantsMicroOdds
     ? 1.12
     : targetOdds && targetOdds >= 80
     ? 1.24
     : intent.riskProfile === 'safe'
     ? 1.18
     : 1.21
-  const maxLegOdds =
-    intent.riskProfile === 'safe'
+  const maxLegOdds = usedDirectCustomOnly
+    ? 6.5
+    : intent.riskProfile === 'safe'
       ? 1.75
       : targetOdds && targetOdds >= 200
       ? 2.85
@@ -535,7 +622,11 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   const maxLegs =
     targetLegs ||
-    (targetOdds >= 1000
+    (usedDirectCustomOnly && targetOdds
+      ? Math.min(35, Math.max(16, Math.ceil(Math.log(targetOdds) / Math.log(1.06))))
+      : usedDirectCustomOnly
+      ? 10
+      : targetOdds >= 1000
       ? 34
       : targetOdds >= 300
       ? 30
@@ -555,6 +646,10 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     : 1.38
 
   const scoreCandidate = (p) => {
+    if (usedDirectCustomOnly && teamSideRule === 'underdog' && outcomePolarity === 'no') {
+      const sweetSpot = p.odds >= 1.10 && p.odds <= 1.32 ? 2.4 : p.odds >= 1.07 && p.odds <= 1.38 ? 1.6 : p.odds >= 1.05 ? 0.8 : 0.1
+      return (p.probability || 0.7) + sweetSpot
+    }
     const isOver05Market = String(p.market || '').toLowerCase().includes('over 0.5')
     const microPenalty = isOver05Market && !wantsMicroOdds ? -0.35 : 0
     return (
@@ -565,9 +660,6 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       }) + microPenalty
     )
   }
-
-  const leagueFilters = Array.isArray(intent.leagueFilters) ? intent.leagueFilters.filter(Boolean) : []
-  const teamFilters = Array.isArray(intent.teamFilters) ? intent.teamFilters.map((t) => String(t || '').toLowerCase().trim()).filter(Boolean) : []
 
   const groupEligibleByEvent = (sourcePicks, floorOdds, enforceStrict = strictOnly) => {
     const matches = sourcePicks.filter((p) => {
@@ -609,6 +701,13 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
         if (!wantedMarkets.some((w) => w.toLowerCase() === fam)) return false
       }
       if (p.optaStats?.trapWarning) return false
+      if (outcomePolarity === 'no') {
+        const isNo = String(p.outcomeId || '') === '76' || /\bno\b|\bng\b/i.test(mText)
+        if (!isNo) return false
+      } else if (outcomePolarity === 'yes') {
+        const isYes = String(p.outcomeId || '') === '74' || /\byes\b|\bgg\b/i.test(mText)
+        if (!isYes) return false
+      }
       if (typeof p.edge === 'number' && p.edge < -0.015) return false
       const effectiveProb = typeof p.probability === 'number' && Number.isFinite(p.probability)
         ? p.probability
@@ -617,8 +716,8 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       const minProbRequired = explicitlyRequestedFamily
         ? (intent.riskProfile === 'safe' ? minQualityProb : (isUnmodelledMarket(p) ? Math.min(minQualityProb, 0.35) : Math.min(minQualityProb, 0.42)))
         : minQualityProb
-      if (!exactPhrase && effectiveProb < minProbRequired) return false
-      if (intent.riskProfile === 'safe' && p.odds > 1.75) return false
+      if (!exactPhrase && !usedDirectCustomOnly && effectiveProb < minProbRequired) return false
+      if (!usedDirectCustomOnly && intent.riskProfile === 'safe' && p.odds > 1.75) return false
       return p.odds >= floorOdds && p.odds <= maxLegOdds
     })
 
@@ -634,7 +733,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   }
 
   let byEvent = groupEligibleByEvent(allPicks, minLegOdds)
-  if (byEvent.size < (targetLegs || 8)) {
+  if (!usedDirectCustomOnly && byEvent.size < (targetLegs || 8)) {
     // Soften floor slightly to include @1.16+ only when filtered pool is tight
     const softMap = groupEligibleByEvent(allPicks, 1.15)
     if (softMap.size > byEvent.size) byEvent = softMap
@@ -649,6 +748,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
 
   // NEVER silently expand strict 'midnight' (00:00–09:30 WAT) into daytime 3days/1week fixtures!
   if (
+    !usedDirectCustomOnly &&
     effectiveDuration !== 'midnight' &&
     (byEvent.size === 0 ||
       (targetOdds && currentMaxAchievable < targetOdds * 0.85 && effectiveDuration !== '1week') ||
@@ -905,7 +1005,8 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     ].filter((v) => typeof v === 'number' && Number.isFinite(v))
     const cleanReason =
       sanitizePickExplanation(gemReason, p, allowedNums) ||
-      sanitizePickExplanation(p.modelRationale || '', p)
+      sanitizePickExplanation(p.modelRationale || '', p) ||
+      (usedDirectCustomOnly ? String(p.modelRationale || '').trim() : '')
     const probabilitySource = p.probabilitySource || (isUnmodelledMarket(p) ? 'market-based' : (p.rawModelProbability != null ? 'model' : 'not rated'))
     return {
       ...p,
@@ -940,16 +1041,54 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   const slipMetrics = computeSlipMetrics(shadowReviewedLegs)
   const warningText = slipMetrics.warning || ''
   const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
+
+  // Auto-book directly on Football.com / SportyBet when user explicitly asked to book (e.g. "Book on football.com")
+  let autoBookingCode = null
+  let autoBookingError = null
+  let autoFailedLegIndices = []
+  let autoSportybetUrl = null
+  let autoFootballComUrl = null
+  if (intent.autoBookRequested && shadowReviewedLegs.length > 0 && (!deps.fetchSlate || deps.bookHandler)) {
+    try {
+      const bookFn = deps.bookHandler || bookHandler
+      const selections = buildBookingSelections(shadowReviewedLegs)
+      if (selections.length > 0) {
+        let booked = null
+        await bookFn(
+          { method: 'POST', headers: {}, body: { selections, bookmaker: activeBookmaker, device: 'web', source: 'betslip' } },
+          { status() { return this }, setHeader() {}, json(d) { booked = d; return this } }
+        )
+        const code = booked?.shareCode || booked?.data?.shareCode || null
+        if (code) {
+          autoBookingCode = code
+          autoSportybetUrl = booked?.sportybetUrl || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(code)}`
+          autoFootballComUrl = booked?.footballComUrl || `https://www.football.com/ng/?shareCode=${encodeURIComponent(code)}`
+        } else if (booked?.error || booked?.message) {
+          autoBookingError = booked.error || booked.message
+          if (Array.isArray(booked?.failedLegIndices)) {
+            autoFailedLegIndices = booked.failedLegIndices
+          }
+        }
+      }
+    } catch (bookErr) {
+      autoBookingError = bookErr?.message || `Could not generate ${bmLabel} booking code automatically.`
+    }
+  }
+
+  const bookingLead = autoBookingCode
+    ? `Booked live on ${bmLabel} — your code is ${autoBookingCode}.`
+    : ''
   const naturalLead = applyAiResponseGuardrails(
     gem?.reply || '',
-    `Put together ${formattedLegs.length} solid picks from live ${bmLabel} odds at @${combinedOdds.toFixed(2)}x${survivalLabel !== 'not rated' ? ` (around ${survivalLabel} chance all legs land together)` : ''}.`
+    `Put together ${formattedLegs.length} live ${bmLabel} picks${exactPhrase ? ` (${intent.exactMarketPhrase || exactPhrase})` : ''} at @${combinedOdds.toFixed(2)}x${survivalLabel !== 'not rated' ? ` (around ${survivalLabel} chance all legs land together)` : ''}.`
   )
   const leadMentionsNeg = /negative expected return/i.test(naturalLead)
   const baseReply = shortfallNote
-    ? [shortfallNote, autoExtendedNote, warningText].filter(Boolean).join(' ')
+    ? [shortfallNote, autoExtendedNote, bookingLead, warningText].filter(Boolean).join(' ')
     : [
         autoExtendedNote,
         naturalLead,
+        bookingLead,
         leadMentionsNeg ? '' : warningText,
       ].filter(Boolean).join(' ')
 
@@ -960,11 +1099,13 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     targetReached,
     reply: baseReply,
     slip: {
-      title: `Chat Builder · ${combinedOdds.toFixed(2)}x (${formattedLegs.length} Legs)`,
+      title: `${bmLabel} · ${combinedOdds.toFixed(2)}x (${formattedLegs.length} Legs)`,
       bookmaker: activeBookmaker,
       combinedOdds,
       survivalProb,
       slipMetrics,
+      ...(autoBookingCode ? { bookingCode: autoBookingCode, sportybetUrl: autoSportybetUrl, footballComUrl: autoFootballComUrl } : {}),
+      ...(autoBookingError ? { bookingError: autoBookingError, failedLegIndices: autoFailedLegIndices } : {}),
       picks: shadowReviewedLegs,
     },
   }
@@ -1677,7 +1818,9 @@ Classify the user's latest message into ONE of 3 modes:
    - leagueFilters (array of lowercase country/league names if user asked for specific league(s), else [])
    - teamFilters (array of lowercase team names if user asked for specific team(s) in a build request, else [])
    - top10Only (boolean — true ONLY if user specifically requests Top 10 / major leagues)
-   - exactMarketPhrase (e.g. "Over 1.5" or "Both Teams to Receive a Card" ONLY if user asked for an exact line/market, else "")
+   - exactMarketPhrase (e.g. "Over 1.5", "Underdog 2UP No", or "Both Teams to Receive a Card" ONLY if user asked for an exact line/market, else "")
+   - teamSideRule ("underdog"|"favorite"|"home"|"away"|"any"|null — e.g. "underdog" when user wants Home/Away team market on whichever side is the underdog)
+   - outcomePolarity ("yes"|"no"|null — e.g. "no" for "2UP No", "Home team 2UP No", "Clean Sheet No", "Goals in a Row No")
    - riskProfile ("safe"|"balanced"|"booming")
 3. "qa": User is chatting, reacting, asking for opinions, or asking a question.
 
@@ -1694,6 +1837,18 @@ Return ONLY valid JSON matching the selected mode fields.`,
         })
 
     const intent = mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText)
+
+    // Carry over targetOdds / numGames from the most recent user message in history
+    // when the user sends a follow-up market correction (e.g. "No, the option is underdog team 2UP No. Book on football.com")
+    if (intent.mode === 'build_ticket' && !intent.targetOdds && !intent.numGames && Array.isArray(history) && history.length > 0) {
+      const lastUserMsg = [...history].reverse().find((h) => h?.role === 'user' && h?.text)
+      if (lastUserMsg?.text) {
+        const prevOdds = parseTargetOddsFromText(lastUserMsg.text)
+        const prevGamesM = String(lastUserMsg.text).toLowerCase().match(/(\d+)\s*(?:games|legs|matches|picks)\b/)
+        if (prevOdds) intent.targetOdds = prevOdds
+        if (prevGamesM) intent.numGames = parseInt(prevGamesM[1], 10)
+      }
+    }
 
     if (intent.mode === 'edit_slip') {
       const result = await runEditSlip({ ...intent, bookmaker: activeBookmaker }, userText, currentPicks, effectiveDeps)

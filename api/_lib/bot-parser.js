@@ -255,13 +255,23 @@ export function parseExcludedMarketsFromText(raw = '') {
   const excludedBalanceGroups = []
   const addUnique = (arr, val) => { if (!arr.includes(val)) arr.push(val) }
 
-  // Match negation clause spanning up to 4 words after trigger, stopping at punctuation or positive conjunctions
-  const negRe = /\b(?:no|without|exclude|excluding|avoid|skip|minus|don'?t\s+(?:add|include|use|put))\s+(?:any\s+)?([a-z0-9/\s]{2,42}?)(?=\s*(?:,|;|\.|and\s+(?:no|without|exclude|avoid)|without\b|\bno\b|\bwith\b|\bfor\b|\btoday\b|\btomorrow\b|\bweekend\b|\b\d+\s*(?:odds?|x|games?|legs?)|$))/gi
+  // Match negation clause ONLY within the same line (never cross newlines!),
+  // never treat leading conversational "No, ..." or trailing outcome "2UP No" as a market exclusion.
+  const negRe = /\b(?:no|without|exclude|excluding|avoid|skip|minus|don'?t\s+(?:add|include|use|put))([ \t]+)(?:any[ \t]+)?([a-z0-9/ \t]{2,42}?)(?=[ \t]*(?:,|;|\.|\n|and[ \t]+(?:no|without|exclude|avoid)|without\b|\bno\b|\bwith\b|\bfor\b|\btoday\b|\btomorrow\b|\bweekend\b|\b\d+[ \t]*(?:odds?|x|games?|legs?)|$))/gi
 
-  cleanedText = cleanedText.replace(negRe, (full, phrase) => {
+  cleanedText = cleanedText.replace(negRe, (full, _sp, phrase, offset, wholeStr) => {
     const p = String(phrase || '').trim()
-    // Preserve valid non-exclusion phrases like "draw no bet" (handled by skipping "no bet")
+    // Preserve valid non-exclusion phrases like "draw no bet", "home no bet", "away no bet"
     if (/^bet\b/i.test(p)) return full
+    // Preserve outcome-polarity "No" after Yes/No markets (e.g. "home team 2up no", "2UP. No", "clean sheet no")
+    const before = wholeStr.slice(Math.max(0, offset - 32), offset)
+    if (/(?:1\s*-?\s*up|2\s*-?\s*up|3\s*-?\s*up|to\s+up|two\s+up|clean\s+sheet|win\s+to\s+nil|in\s+a\s+row|both\s+halves|sending\s+off|btts|gg|penalty|any\s+team\s+over)\s*[.,:;\-–]?\s*$/i.test(before)) {
+      return full
+    }
+    // Preserve conversational disagreement at sentence start: "no, the option is...", "no I want..."
+    if (/^\bno\b/i.test(full) && /^(?:the\s+option|i\s+want|i\s+mean|it'?s|its|that'?s|eg\b|e\.g\b|depends\b|not\s+that|actually\b)/i.test(p)) {
+      return full
+    }
     let matchedAny = false
     for (const rule of EXCLUSION_RULES) {
       if (rule.pattern.test(p)) {
@@ -278,10 +288,37 @@ export function parseExcludedMarketsFromText(raw = '') {
 }
 
 export function extractRequestedMarkets(text = '') {
+  const rawLower = String(text || '').toLowerCase()
   const { excludedMarkets, excludedBalanceGroups, cleanedText } = parseExcludedMarketsFromText(text)
   const normalized = cleanedText
     .replace(/1\s*[*×x]\s*2/g, '1x2')
     .replace(/\bover\s+goals\b/g, 'goals over')
+
+  // Dynamic team side selector: underdog vs favorite vs home vs away vs any
+  let teamSideRule = null
+  if (/\b(underdog|under\s*dog|outsider|weaker\s+(?:team|side)|smaller\s+(?:team|side)|non[\s-]*favou?rite)\b/i.test(rawLower)) {
+    teamSideRule = 'underdog'
+  } else if (/\b(favou?rite|stronger\s+(?:team|side)|bigger\s+(?:team|side))\b/i.test(rawLower)) {
+    teamSideRule = 'favorite'
+  } else if (/\bany\s+team\b/i.test(rawLower)) {
+    teamSideRule = 'any'
+  } else if (/\bhome\s+team\b/i.test(rawLower) && !/\baway\s+team\b/i.test(rawLower)) {
+    teamSideRule = 'home'
+  } else if (/\baway\s+team\b/i.test(rawLower) && !/\bhome\s+team\b/i.test(rawLower)) {
+    teamSideRule = 'away'
+  }
+
+  // Explicit Yes / No outcome polarity for 2-way Yes/No markets (e.g. "2UP No", "Home Team 2UP No", "Clean Sheet No", "Goals in a Row No")
+  let outcomePolarity = null
+  const yesNoMarketAfterNoRe =
+    /(?:1\s*-?\s*up|2\s*-?\s*up|3\s*-?\s*up|to\s+up|two\s+up|clean\s+sheet|win\s+to\s+nil|in\s+a\s+row|both\s+halves|sending\s+off|btts|gg|penalty\s+awarded|any\s+team\s+over(?:\s*\d+(?:\.\d+)?)?)\s*[.,:;\-–(]*\s*no\b/i
+  const yesNoMarketAfterYesRe =
+    /(?:1\s*-?\s*up|2\s*-?\s*up|3\s*-?\s*up|to\s+up|two\s+up|clean\s+sheet|win\s+to\s+nil|in\s+a\s+row|both\s+halves|sending\s+off|btts|gg|penalty\s+awarded|any\s+team\s+over(?:\s*\d+(?:\.\d+)?)?)\s*[.,:;\-–(]*\s*yes\b/i
+  if (yesNoMarketAfterNoRe.test(rawLower) || /\bng\b/.test(normalized)) {
+    outcomePolarity = 'no'
+  } else if (yesNoMarketAfterYesRe.test(rawLower)) {
+    outcomePolarity = 'yes'
+  }
 
   const markets = []
   const addMarket = (m) => {
@@ -296,14 +333,16 @@ export function extractRequestedMarkets(text = '') {
   const isGoalBothHalves = /\bgoals?\s+in\s+both\s+halves\b/.test(normalized)
   const isBttsBothHalves = /\b(btts|gg|both\s+teams?\s+to\s+score)\s+in\s+both\s+halves\b/.test(normalized)
   const isNoDrawBtts = /\bno\s+draw\s*(?:&|and)\s*(?:btts|gg)\b/.test(normalized)
-  const isAnyTeamOver15 = /\bany\s+team\s+(?:over\s*1\.?5|to\s+score\s+2\+|2\+\s+goals?)\b/.test(normalized)
+  const isAnyTeamOver15 = /\bany\s+team\s+(?:over\s*[12]\.?5|to\s+score\s+2\+|2\+\s+goals?)\b/.test(normalized)
   const isGoalsInARow = /\b(?:2\+|3\+|[23])\s+goals?\s+in\s+a\s+row\b|\bgoals?\s+in\s+a\s+row\b/.test(normalized)
   const isPenaltyAwarded = /\bpenalty\s+(?:awarded|to\s+be\s+awarded|in\s+(?:the\s+)?match)\b/.test(normalized)
   const isGoalkeeperSave = /\b(?:goalkeeper|keeper)\s+saves?\b/.test(normalized)
+  const isGoalRush = /\bgoal\s*rush\b/.test(normalized)
   const isEarlyPayoutContext =
-    /\b(?:any\s+team\s+(?:[123]\s*-?\s*up|to\s+up|two\s+up|leads?\s+by\s+[123])|home\s+(?:team\s+)?[123]\s*-?\s*up|away\s+(?:team\s+)?[123]\s*-?\s*up|1\s*-?\s*up|2\s*-?\s*up|3\s*-?\s*up|draw\s*save|never\s+down|early\s+payout|early\s*goals?)\b/.test(normalized)
+    isGoalRush ||
+    /\b(?:any\s+team\s+(?:[123]\s*-?\s*up|to\s+up|two\s+up|leads?\s+by\s+[123])|home\s+(?:team\s+)?[123]\s*-?\s*up|away\s+(?:team\s+)?[123]\s*-?\s*up|underdog\s+(?:team\s+)?[123]\s*-?\s*up|favou?rite\s+(?:team\s+)?[123]\s*-?\s*up|1\s*-?\s*up|2\s*-?\s*up|3\s*-?\s*up|draw\s*save|never\s+down|early\s+payout|early\s*goals?)\b/.test(normalized)
   const isHalfContext = !isGoalBothHalves && !isBttsBothHalves && (isHighestScoringHalf || /\b(1st\s+half|first\s+half|2nd\s+half|second\s+half|half\s*time|halftime|1h|2h|halves)\b/.test(normalized))
-  const isTeamGoalContext = !isAnyTeamOver15 && /\b(team\s+goals?|team\s+totals?|team\s+(?:overs?|unders?)|individual\s+(?:overs?|unders?|totals?)|home\s+team\s+(?:goals?|overs?|unders?)|away\s+team\s+(?:goals?|overs?|unders?)|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
+  const isTeamGoalContext = !isAnyTeamOver15 && !isEarlyPayoutContext && /\b(team\s+goals?|team\s+totals?|team\s+(?:overs?|unders?)|individual\s+(?:overs?|unders?|totals?)|home\s+team\s+(?:goals?|overs?|unders?)|away\s+team\s+(?:goals?|overs?|unders?)|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
   const isCornerContext = normalized.includes('corner')
   const isShotContext = /\b(shot|shots|sot|shots\s+on\s+target)\b/.test(normalized)
   const isOrComboContext =
@@ -393,19 +432,53 @@ export function extractRequestedMarkets(text = '') {
   }
   if (isEarlyPayoutContext) {
     addMarket('early_payout')
-    if (/\bany\s+team\s+(?:2\s*-?\s*up|to\s+up|two\s+up|leads?\s+by\s+2)\b/.test(normalized)) {
+    const hasHome2up = /\bhome\s+(?:team\s+)?(?:2\s*-?\s*up|to\s+up)\b/.test(normalized)
+    const hasAway2up = /\baway\s+(?:team\s+)?(?:2\s*-?\s*up|to\s+up)\b/.test(normalized)
+    const hasHome1up = /\bhome\s+(?:team\s+)?1\s*-?\s*up\b/.test(normalized)
+    const hasAway1up = /\baway\s+(?:team\s+)?1\s*-?\s*up\b/.test(normalized)
+    const hasHome3up = /\bhome\s+(?:team\s+)?3\s*-?\s*up\b/.test(normalized)
+    const hasAway3up = /\baway\s+(?:team\s+)?3\s*-?\s*up\b/.test(normalized)
+    const wantsTeamSide = teamSideRule === 'underdog' || teamSideRule === 'favorite' || Boolean(outcomePolarity)
+
+    if (isGoalRush) {
+      strictMarketIds.push('61180', '61181', '61182')
+      exactMarketPhrase = 'GoalRush'
+    } else if (/\bany\s+team\s+(?:2\s*-?\s*up|to\s+up|two\s+up|leads?\s+by\s+2)\b/.test(normalized)) {
       strictMarketIds.push('60301')
-      exactMarketPhrase = 'Any Team 2UP'
+      exactMarketPhrase = outcomePolarity === 'no' ? 'Any Team 2UP No' : 'Any Team 2UP'
     } else if (/\bany\s+team\s+(?:1\s*-?\s*up|leads?\s+by\s+1)\b/.test(normalized)) {
       strictMarketIds.push('60300')
-      exactMarketPhrase = 'Any Team 1UP'
+      exactMarketPhrase = outcomePolarity === 'no' ? 'Any Team 1UP No' : 'Any Team 1UP'
     } else if (/\bany\s+team\s+(?:3\s*-?\s*up|leads?\s+by\s+3)\b/.test(normalized)) {
       strictMarketIds.push('60302')
-      exactMarketPhrase = 'Any Team 3UP'
-    } else if (/\bhome\s+(?:team\s+)?(?:2\s*-?\s*up|to\s+up)\b/.test(normalized)) {
-      strictMarketIds.push('60304', '60100')
-    } else if (/\baway\s+(?:team\s+)?(?:2\s*-?\s*up|to\s+up)\b/.test(normalized)) {
-      strictMarketIds.push('60307', '60100')
+      exactMarketPhrase = outcomePolarity === 'no' ? 'Any Team 3UP No' : 'Any Team 3UP'
+    } else if ((hasHome2up && hasAway2up) || ((teamSideRule === 'underdog' || teamSideRule === 'favorite') && /\b(?:2\s*-?\s*up|to\s+up|two\s+up)\b/.test(normalized))) {
+      strictMarketIds.push('60304', '60307')
+      exactMarketPhrase = `${teamSideRule === 'underdog' ? 'Underdog' : teamSideRule === 'favorite' ? 'Favorite' : 'Team'} 2UP${outcomePolarity ? ` ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : ''}`
+    } else if ((hasHome1up && hasAway1up) || ((teamSideRule === 'underdog' || teamSideRule === 'favorite') && /\b1\s*-?\s*up\b/.test(normalized))) {
+      strictMarketIds.push('60303', '60306')
+      exactMarketPhrase = `${teamSideRule === 'underdog' ? 'Underdog' : teamSideRule === 'favorite' ? 'Favorite' : 'Team'} 1UP${outcomePolarity ? ` ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : ''}`
+    } else if ((hasHome3up && hasAway3up) || ((teamSideRule === 'underdog' || teamSideRule === 'favorite') && /\b3\s*-?\s*up\b/.test(normalized))) {
+      strictMarketIds.push('60305', '60308')
+      exactMarketPhrase = `${teamSideRule === 'underdog' ? 'Underdog' : teamSideRule === 'favorite' ? 'Favorite' : 'Team'} 3UP${outcomePolarity ? ` ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : ''}`
+    } else if (hasHome2up) {
+      strictMarketIds.push(...(wantsTeamSide ? ['60304'] : ['60304', '60100']))
+      exactMarketPhrase = outcomePolarity ? `Home Team 2UP ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : 'Home Team 2UP'
+    } else if (hasAway2up) {
+      strictMarketIds.push(...(wantsTeamSide ? ['60307'] : ['60307', '60100']))
+      exactMarketPhrase = outcomePolarity ? `Away Team 2UP ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : 'Away Team 2UP'
+    } else if (hasHome1up) {
+      strictMarketIds.push('60303')
+      exactMarketPhrase = outcomePolarity ? `Home Team 1UP ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : 'Home Team 1UP'
+    } else if (hasAway1up) {
+      strictMarketIds.push('60306')
+      exactMarketPhrase = outcomePolarity ? `Away Team 1UP ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : 'Away Team 1UP'
+    } else if (hasHome3up) {
+      strictMarketIds.push('60305')
+      exactMarketPhrase = outcomePolarity ? `Home Team 3UP ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : 'Home Team 3UP'
+    } else if (hasAway3up) {
+      strictMarketIds.push('60308')
+      exactMarketPhrase = outcomePolarity ? `Away Team 3UP ${outcomePolarity === 'no' ? 'No' : 'Yes'}` : 'Away Team 3UP'
     } else if (/\bdraw\s*save\b/.test(normalized)) {
       strictMarketIds.push('60101')
       exactMarketPhrase = 'DrawSave'
@@ -414,12 +487,13 @@ export function extractRequestedMarkets(text = '') {
       exactMarketPhrase = 'Never Down'
     } else if (/\bearly\s*goals?\b/.test(normalized)) {
       strictMarketIds.push('60180', '60181', '60182')
+      exactMarketPhrase = 'EarlyGoals'
     } else if (/\b(?:dc|double\s+chance)\s*1\s*-?\s*up\b/.test(normalized)) {
       strictMarketIds.push('60110')
     } else if (/\b1\s*-?\s*up\b/.test(normalized)) {
-      strictMarketIds.push('60200', '60110', '60300', '60303', '60306')
+      strictMarketIds.push(...(outcomePolarity ? ['60300', '60303', '60306'] : ['60200', '60110', '60300', '60303', '60306']))
     } else if (/\b(?:2\s*-?\s*up|to\s+up|two\s+up)\b/.test(normalized)) {
-      strictMarketIds.push('60100', '60301', '60304', '60307')
+      strictMarketIds.push(...(outcomePolarity ? ['60301', '60304', '60307'] : ['60100', '60301', '60304', '60307']))
     } else if (/\b3\s*-?\s*up\b/.test(normalized)) {
       strictMarketIds.push('60302', '60305', '60308')
     } else {
@@ -528,18 +602,24 @@ export function extractRequestedMarkets(text = '') {
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine)\b/.test(normalized)
-  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?(?:market|options?)\b|\bkeep\s+(?:the\s+)?(?:market|options?)\b|\bnothing else\b/.test(normalized)
+  const explicitStrict = /\bonly\b|\bjust\b|\bstrict(?:ly)?\b|\bdon'?t\s+add\b|\bdon'?t\s+change\s+(?:the\s+)?(?:market|options?)\b|\bkeep\s+(?:the\s+)?(?:same\s+)?(?:market|options?)\b|\bnothing else\b/.test(normalized)
 
   const strictMarketsOnly =
     markets.length > 0 && (explicitStrict || (markets.length === 1 && !openEndedMixed))
+
+  // Conflict guard: never exclude a market family that the user explicitly requested
+  const requestedSet = new Set(markets.map((m) => String(m).toLowerCase()))
+  const cleanExcludedMarkets = excludedMarkets.filter((m) => !requestedSet.has(String(m).toLowerCase()))
 
   return {
     markets: markets.length > 0 ? markets : ['ALL'],
     exactMarketPhrase: markets.length === 1 ? exactMarketPhrase : '',
     strictMarketIds: strictMarketsOnly && markets.length === 1 ? [...new Set(strictMarketIds)] : [],
     strictMarketsOnly,
-    excludedMarkets,
+    excludedMarkets: cleanExcludedMarkets,
     excludedBalanceGroups,
+    teamSideRule,
+    outcomePolarity,
   }
 }
 
@@ -826,14 +906,26 @@ export function parseBotIntent(message = '', options = {}) {
   // 3. Extract markets, exclusions, target odds, leg count, leagues
   const parsedTargetOdds = parseTargetOddsFromText(lower)
   const gamesMatch = lower.match(/(\d+)\s*(?:games|legs|matches|picks)\b/)
-  const { markets, exactMarketPhrase, strictMarketIds, strictMarketsOnly, excludedMarkets, excludedBalanceGroups } = extractRequestedMarkets(lower)
+  const {
+    markets,
+    exactMarketPhrase,
+    strictMarketIds,
+    strictMarketsOnly,
+    excludedMarkets,
+    excludedBalanceGroups,
+    teamSideRule,
+    outcomePolarity,
+  } = extractRequestedMarkets(lower)
   const leagueFilters = extractRequestedLeagues(text)
+  const autoBookRequested =
+    /\bbook\s+(?:on\s+)?(?:football\.?com|sporty(?:bet)?|it|this|for\s+me|me|now)\b/i.test(lower) ||
+    /\b(?:booking\s+code|share\s*code|give\s+me\s+(?:the\s+)?code|football\.?com\s+code|sporty(?:bet)?\s+code)\b/i.test(lower)
 
   // 4. Pasted slip detection — ONLY when lines genuinely contain team names
   const pastedLegs = extractPastedSlipLegs(text)
   const isExplicitBuildRequest =
     /\b(give\s+me|build|generate|create|suggest|find|book|i\s+need|i\s+want|drop\s+me|send\s+me)\b/i.test(lower) &&
-    (parsedTargetOdds !== null || /\b(odds?|games?|acca|picks?|slip|ticket|rollover)\b/i.test(lower))
+    (parsedTargetOdds !== null || /\b(odds?|games?|acca|picks?|slip|ticket|rollover|football\.?com|sporty(?:bet)?)\b/i.test(lower) || markets[0] !== 'ALL')
 
   if (pastedLegs.length > 0 && !isExplicitBuildRequest) {
     return {
@@ -849,7 +941,7 @@ export function parseBotIntent(message = '', options = {}) {
   // Prevent casual banter or opinion questions (e.g. "yo bro, what do you think about betting high odds midnight games?")
   // from hijacking into build_ticket when the user is just talking!
   const hasExplicitBuildVerb =
-    /\b(give\s+me|build(?:\s+me)?|generate(?:\s+me)?|create(?:\s+me)?|book(?:\s+me)?|drop(?:\s+me)?|send(?:\s+me)?|make(?:\s+me|\s+it)?|i\s+need|i\s+want|get\s+me|find\s+me)\b/i.test(lower)
+    /\b(give\s+me|build(?:\s+me)?|generate(?:\s+me)?|create(?:\s+me)?|book(?:\s+me|\s+on)?|drop(?:\s+me)?|send(?:\s+me)?|make(?:\s+me|\s+it)?|i\s+need|i\s+want|get\s+me|find\s+me)\b/i.test(lower)
   const isQuestionOrBanter =
     /\b(what\s+do\s+you\s+think|what\s+are\s+your\s+thoughts|do\s+you\s+think|should\s+i|would\s+you|how\s+does|how\s+do|why\s+did|why\s+do|why\s+is|explain|tell\s+me\s+about|do\s+you\s+support|do\s+you\s+cover|do\s+you\s+do|how\s+are\s+you)\b/i.test(lower) ||
     /^(why|what|how|explain|is\s+|are\s+|can\s+you\s+explain|should\s+i|do\s+you)\b/i.test(lower) ||
@@ -861,7 +953,7 @@ export function parseBotIntent(message = '', options = {}) {
     /\b(haha|lol|lmao|bro|mate|buddy|honestly|yesterday|last\s+night|lost\s+my|won\s+my|crazy|wild|insane|thanks|thank\s+you|nice\s+one|appreciate|cheers)\b/i.test(lower)
 
   const hasBuildNoun =
-    /\b(acca|accumulator|ticket|slip|odds?|picks?|games?|matches?|legs?|rollover|banker|midnight|overnight|safe|booming|sure)\b/i.test(lower)
+    /\b(acca|accumulator|ticket|slip|odds?|picks?|games?|matches?|legs?|rollover|banker|midnight|overnight|safe|booming|sure|option|football\.?com|sporty(?:bet)?)\b/i.test(lower)
   const isStandaloneBuildPhrase =
     /^(rollover|safe\s+banker|banker|midnight\s+games?|overnight\s+games?|today'?s?\s+picks?|sure\s+picks?|acca|accumulator|booming\s+odds?|only\s+\S+)\b/i.test(lower)
 
@@ -869,9 +961,10 @@ export function parseBotIntent(message = '', options = {}) {
     !(isQuestionOrBanter && !hasExplicitBuildVerb && parsedTargetOdds === null) &&
     !isCasualReaction &&
     (parsedTargetOdds !== null ||
+      autoBookRequested ||
       (hasExplicitBuildVerb && (hasBuildNoun || markets[0] !== 'ALL' || leagueFilters.length > 0)) ||
       isStandaloneBuildPhrase ||
-      (markets[0] !== 'ALL' && (Boolean(gamesMatch) || /\b(today|tomorrow|midnight|overnight|weekend|games?|picks?|slip|ticket|only|strictly)\b/i.test(lower))))
+      (markets[0] !== 'ALL' && (Boolean(gamesMatch) || Boolean(teamSideRule) || Boolean(outcomePolarity) || /\b(today|tomorrow|midnight|overnight|weekend|games?|picks?|slip|ticket|only|strictly|option)\b/i.test(lower))))
 
   if (!isAskForSlip) {
     return {
@@ -912,6 +1005,9 @@ export function parseBotIntent(message = '', options = {}) {
     strictMarketIds,
     strictMarketsOnly,
     exactMarketPhrase,
+    teamSideRule,
+    outcomePolarity,
+    autoBookRequested,
     excludedMarkets,
     excludedBalanceGroups,
     leagueFilters,
@@ -960,7 +1056,7 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
   // If deterministic parser already identified a clear build_ticket with target odds or markets,
   // never let AI downgrade it into a broken parse_slip or empty qa
   if (heurIntent.mode === 'build_ticket' && intent.mode !== 'build_ticket') {
-    if (heurIntent.targetOdds !== null || (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') || heurIntent.duration === 'midnight') {
+    if (heurIntent.targetOdds !== null || (Array.isArray(heurIntent.markets) && heurIntent.markets[0] !== 'ALL') || heurIntent.duration === 'midnight' || heurIntent.autoBookRequested) {
       intent = { ...heurIntent, ...lockedSport }
     }
   }
@@ -972,6 +1068,9 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
     }
     if (!intent.targetOdds && heurIntent.targetOdds) intent.targetOdds = heurIntent.targetOdds
     if (!intent.numGames && heurIntent.numGames) intent.numGames = heurIntent.numGames
+    if (heurIntent.teamSideRule) intent.teamSideRule = heurIntent.teamSideRule
+    if (heurIntent.outcomePolarity) intent.outcomePolarity = heurIntent.outcomePolarity
+    if (heurIntent.autoBookRequested) intent.autoBookRequested = true
     const heurExM = Array.isArray(heurIntent.excludedMarkets) ? heurIntent.excludedMarkets : []
     const heurExG = Array.isArray(heurIntent.excludedBalanceGroups) ? heurIntent.excludedBalanceGroups : []
     intent.excludedMarkets = [...new Set([...heurExM, ...(Array.isArray(intent.excludedMarkets) ? intent.excludedMarkets : [])])]
@@ -984,6 +1083,9 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
         ? aiMarkets.filter((m) => m !== 'btts')
         : aiMarkets
       intent.markets = [...new Set([...heurIntent.markets, ...filteredAi])]
+      // Conflict guard: never leave an explicitly requested market in excludedMarkets
+      const reqSet = new Set(intent.markets.map((m) => String(m).toLowerCase()))
+      intent.excludedMarkets = intent.excludedMarkets.filter((m) => !reqSet.has(String(m).toLowerCase()))
     } else if (heurExM.length > 0 || heurExG.length > 0) {
       // Drop any excluded market that AI mistakenly returned as a positive request
       intent.markets = (Array.isArray(intent.markets) ? intent.markets : ['ALL']).filter(

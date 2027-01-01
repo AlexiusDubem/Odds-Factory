@@ -59,24 +59,26 @@ export async function diagnoseFailedLegs(
   device = 'web',
   source = 'betslip',
   regionCode = 'ng',
-  postShareFn = postShare
+  postShareFn = postShare,
+  bookmaker = 'sportybet'
 ) {
   const failedLegIndices = []
   const failedLegs = []
   const probeLimit = Math.min(selections.length, 25)
   const CONCURRENCY = 5
+  const bmLabel = bookmaker === 'football' ? 'Football.com' : 'SportyBet'
 
   for (let start = 0; start < probeLimit; start += CONCURRENCY) {
     const slice = selections.slice(start, Math.min(probeLimit, start + CONCURRENCY))
     const results = await Promise.all(
       slice.map(async (sel, offset) => {
         const idx = start + offset
-        const res = await postShareFn([sel], device, source, regionCode)
+        const res = await postShareFn([sel], device, source, regionCode, bookmaker)
         const d = res?.data
         const code = d?.data?.shareCode || d?.shareCode
         if (code) return { idx, ok: true }
         const reason = d?.bizCode
-          ? `SportyBet (${d.bizCode}): ${d?.message || d?.msg || 'Selection unavailable or suspended'}`
+          ? `${bmLabel} (${d.bizCode}): ${d?.message || d?.msg || 'Selection unavailable or suspended'}`
           : (d?.message || d?.msg || 'Selection unavailable or suspended')
         return { idx, ok: false, sel, reason }
       })
@@ -293,14 +295,15 @@ export default async function handler(req, res, deps = {}) {
       });
     }
 
+    const bmLabel = preferredBookmaker === 'football' ? 'Football.com' : 'SportyBet';
     const errorMsg = data?.bizCode
-      ? `SportyBet error (${data.bizCode}): ${data?.message || data?.msg || 'Rejected selections'}`
-      : (data?.message || data?.msg || 'SportyBet could not book these selections');
+      ? `${bmLabel} error (${data.bizCode}): ${data?.message || data?.msg || 'Rejected selections'}`
+      : (data?.message || data?.msg || `${bmLabel} could not book these selections`);
 
     // Identify which exact leg(s) failed — NEVER drop a leg silently or book a partial slip without user confirmation
     let diagnosis = { failedLegIndices: [], failedLegs: [], validCount: selections.length, totalCount: selections.length };
     if (selections.length > 1) {
-      diagnosis = await diagnoseFailedLegs(selections, device, source, 'ng', postShareFn);
+      diagnosis = await diagnoseFailedLegs(selections, device, source, 'ng', postShareFn, preferredBookmaker);
     } else if (selections.length === 1) {
       diagnosis = {
         failedLegIndices: [0],

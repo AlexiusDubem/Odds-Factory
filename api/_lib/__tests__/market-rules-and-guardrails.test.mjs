@@ -304,3 +304,153 @@ test('api/chat resolves football.com bookmaker preference and grounds market-rul
   assert.match(capturedPrompt, /Football\.com/)
   assert.match(jsonBody.reply, /EarlyGoals/)
 })
+
+test('parseBotIntent handles "No, the option is underdog team 2UP. No" without falsely excluding 2UP', async () => {
+  const { parseBotIntent } = await import('../bot-parser.js')
+  const msg = 'No, the option is underdog team 2UP. No\nEg, home team 2up no\nAway team 2up no\nDepends on the one that is underdog\nBook on football.com'
+  const intent = parseBotIntent(msg)
+  assert.equal(intent.mode, 'build_ticket')
+  assert.deepEqual(intent.excludedMarkets, [])
+  assert.deepEqual(intent.strictMarketIds, ['60304', '60307'])
+  assert.equal(intent.teamSideRule, 'underdog')
+  assert.equal(intent.outcomePolarity, 'no')
+  assert.equal(intent.autoBookRequested, true)
+})
+
+test('custom-market-scanner resolves underdog Home/Away Team 2UP No accurately from live 1X2 odds', async () => {
+  const { resolveCustomPickFromEvent } = await import('../custom-market-scanner.js')
+  const awayUnderdogEv = {
+    eventId: 'sr:match:9001',
+    homeTeamName: 'Liverpool',
+    awayTeamName: 'Coventry City',
+    estimateStartTime: Date.now() + 7200 * 1000,
+    markets: [
+      { id: '1', desc: '1X2', outcomes: [{ id: '1', desc: 'Home', odds: '1.23' }, { id: '2', desc: 'Draw', odds: '7.00' }, { id: '3', desc: 'Away', odds: '8.84' }] },
+      { id: '60304', desc: 'Home Team 2UP', outcomes: [{ id: '74', desc: 'Yes', odds: '1.49' }, { id: '76', desc: 'No', odds: '2.51' }] },
+      { id: '60307', desc: 'Away Team 2UP', outcomes: [{ id: '74', desc: 'Yes', odds: '9.67' }, { id: '76', desc: 'No', odds: '1.03' }] },
+    ],
+  }
+  const homeUnderdogEv = {
+    eventId: 'sr:match:9002',
+    homeTeamName: 'Espanyol',
+    awayTeamName: 'Barcelona',
+    estimateStartTime: Date.now() + 7200 * 1000,
+    markets: [
+      { id: '1', desc: '1X2', outcomes: [{ id: '1', desc: 'Home', odds: '7.50' }, { id: '2', desc: 'Draw', odds: '5.10' }, { id: '3', desc: 'Away', odds: '1.35' }] },
+      { id: '60304', desc: 'Home Team 2UP', outcomes: [{ id: '74', desc: 'Yes', odds: '11.20' }, { id: '76', desc: 'No', odds: '1.04' }] },
+      { id: '60307', desc: 'Away Team 2UP', outcomes: [{ id: '74', desc: 'Yes', odds: '1.55' }, { id: '76', desc: 'No', odds: '2.35' }] },
+    ],
+  }
+  const coinFlipEv = {
+    eventId: 'sr:match:9003',
+    homeTeamName: 'Team A',
+    awayTeamName: 'Team B',
+    estimateStartTime: Date.now() + 7200 * 1000,
+    markets: [
+      { id: '1', desc: '1X2', outcomes: [{ id: '1', desc: 'Home', odds: '2.60' }, { id: '2', desc: 'Draw', odds: '3.10' }, { id: '3', desc: 'Away', odds: '2.70' }] },
+      { id: '60304', desc: 'Home Team 2UP', outcomes: [{ id: '74', desc: 'Yes', odds: '3.10' }, { id: '76', desc: 'No', odds: '1.35' }] },
+      { id: '60307', desc: 'Away Team 2UP', outcomes: [{ id: '74', desc: 'Yes', odds: '3.20' }, { id: '76', desc: 'No', odds: '1.33' }] },
+    ],
+  }
+
+  const p1 = resolveCustomPickFromEvent(awayUnderdogEv, 'England · FA Cup', {
+    strictMarketIds: ['60304', '60307'],
+    teamSideRule: 'underdog',
+    outcomePolarity: 'no',
+    bookmaker: 'football',
+  })
+  assert.equal(p1.marketId, '60307')
+  assert.equal(p1.outcomeId, '76')
+  assert.equal(p1.market, 'Away Team 2UP: No')
+  assert.equal(p1.odds, 1.03)
+  assert.match(p1.modelRationale, /Coventry City.*underdogs/i)
+
+  const p2 = resolveCustomPickFromEvent(homeUnderdogEv, 'Spain · LaLiga', {
+    strictMarketIds: ['60304', '60307'],
+    teamSideRule: 'underdog',
+    outcomePolarity: 'no',
+    bookmaker: 'football',
+  })
+  assert.equal(p2.marketId, '60304')
+  assert.equal(p2.outcomeId, '76')
+  assert.equal(p2.market, 'Home Team 2UP: No')
+  assert.equal(p2.odds, 1.04)
+  assert.match(p2.modelRationale, /Espanyol.*underdogs/i)
+
+  const p3 = resolveCustomPickFromEvent(coinFlipEv, 'Even League', {
+    strictMarketIds: ['60304', '60307'],
+    teamSideRule: 'underdog',
+    outcomePolarity: 'no',
+    bookmaker: 'football',
+  })
+  assert.equal(p3, null)
+})
+
+test('api/chat builds Underdog Team 2UP No slip and auto-books directly on Football.com', async () => {
+  let bookedBookmaker = null
+  let statusCode = 0
+  let jsonBody = null
+
+  await chatHandler(
+    {
+      method: 'POST',
+      headers: {},
+      body: {
+        message: 'No, the option is underdog team 2UP. No\nEg, home team 2up no\nAway team 2up no\nDepends on the one that is underdog\nBook on football.com',
+        history: [{ role: 'user', text: 'Give me 2 odds' }],
+      },
+    },
+    {
+      status(code) { statusCode = code; return this },
+      setHeader() {},
+      json(payload) { jsonBody = payload; return this },
+    },
+    {
+      callGemini: async () => null,
+      scanCustomMarkets: async ({ bookmaker, teamSideRule, outcomePolarity }) => {
+        assert.equal(bookmaker, 'football')
+        assert.equal(teamSideRule, 'underdog')
+        assert.equal(outcomePolarity, 'no')
+        return [
+          {
+            id: 'c1', eventId: 'sr:match:101', sport: 'football', homeTeam: 'Liverpool', awayTeam: 'Coventry',
+            matchLabel: 'Liverpool vs Coventry', league: 'FA Cup', kickoff: '15:00 WAT',
+            market: 'Away Team 2UP: No', marketName: 'Away Team 2UP', marketFamily: 'early_payout',
+            marketId: '60307', outcomeId: '76', specifier: '', odds: 1.45,
+            probability: 0.68, rawModelProbability: null, marketProbability: 0.68,
+            probabilitySource: 'market-based', ratingLabel: 'market-based', edge: null,
+            modelRationale: 'Coventry are @5.20 underdogs; Away Team 2UP: No wins unless Coventry lead by two goals.',
+          },
+          {
+            id: 'c2', eventId: 'sr:match:102', sport: 'football', homeTeam: 'Espanyol', awayTeam: 'Barcelona',
+            matchLabel: 'Espanyol vs Barcelona', league: 'LaLiga', kickoff: '18:00 WAT',
+            market: 'Home Team 2UP: No', marketName: 'Home Team 2UP', marketFamily: 'early_payout',
+            marketId: '60304', outcomeId: '76', specifier: '', odds: 1.42,
+            probability: 0.70, rawModelProbability: null, marketProbability: 0.70,
+            probabilitySource: 'market-based', ratingLabel: 'market-based', edge: null,
+            modelRationale: 'Espanyol are @5.80 underdogs; Home Team 2UP: No wins unless Espanyol lead by two goals.',
+          },
+        ]
+      },
+      bookHandler: async (req, res) => {
+        bookedBookmaker = req.body.bookmaker
+        return res.status(200).json({
+          success: true,
+          shareCode: 'FB2UP9',
+          footballComUrl: 'https://www.football.com/ng/?shareCode=FB2UP9',
+          sportybetUrl: 'https://www.sportybet.com/ng/?shareCode=FB2UP9',
+        })
+      },
+    }
+  )
+
+  assert.equal(statusCode, 200)
+  assert.equal(jsonBody.success, true)
+  assert.equal(jsonBody.bookmaker, 'football')
+  assert.equal(bookedBookmaker, 'football')
+  assert.equal(jsonBody.slip.bookingCode, 'FB2UP9')
+  assert.equal(jsonBody.slip.picks.length, 2)
+  assert.ok(jsonBody.slip.picks.every((p) => p.outcomeId === '76'))
+  assert.ok(jsonBody.slip.picks.every((p) => p.modelRationale.length > 10))
+  assert.match(jsonBody.reply, /FB2UP9/)
+})
