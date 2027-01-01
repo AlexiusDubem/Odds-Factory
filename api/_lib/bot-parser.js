@@ -197,7 +197,7 @@ export function parseTargetOddsFromText(text = '') {
     .replace(/\b\d+\s*(?:games?|legs?|matches?|picks?|cards?|corners?|goals?|shots?)\b/g, ' ')
     .replace(/\b(?:1st|2nd|first|second)\s+half\b/g, ' ')
     .replace(/\b[12]h\b/g, ' ')
-    .replace(/\b[12]up\b/g, ' ')
+    .replace(/\b(?:[123]\s*-?\s*up|to\s+up|two\s+up)\b/g, ' ')
     .replace(/\b1\s*[*×x]\s*2\b/g, ' ')
     .replace(/\b(?:1x|x2|12)\b/g, ' ')
     .replace(/[+-]\d+(?:\.\d+)?/g, ' ')
@@ -236,7 +236,7 @@ const EXCLUSION_RULES = [
   { pattern: /\b(?:1x2|straight\s+wins?|match\s+results?)\b/i, markets: ['match_result'], groups: [] },
   { pattern: /\b(?:over\/?under|overs?|unders?|goals?)\b/i, markets: ['goals'], groups: [] },
   { pattern: /\b(?:dnb|draw\s+no\s+bet)\b/i, markets: ['dnb'], groups: [] },
-  { pattern: /\b(?:1up|2up|early\s+payout)\b/i, markets: ['early_payout'], groups: [] },
+  { pattern: /\b(?:1up|2up|3up|to\s+up|draw\s*save|never\s+down|early\s+payout)\b/i, markets: ['early_payout'], groups: [] },
   { pattern: /\b(?:combos?|combinations?)\b/i, markets: ['combos'], groups: [] },
   { pattern: /\b(?:clean\s+sheets?)\b/i, markets: ['clean_sheet'], groups: [] },
   { pattern: /\b(?:team\s+goals?|team\s+totals?)\b/i, markets: ['team_goals'], groups: [] },
@@ -292,8 +292,18 @@ export function extractRequestedMarkets(text = '') {
 
   const isBothTeamsCard = BOTH_TEAMS_CARD_RE.test(normalized)
   const isCards = isBothTeamsCard || /\b(card|cards|booking|bookings|yellow\s+card|red\s+card)\b/.test(normalized)
-  const isHalfContext = /\b(1st\s+half|first\s+half|2nd\s+half|second\s+half|half\s*time|halftime|1h|2h|halves)\b/.test(normalized)
-  const isTeamGoalContext = /\b(team\s+goals?|team\s+totals?|team\s+(?:overs?|unders?)|individual\s+(?:overs?|unders?|totals?)|home\s+team\s+(?:goals?|overs?|unders?)|away\s+team\s+(?:goals?|overs?|unders?)|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
+  const isHighestScoringHalf = /\bhighest\s+scoring\s+half\b/.test(normalized)
+  const isGoalBothHalves = /\bgoals?\s+in\s+both\s+halves\b/.test(normalized)
+  const isBttsBothHalves = /\b(btts|gg|both\s+teams?\s+to\s+score)\s+in\s+both\s+halves\b/.test(normalized)
+  const isNoDrawBtts = /\bno\s+draw\s*(?:&|and)\s*(?:btts|gg)\b/.test(normalized)
+  const isAnyTeamOver15 = /\bany\s+team\s+(?:over\s*1\.?5|to\s+score\s+2\+|2\+\s+goals?)\b/.test(normalized)
+  const isGoalsInARow = /\b(?:2\+|3\+|[23])\s+goals?\s+in\s+a\s+row\b|\bgoals?\s+in\s+a\s+row\b/.test(normalized)
+  const isPenaltyAwarded = /\bpenalty\s+(?:awarded|to\s+be\s+awarded|in\s+(?:the\s+)?match)\b/.test(normalized)
+  const isGoalkeeperSave = /\b(?:goalkeeper|keeper)\s+saves?\b/.test(normalized)
+  const isEarlyPayoutContext =
+    /\b(?:any\s+team\s+(?:[123]\s*-?\s*up|to\s+up|two\s+up|leads?\s+by\s+[123])|home\s+(?:team\s+)?[123]\s*-?\s*up|away\s+(?:team\s+)?[123]\s*-?\s*up|1\s*-?\s*up|2\s*-?\s*up|3\s*-?\s*up|draw\s*save|never\s+down|early\s+payout|early\s*goals?)\b/.test(normalized)
+  const isHalfContext = !isGoalBothHalves && !isBttsBothHalves && (isHighestScoringHalf || /\b(1st\s+half|first\s+half|2nd\s+half|second\s+half|half\s*time|halftime|1h|2h|halves)\b/.test(normalized))
+  const isTeamGoalContext = !isAnyTeamOver15 && /\b(team\s+goals?|team\s+totals?|team\s+(?:overs?|unders?)|individual\s+(?:overs?|unders?|totals?)|home\s+team\s+(?:goals?|overs?|unders?)|away\s+team\s+(?:goals?|overs?|unders?)|home\s+(?:over|under)\s+\d|away\s+(?:over|under)\s+\d)\b/.test(normalized)
   const isCornerContext = normalized.includes('corner')
   const isShotContext = /\b(shot|shots|sot|shots\s+on\s+target)\b/.test(normalized)
   const isOrComboContext =
@@ -301,21 +311,22 @@ export function extractRequestedMarkets(text = '') {
     /\bany\s+(?:team\s+)?clean\s+sheet\b/.test(normalized)
   const isComboContext =
     isOrComboContext ||
+    isNoDrawBtts ||
     /\b(combo|combos|1x2\s*&\s*|dc\s*&\s*|double\s+chance\s*&\s*|win\s*&\s*over|win\s*&\s*gg|btts\s*&\s*over|gg\s*&\s*over|and\s+over\s+\d|clean\s+sheet|win\s+to\s+nil)\b/.test(normalized)
 
   if (isCards) {
     addMarket('cards')
-    strictMarketIds.push('136', '137', '138')
+    strictMarketIds.push('136', '137', '138', '800063', '800064', '800065', '900304', '900305', '900306', '900307')
     if (isBothTeamsCard) {
       exactMarketPhrase = 'Both Teams to Receive a Card'
     }
   }
 
   const strippedForGameTotals = normalized
-    .replace(/\b(?:individual|team|home\s+team|away\s+team)\s+(?:overs?|unders?|totals?|goals?)\b/g, ' ')
+    .replace(/\b(?:individual|team|home\s+team|away\s+team|any\s+team)\s+(?:overs?|unders?|totals?|goals?)\b/g, ' ')
     .replace(/\b(?:home|away)\s+(?:over|under)\s+\d+(?:\.\d+)?\b/g, ' ')
 
-  if (!isHalfContext && !isCornerContext && !isCards && !isShotContext && !isComboContext) {
+  if (!isHalfContext && !isCornerContext && !isCards && !isShotContext && !isComboContext && !isAnyTeamOver15 && !isGoalsInARow && !isEarlyPayoutContext && !isGoalBothHalves && !isBttsBothHalves) {
     if (!isTeamGoalContext && (normalized.includes('over 1.5') || /\bo1\.?5\b/.test(normalized))) {
       addMarket('goals')
       if (!exactMarketPhrase) exactMarketPhrase = 'Over 1.5'
@@ -344,7 +355,10 @@ export function extractRequestedMarkets(text = '') {
 
   if (isHalfContext && !isCornerContext) {
     addMarket('halves')
-    if (normalized.includes('1h 1x2') || normalized.includes('1st half 1x2') || normalized.includes('first half 1x2')) {
+    if (isHighestScoringHalf) {
+      strictMarketIds.push('52', '53', '54')
+      exactMarketPhrase = 'Highest Scoring Half'
+    } else if (normalized.includes('1h 1x2') || normalized.includes('1st half 1x2') || normalized.includes('first half 1x2')) {
       strictMarketIds.push('60')
     } else if (normalized.includes('2h 1x2') || normalized.includes('2nd half 1x2') || normalized.includes('second half 1x2')) {
       strictMarketIds.push('83')
@@ -353,45 +367,81 @@ export function extractRequestedMarkets(text = '') {
     } else if (/\b(2nd\s+half|second\s+half|2h)\b/.test(normalized) && /\b(over|under)\b/.test(normalized)) {
       strictMarketIds.push('90')
     } else {
-      strictMarketIds.push('60', '63', '68', '75', '83', '85', '90')
+      strictMarketIds.push('52', '60', '63', '68', '75', '83', '85', '90')
     }
   }
-  if (!isComboContext && (normalized.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away|away or draw|home or away)\b/.test(normalized))) {
+  const dcCheckText = normalized.replace(/\b\d+(?:\.\d+)?\s*(?:odds?|x|games?|legs?|matches?|picks?)\b/g, ' ')
+  if (!isComboContext && !isEarlyPayoutContext && (dcCheckText.includes('double chance') || /\b(1x|x2|12|dc|home or draw|draw or away|away or draw|home or away)\b/.test(dcCheckText))) {
     addMarket('double_chance')
     strictMarketIds.push('10')
-    if (/\b(home or away|12)\b/.test(normalized)) {
+    if (/\b(home or away|12)\b/.test(dcCheckText)) {
       exactMarketPhrase = 'Home or Away'
-    } else if (/\b(home or draw|1x)\b/.test(normalized)) {
+    } else if (/\b(home or draw|1x)\b/.test(dcCheckText)) {
       exactMarketPhrase = 'Home or Draw'
-    } else if (/\b(draw or away|away or draw|x2)\b/.test(normalized)) {
+    } else if (/\b(draw or away|away or draw|x2)\b/.test(dcCheckText)) {
       exactMarketPhrase = 'Draw or Away'
     }
   }
   if (
     !isComboContext &&
+    !isEarlyPayoutContext &&
     ((normalized.includes('1x2') && !normalized.includes('1h 1x2') && !normalized.includes('2h 1x2') && !normalized.includes('1up') && !normalized.includes('2up')) ||
     /\b(straight win|home win|away win|match result|full time result|win only|direct win|moneyline|\bml\b|winners?)\b/.test(normalized))
   ) {
     addMarket('match_result')
     strictMarketIds.push('1', '219', '406')
   }
-  if (normalized.includes('1up') || normalized.includes('2up') || normalized.includes('1-up') || normalized.includes('2-up') || normalized.includes('early payout')) {
+  if (isEarlyPayoutContext) {
     addMarket('early_payout')
-    if (normalized.includes('1up') || normalized.includes('1-up')) strictMarketIds.push('60200')
-    else if (normalized.includes('2up') || normalized.includes('2-up')) strictMarketIds.push('60100')
-    else strictMarketIds.push('60100', '60200', '60110')
+    if (/\bany\s+team\s+(?:2\s*-?\s*up|to\s+up|two\s+up|leads?\s+by\s+2)\b/.test(normalized)) {
+      strictMarketIds.push('60301')
+      exactMarketPhrase = 'Any Team 2UP'
+    } else if (/\bany\s+team\s+(?:1\s*-?\s*up|leads?\s+by\s+1)\b/.test(normalized)) {
+      strictMarketIds.push('60300')
+      exactMarketPhrase = 'Any Team 1UP'
+    } else if (/\bany\s+team\s+(?:3\s*-?\s*up|leads?\s+by\s+3)\b/.test(normalized)) {
+      strictMarketIds.push('60302')
+      exactMarketPhrase = 'Any Team 3UP'
+    } else if (/\bhome\s+(?:team\s+)?(?:2\s*-?\s*up|to\s+up)\b/.test(normalized)) {
+      strictMarketIds.push('60304', '60100')
+    } else if (/\baway\s+(?:team\s+)?(?:2\s*-?\s*up|to\s+up)\b/.test(normalized)) {
+      strictMarketIds.push('60307', '60100')
+    } else if (/\bdraw\s*save\b/.test(normalized)) {
+      strictMarketIds.push('60101')
+      exactMarketPhrase = 'DrawSave'
+    } else if (/\bnever\s+down\b/.test(normalized)) {
+      strictMarketIds.push('60210')
+      exactMarketPhrase = 'Never Down'
+    } else if (/\bearly\s*goals?\b/.test(normalized)) {
+      strictMarketIds.push('60180', '60181', '60182')
+    } else if (/\b(?:dc|double\s+chance)\s*1\s*-?\s*up\b/.test(normalized)) {
+      strictMarketIds.push('60110')
+    } else if (/\b1\s*-?\s*up\b/.test(normalized)) {
+      strictMarketIds.push('60200', '60110', '60300', '60303', '60306')
+    } else if (/\b(?:2\s*-?\s*up|to\s+up|two\s+up)\b/.test(normalized)) {
+      strictMarketIds.push('60100', '60301', '60304', '60307')
+    } else if (/\b3\s*-?\s*up\b/.test(normalized)) {
+      strictMarketIds.push('60302', '60305', '60308')
+    } else {
+      strictMarketIds.push('60100', '60101', '60110', '60200', '60210', '60301', '60304', '60307')
+    }
   }
   if (isCornerContext) {
     addMarket('corners')
     if (/\b(1st half|first half|1h)\b/.test(normalized)) {
       strictMarketIds.push('177', '900302', '900303')
+    } else if (/\bcorners?\s*1x2\b/.test(normalized)) {
+      strictMarketIds.push('162')
+    } else if (/\bcorner\s+handicap\b/.test(normalized)) {
+      strictMarketIds.push('165')
     } else {
-      strictMarketIds.push('166', '177', '900300', '900301', '900302', '900303')
+      strictMarketIds.push('162', '165', '166', '177', '900300', '900301', '900302', '900303')
     }
   }
   if (
     !isBothTeamsCard &&
     !isComboContext &&
+    !isBttsBothHalves &&
     /\b(btts|gg|ng|both\s+teams?\s+to\s+score|goal\s*goal)\b/.test(normalized)
   ) {
     addMarket('btts')
@@ -401,7 +451,7 @@ export function extractRequestedMarkets(text = '') {
     addMarket('dnb')
     strictMarketIds.push('11')
   }
-  if (/\b(handicaps?|asian\s+handicaps?|hcp|spreads?)\b/.test(normalized)) {
+  if (!isCornerContext && /\b(handicaps?|asian\s+handicaps?|hcp|spreads?)\b/.test(normalized)) {
     addMarket('handicap')
     strictMarketIds.push('14', '16', '223')
   }
@@ -411,7 +461,10 @@ export function extractRequestedMarkets(text = '') {
   }
   if (isComboContext) {
     addMarket('combos')
-    if (isOrComboContext) {
+    if (isNoDrawBtts) {
+      strictMarketIds.push('900041')
+      exactMarketPhrase = 'No Draw & BTTS'
+    } else if (isOrComboContext) {
       if (normalized.includes('clean sheet')) {
         if (/\bhome\b/.test(normalized) && !/\bdraw\b|\baway\b/.test(normalized)) strictMarketIds.push('863')
         else if (/\bdraw\b/.test(normalized) && !/\bhome\b|\baway\b/.test(normalized)) strictMarketIds.push('864')
@@ -438,15 +491,40 @@ export function extractRequestedMarkets(text = '') {
     } else if (normalized.includes('clean sheet')) {
       strictMarketIds.push('31', '32', '863', '864', '865')
     } else if (normalized.includes('win to nil')) {
-      strictMarketIds.push('33', '34')
+      strictMarketIds.push('33', '34', '900036', '900037', '900038', '900052')
     }
   }
   if (isTeamGoalContext) {
     addMarket('team_goals')
     strictMarketIds.push('19', '20', '69', '70', '91', '92', '227', '228')
   }
-  if (!isComboContext && /\b(specials?|goal\s+streak|in\s+a\s+row|correct\s+score|winning\s+margin|multigoals?|odd\/?even|both\s+halves|ht\/?ft)\b/.test(normalized)) {
+  if (isAnyTeamOver15) {
     addMarket('specials')
+    strictMarketIds.push('60045')
+    exactMarketPhrase = 'Any Team Over 1.5'
+  } else if (isGoalsInARow) {
+    addMarket('specials')
+    strictMarketIds.push('60010', '60011', '60012', '60020', '60021', '60022')
+    exactMarketPhrase = 'Goals in a Row'
+  } else if (isGoalBothHalves) {
+    addMarket('specials')
+    strictMarketIds.push('900984')
+    exactMarketPhrase = 'Goal in Both Halves'
+  } else if (isBttsBothHalves) {
+    addMarket('specials')
+    strictMarketIds.push('900027')
+    exactMarketPhrase = 'BTTS in Both Halves'
+  } else if (isPenaltyAwarded) {
+    addMarket('specials')
+    strictMarketIds.push('900987')
+    exactMarketPhrase = 'Penalty Awarded'
+  } else if (isGoalkeeperSave) {
+    addMarket('specials')
+    strictMarketIds.push('800829')
+    exactMarketPhrase = 'Goalkeeper Save'
+  } else if (!isComboContext && /\b(specials?|goal\s+streak|in\s+a\s+row|correct\s+score|winning\s+margin|multigoals?|odd\/?even|both\s+halves|ht\/?ft)\b/.test(normalized)) {
+    addMarket('specials')
+    if (/\bwinning\s+margin\b/.test(normalized)) strictMarketIds.push('15')
   }
 
   const openEndedMixed = /\b(etc|options|market options|mixed|variety|others|or more|and more|any safe|combine)\b/.test(normalized)

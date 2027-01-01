@@ -211,6 +211,8 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   const earlyOver1_5 = 1 - Math.exp(-earlyIntensity) * (1 + earlyIntensity)
   const anyLead1Goal = Math.min(0.96, 1 - pG0 * 0.90)
   const anyLead2Goals = Math.min(0.92, homeWinBy2Plus + awayWinBy2Plus + 0.05)
+  const anyLead3Goals = Math.min(0.75, Math.max(0.02, (homeWinBy2Plus + awayWinBy2Plus) * 0.48))
+  const noDrawAndBtts = Math.min(0.85, Math.max(0, homeAndGG + awayAndGG))
 
   // First goal probabilities
   const lambdaTotal = lh + la || 1
@@ -243,6 +245,9 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   let dc1XAnd1HGG = 0, dcX2And1HGG = 0, dc1XAnd2HGG = 0, dcX2And2HGG = 0
   let winEitherHalfHome = 0, winEitherHalfAway = 0
   let goalInBothHalves = 0, homeScoreBothHalves = 0, awayScoreBothHalves = 0, bothHalvesOver1_5 = 0
+  let anyTeamOver1_5 = 0, bttsBothHalves = 0
+  let highestScoringHalf1H = 0, highestScoringHalf2H = 0, highestScoringHalfEq = 0
+  let fhHomeWinToNil = 0, fhAwayWinToNil = 0, shHomeWinToNil = 0, shAwayWinToNil = 0
 
   for (let h1 = 0; h1 <= maxH; h1++) {
     const ph1 = pH1Arr[h1]
@@ -253,6 +258,7 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
       const fhHWin = h1 > a1
       const fhD = h1 === a1
       const fhAWin = a1 > h1
+
       for (let h2 = 0; h2 <= maxH; h2++) {
         const ph2 = pH2Arr[h2]
         const h = h1 + h2
@@ -280,6 +286,8 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
           if (h1 > 0) fhHomeOver0_5 += p
           if (a1 > 0) fhAwayOver0_5 += p
           if (h1 >= 2) fhHomeO15 += p
+          if (fhHWin && a1 === 0) fhHomeWinToNil += p
+          if (fhAWin && h1 === 0) fhAwayWinToNil += p
           if (fhHWin && t1 >= 2) fhHomeAndO15 += p
           if (fhAWin && t1 >= 2) fhAwayAndO15 += p
           if (h1 >= a1) { if (t1 >= 2) fhDC1XAndO15 += p; else fhDC1XAndU15 += p }
@@ -297,6 +305,8 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
           if (is2HGG) shGG += p
           if (h2 > 0) shHomeOver0_5 += p
           if (a2 > 0) shAwayOver0_5 += p
+          if (shHWin && a2 === 0) shHomeWinToNil += p
+          if (shAWin && h2 === 0) shAwayWinToNil += p
           if (shHWin && t2 >= 2) shHomeAndO15 += p
           if (shAWin && t2 >= 2) shAwayAndO15 += p
           if (h2 >= a2) { if (t2 >= 2) shDC1XAndO15 += p; else shDC1XAndU15 += p }
@@ -327,6 +337,11 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
           if (h1 >= 1 && h2 >= 1) homeScoreBothHalves += p
           if (a1 >= 1 && a2 >= 1) awayScoreBothHalves += p
           if (t1 >= 2 && t2 >= 2) bothHalvesOver1_5 += p
+          if (h >= 2 || a >= 2) anyTeamOver1_5 += p
+          if (is1HGG && is2HGG) bttsBothHalves += p
+          if (t1 > t2) highestScoringHalf1H += p
+          else if (t2 > t1) highestScoringHalf2H += p
+          else highestScoringHalfEq += p
         }
       }
     }
@@ -348,6 +363,9 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   dc1XAnd1HGG /= jm; dcX2And1HGG /= jm; dc1XAnd2HGG /= jm; dcX2And2HGG /= jm
   winEitherHalfHome /= jm; winEitherHalfAway /= jm
   goalInBothHalves /= jm; homeScoreBothHalves /= jm; awayScoreBothHalves /= jm; bothHalvesOver1_5 /= jm
+  anyTeamOver1_5 /= jm; bttsBothHalves /= jm
+  highestScoringHalf1H /= jm; highestScoringHalf2H /= jm; highestScoringHalfEq /= jm
+  fhHomeWinToNil /= jm; fhAwayWinToNil /= jm; shHomeWinToNil /= jm; shAwayWinToNil /= jm
 
   const fhOver0_5 = Math.max(0, 1 - fh0)
   const fhOver1_5 = Math.max(0, 1 - (fh0 + fh1))
@@ -364,6 +382,8 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
   const twoUpBoostA = la >= 1.35 ? 0.050 : 0.030
   const twoUpHome = Math.min(0.95, homeWin + twoUpBoostH * (1 - homeWin))
   const twoUpAway = Math.min(0.92, awayWin + twoUpBoostA * (1 - awayWin))
+  const homeLead2Goals = Math.min(0.90, homeWinBy2Plus + 0.03)
+  const awayLead2Goals = Math.min(0.88, awayWinBy2Plus + 0.03)
 
   return {
     homeWin,
@@ -386,6 +406,8 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     oneUpAway,
     twoUpHome,
     twoUpAway,
+    homeLead2Goals,
+    awayLead2Goals,
     neverDownHome,
     neverDownAway,
     dc1X: Math.min(0.97, homeWin + draw),
@@ -409,10 +431,21 @@ export function computeDixonColesProbs(lambdaHome, lambdaAway) {
     awayOver1_5,
     awayOver2_5,
     awayOver3_5,
+    anyTeamOver1_5,
     bttsYes,
     btts2Plus,
+    bttsBothHalves,
+    noDrawAndBtts,
+    highestScoringHalf1H,
+    highestScoringHalf2H,
+    highestScoringHalfEq,
+    fhHomeWinToNil,
+    fhAwayWinToNil,
+    shHomeWinToNil,
+    shAwayWinToNil,
     anyLead1Goal,
     anyLead2Goals,
+    anyLead3Goals,
     firstGoalHome,
     firstGoalAway,
     dnbHome: (homeWin + awayWin) > 0 ? homeWin / (homeWin + awayWin) : 0.5,

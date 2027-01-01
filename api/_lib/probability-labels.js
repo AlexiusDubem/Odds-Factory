@@ -21,16 +21,19 @@ const UNMODELLED_FAMILIES = new Set([
 ])
 
 const UNMODELLED_MARKET_IDS = new Set([
-  '14', '16',
+  '14', '15', '16',
   '19', '20', '69', '70', '91', '92',
-  '31', '32', '33', '34', '35', '36', '37', '47', '50', '51', '56', '57', '58', '78', '79',
+  '31', '32', '33', '34', '35', '36', '37', '47', '50', '51', '52', '53', '54', '56', '57', '58', '78', '79',
   '60', '63', '75', '76', '77', '83', '85', '90', '95', '96', '97',
-  '136', '137', '138',
-  '166', '177', '900300', '900301', '900302', '900303',
+  '136', '137', '138', '800063', '800064', '800065', '900304', '900305', '900306', '900307',
+  '162', '165', '166', '177', '900300', '900301', '900302', '900303',
   '540', '541', '542', '543', '544', '545', '546', '547', '548', '549', '550', '552', '553',
-  '854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '800833', '1179', '900042', '900043', '900984',
-  '60000', '60100', '60110', '60180', '60200', '60210', '60300', '60301', '60303', '60304', '60306', '60307',
-  '900393', '900394', '900546', '900547', '900552', '900553',
+  '854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '800833', '1179',
+  '900027', '900036', '900037', '900038', '900041', '900042', '900043', '900052', '900984', '900987',
+  '60000', '60010', '60011', '60012', '60020', '60021', '60022', '60045',
+  '60100', '60101', '60110', '60180', '60181', '60182', '60200', '60210',
+  '60300', '60301', '60302', '60303', '60304', '60305', '60306', '60307', '60308',
+  '800829', '900393', '900394', '900546', '900547', '900552', '900553',
 ])
 
 export function isUnmodelledMarket(pick = {}) {
@@ -41,7 +44,7 @@ export function isUnmodelledMarket(pick = {}) {
   const mId = String(pick?.marketId ?? '').trim()
   if (mId && UNMODELLED_MARKET_IDS.has(mId)) return true
   const txt = `${pick?.marketName || ''} ${pick?.market || ''}`.toLowerCase()
-  return /\b(corner|corners|card|cards|booking|bookings|shot|shots|sot|multigoal|streak|1up|2up|handicap|asian\s+handicap|team\s+goals?|win\s+to\s+nil|clean\s+sheet)\b/.test(txt)
+  return /\b(corner|corners|card|cards|booking|bookings|shot|shots|sot|multigoal|streak|1up|2up|3up|drawsave|draw\s*save|never\s*down|early\s*goals?|in\s+a\s+row|any\s+team\s+over|highest\s+scoring\s+half|winning\s+margin|penalty|goalkeeper\s+save|handicap|asian\s+handicap|team\s+goals?|win\s+to\s+nil|clean\s+sheet)\b/.test(txt)
 }
 
 export function getPickRatingSource(pick = {}) {

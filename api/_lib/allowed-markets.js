@@ -20,10 +20,11 @@ export const CORE_SPORTYBET_MARKET_IDS = [1, 10, 18, 60, 166, 60100, 60200]
 export const EXPANDED_SCAN_MARKET_IDS = [29, 11, 14, 16, 68, 75, 177, 136, 35, 36, 37]
 
 export const COMBO_SPECIAL_SCAN_MARKET_IDS = [
-  19, 20, 31, 32, 63, 83, 90, 546,
+  19, 20, 31, 32, 52, 63, 83, 90, 162, 546,
   854, 855, 856, 857, 858, 859,
   860, 861, 862, 863, 864, 865,
-  800833,
+  60010, 60045, 60101, 60110, 60301, 60304, 60307,
+  800063, 800833, 900041, 900984,
 ]
 
 export const OR_COMBO_MARKET_IDS = [
@@ -36,11 +37,15 @@ export const ALLOWED_SPORTYBET_MARKET_IDS = [
   ...CORE_SPORTYBET_MARKET_IDS,
   ...EXPANDED_SCAN_MARKET_IDS,
   ...COMBO_SPECIAL_SCAN_MARKET_IDS,
-  30, 33, 34, 50, 51, 56, 57, 58, 76, 77, 78, 79, 85, 91, 92, 95, 96, 97,
-  137, 540, 541, 542, 543, 544, 545, 547, 548, 549, 550, 552, 553, 1179,
-  60000, 60300, 60301, 60303, 60304, 60306, 60307,
-  900042, 900043, 900300, 900301, 900302, 900303,
-  900393, 900394, 900546, 900547, 900552, 900553, 900984,
+  15, 30, 33, 34, 50, 51, 53, 54, 56, 57, 58, 76, 77, 78, 79, 85, 91, 92, 95, 96, 97,
+  137, 165, 540, 541, 542, 543, 544, 545, 547, 548, 549, 550, 552, 553, 1179,
+  60000, 60011, 60012, 60020, 60021, 60022,
+  60180, 60181, 60182, 60210,
+  60300, 60302, 60303, 60305, 60306, 60308,
+  800064, 800065, 800829,
+  900027, 900036, 900037, 900038, 900042, 900043, 900052,
+  900300, 900301, 900302, 900303, 900304, 900305, 900306, 900307,
+  900393, 900394, 900546, 900547, 900552, 900553, 900987,
 ]
 
 export const ALLOWED_SPORTYBET_MARKET_ID_SET = new Set(
@@ -53,8 +58,8 @@ export const ALLOWED_MARKET_FAMILY_LABELS = {
     desc: 'Full-Time Match Result (Home / Draw / Away)',
   },
   early_payout: {
-    label: '1X2 1UP & 2UP',
-    desc: '1X2 Early Payout when a team leads by 1 or 2 goals',
+    label: '1UP / 2UP / Early Payout',
+    desc: 'Any/Home/Away 1UP, 2UP & 3UP, 1X2 1UP/2UP, DrawSave, Never Down, DC 1UP & EarlyGoals',
   },
   double_chance: {
     label: 'Double Chance',
@@ -78,11 +83,11 @@ export const ALLOWED_MARKET_FAMILY_LABELS = {
   },
   corners: {
     label: 'Corners',
-    desc: 'Full-Match, 1st Half & Team Corners',
+    desc: 'Full-Match, 1st Half, Corners 1X2, Corner Handicap & Team Corners',
   },
   halves: {
     label: '1H / 2H',
-    desc: '1st Half & 2nd Half Markets',
+    desc: '1st Half, 2nd Half, Highest Scoring Half & Half Win to Nil',
   },
   team_goals: {
     label: 'Team Goals',
@@ -90,7 +95,7 @@ export const ALLOWED_MARKET_FAMILY_LABELS = {
   },
   cards: {
     label: 'Bookings / Cards',
-    desc: 'Total Yellow/Red Cards & Bookings',
+    desc: 'Match/Half Cards, Total Bookings & Team Cards',
   },
   shots: {
     label: 'Shots & SOT',
@@ -98,11 +103,11 @@ export const ALLOWED_MARKET_FAMILY_LABELS = {
   },
   combos: {
     label: 'Combos',
-    desc: '1X2 + Over/Under, 1X2 + GG, OR-Combos (Home/Draw/Away or GG/O2.5/Any Clean Sheet), DC Combos & Clean Sheets',
+    desc: '1X2 + Over/Under, 1X2 + GG, No Draw & BTTS, OR-Combos (Home/Draw/Away or GG/O2.5/Any Clean Sheet), DC Combos & Clean Sheets',
   },
   specials: {
     label: 'Specials',
-    desc: 'Goal Streaks, Winning Margin, Multigoals & Custom Props',
+    desc: 'Any Team Over 1.5, 2+/3+ Goals in a Row, Goal in Both Halves, Winning Margin, Penalty Awarded & Goalkeeper Saves',
   },
 }
 

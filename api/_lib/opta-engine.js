@@ -1843,20 +1843,46 @@ export function evaluateMarketWithOpta(opta, marketId, marketDesc, outcomeDesc, 
     else if (oLower.includes('home (1:0)')) optaProb = p.dc1X
     else if (oLower.includes('away (1:0)')) optaProb = p.awayWinBy2Plus
   }
-  // 12. Match Specials (60210 Never Down, 60180 Early Goals, 60000 GG 2+, 60300/60301 Any Team Lead 1/2, 56/57 Score Both Halves, 58 Both Halves O1.5, 8 1st Goal, 31/32 Clean Sheet)
+  // 12. Match Specials (60210 Never Down, 60110 DC 1UP, 60180-60182 Early Goals, 60000 GG 2+, 60045 Any Team Over 1.5, 52 Highest Scoring Half, 56/57 Score Both Halves, 58 Both Halves O1.5, 900984 Goal Both Halves, 900027 BTTS Both Halves, 900041 No Draw & BTTS, 900036-900052 Half Win to Nil)
+  // Note: In-match path specials (60300-60308 Any/Team 1UP/2UP/3UP, 60101 DrawSave, 60010-60022 Goals in a Row) intentionally stay market-based (optaProb=null) so FT margins never misprice in-play lead odds.
   else if (mId === '60210') {
     if (oLower === 'home' || oLower === '1') optaProb = p.neverDownHome
     else if (oLower === 'away' || oLower === '2') optaProb = p.neverDownAway
     else if (oLower === 'draw' || oLower === 'x') optaProb = p.draw
-  } else if (mId === '60180') {
+  } else if (mId === '60110') {
+    if (oLower.includes('home/draw') || oLower.includes('1x')) optaProb = p.dc1X_1Up
+    else if (oLower.includes('draw/away') || oLower.includes('x2')) optaProb = p.dcX2_1Up
+    else if (oLower.includes('home/away') || oLower.includes('12')) optaProb = Math.min(0.97, p.dc12 + 0.04)
+  } else if (mId === '60180' || mId === '60181' || mId === '60182') {
     if (spec.includes('0.5') || oLower.includes('0.5')) optaProb = p.earlyOver0_5
     else if (spec.includes('1.5') || oLower.includes('1.5')) optaProb = p.earlyOver1_5
-  } else if (mId === '60000' && oLower === 'yes') {
-    optaProb = p.btts2Plus
-  } else if (mId === '60300' && oLower === 'yes') {
-    optaProb = p.anyLead1Goal
-  } else if (mId === '60301' && oLower === 'yes') {
-    optaProb = p.anyLead2Goals
+  } else if (mId === '60000') {
+    if (oLower === 'yes') optaProb = p.btts2Plus
+    else if (oLower === 'no') optaProb = 1 - p.btts2Plus
+  } else if (mId === '60045') {
+    if (oLower === 'yes') optaProb = p.anyTeamOver1_5
+    else if (oLower === 'no') optaProb = 1 - p.anyTeamOver1_5
+  } else if (mId === '52') {
+    if (oLower.includes('1st') || oLower.includes('first')) optaProb = p.highestScoringHalf1H
+    else if (oLower.includes('2nd') || oLower.includes('second')) optaProb = p.highestScoringHalf2H
+    else if (oLower.includes('equal') || oLower.includes('draw') || oLower.includes('same')) optaProb = p.highestScoringHalfEq
+  } else if (mId === '900984') {
+    if (oLower === 'yes') optaProb = p.goalInBothHalves
+    else if (oLower === 'no') optaProb = 1 - p.goalInBothHalves
+  } else if (mId === '900027') {
+    if (oLower === 'yes') optaProb = p.bttsBothHalves
+    else if (oLower === 'no') optaProb = 1 - p.bttsBothHalves
+  } else if (mId === '900041') {
+    if (oLower === 'yes') optaProb = p.noDrawAndBtts
+    else if (oLower === 'no') optaProb = 1 - p.noDrawAndBtts
+  } else if (mId === '900036') {
+    optaProb = oLower === 'no' ? 1 - p.fhHomeWinToNil : p.fhHomeWinToNil
+  } else if (mId === '900037') {
+    optaProb = oLower === 'no' ? 1 - p.fhAwayWinToNil : p.fhAwayWinToNil
+  } else if (mId === '900038') {
+    optaProb = oLower === 'no' ? 1 - p.shHomeWinToNil : p.shHomeWinToNil
+  } else if (mId === '900052') {
+    optaProb = oLower === 'no' ? 1 - p.shAwayWinToNil : p.shAwayWinToNil
   } else if (mId === '56' && oLower === 'yes') {
     optaProb = p.homeScoreBothHalves
   } else if (mId === '57' && oLower === 'yes') {
@@ -2583,16 +2609,19 @@ export const EXPANDED_SPORTYBET_MARKET_IDS = [...ALLOWED_SPORTYBET_MARKET_IDS]
 export function getSportyMarketFamily(marketId, desc = '') {
   const idNum = parseInt(marketId, 10)
   const d = String(desc || '').toLowerCase()
-  if (idNum === 60200 || idNum === 60100) return 'early_payout'
+  if (
+    [60100, 60101, 60110, 60180, 60181, 60182, 60200, 60210, 60300, 60301, 60302, 60303, 60304, 60305, 60306, 60307, 60308].includes(idNum) ||
+    /\b(?:1up|2up|3up|drawsave|never down|earlygoals)\b/.test(d)
+  ) return 'early_payout'
   if (idNum === 1) return 'match_result'
   if (idNum === 10) return 'double_chance'
   if (idNum === 18) return 'goals'
   if (idNum === 29 || idNum === 30) return 'btts'
   if (idNum === 11) return 'dnb'
+  if (idNum === 162 || idNum === 165 || idNum === 166 || idNum === 177 || idNum === 900300 || idNum === 900301 || idNum === 900302 || idNum === 900303 || d.includes('corner')) return 'corners'
   if (idNum === 14 || idNum === 16 || d.includes('handicap')) return 'handicap'
-  if (idNum === 166 || idNum === 177 || idNum === 900300 || idNum === 900301 || idNum === 900302 || idNum === 900303 || d.includes('corner')) return 'corners'
   if (
-    [31, 32, 33, 34, 35, 36, 37, 50, 51, 56, 57, 58, 78, 79, 540, 541, 542, 543, 544, 545, 546, 547, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865, 1179, 800833, 900042, 900043].includes(idNum) ||
+    [31, 32, 33, 34, 35, 36, 37, 50, 51, 56, 57, 58, 78, 79, 540, 541, 542, 543, 544, 545, 546, 547, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865, 1179, 800833, 900041, 900042, 900043].includes(idNum) ||
     d.includes('&') ||
     d.includes('clean sheet') ||
     /\b(home|draw|away|gg|btts)\b.*\bor\b.*\b(gg|btts|over|under|clean sheet)\b/.test(d)
@@ -2602,9 +2631,9 @@ export function getSportyMarketFamily(marketId, desc = '') {
     }
     return 'combos'
   }
-  if (idNum === 60 || idNum === 63 || idNum === 68 || idNum === 69 || idNum === 70 || idNum === 75 || idNum === 76 || idNum === 77 || idNum === 83 || idNum === 85 || idNum === 90 || idNum === 95 || idNum === 96 || idNum === 97 || d.includes('1st half') || d.includes('2nd half')) return 'halves'
+  if ([52, 53, 54, 60, 63, 68, 69, 70, 75, 76, 77, 83, 85, 90, 95, 96, 97, 900036, 900037, 900038, 900052].includes(idNum) || d.includes('1st half') || d.includes('2nd half') || d.includes('highest scoring half')) return 'halves'
   if (idNum === 19 || idNum === 20 || idNum === 91 || idNum === 92) return 'team_goals'
-  if (idNum === 136 || idNum === 137 || d.includes('booking') || d.includes('card')) return 'cards'
+  if ([136, 137, 138, 800063, 800064, 800065, 900304, 900305, 900306, 900307].includes(idNum) || d.includes('booking') || d.includes('card')) return 'cards'
   if (idNum === 900393 || idNum === 900394 || idNum === 900546 || idNum === 900547 || idNum === 900552 || idNum === 900553 || d.includes('shot')) return 'shots'
   return 'specials'
 }
@@ -2615,10 +2644,10 @@ export function isExcludedTriviaMarket(_mDesc = '') {
 
 const YES_ONLY_SPECIAL_IDS = new Set([
   '29', '31', '32', '33', '34', '50', '51', '56', '57', '58',
-  '76', '77', '96', '97', '60000', '60300', '60301', '60303',
-  '60304', '60306', '60307',
+  '76', '77', '96', '97', '60000', '60010', '60011', '60012', '60020', '60021', '60022', '60045',
+  '60300', '60301', '60302', '60303', '60304', '60305', '60306', '60307', '60308',
   '854', '855', '856', '857', '858', '859',
-  '860', '861', '862', '863', '864', '865', '800833', '900984',
+  '860', '861', '862', '863', '864', '865', '800829', '800833', '900027', '900041', '900984', '900987',
 ])
 
 /**
@@ -2652,8 +2681,8 @@ export function scoreSportyOutcomeWithOpta(
   if (isFullTimeOver05 && (!allowOver05 || odds < 1.16)) {
     return null
   }
-  // In 1UP / 2UP, skip Draw as default pick
-  if ((mIdStr === '60100' || mIdStr === '60200') && (oLower === 'draw' || oLower === 'x' || oLower === 'none')) {
+  // In 1UP / 2UP / DrawSave, skip Draw as default pick
+  if ((mIdStr === '60100' || mIdStr === '60101' || mIdStr === '60200') && (oLower === 'draw' || oLower === 'x' || oLower === 'none')) {
     return null
   }
 
@@ -2697,6 +2726,11 @@ export function scoreSportyOutcomeWithOpta(
     badgeLabel = '2UP Early Payout'
     const team = oDesc === 'Home' || oIdStr === '1' ? home : away
     formattedPickLabel = `${team} Win (2UP)`
+  } else if (mIdStr === '60101') {
+    modelType = 'banker'
+    badgeLabel = '1X2 DrawSave'
+    const team = oDesc === 'Home' || oIdStr === '1' ? home : away
+    formattedPickLabel = `${team} (DrawSave)`
   } else if (mIdStr === '60110') {
     modelType = 'double_chance'
     badgeLabel = 'Double Chance 1UP'
@@ -2706,24 +2740,66 @@ export function scoreSportyOutcomeWithOpta(
     badgeLabel = 'Never Down Special'
     const team = oDesc === 'Home' || oIdStr === '1' ? home : away
     formattedPickLabel = `${team} Never Down`
-  } else if (mIdStr === '60180') {
+  } else if (mIdStr === '60180' || mIdStr === '60181' || mIdStr === '60182') {
     modelType = 'goals_lock'
     badgeLabel = 'Early Goals'
-    formattedPickLabel = `Early Goals ${oDesc}`
+    const prefix = mIdStr === '60181' ? `${home} ` : mIdStr === '60182' ? `${away} ` : ''
+    formattedPickLabel = `${prefix}Early Goals ${oDesc}`
   } else if (mIdStr === '60000') {
     modelType = 'btts'
     badgeLabel = 'GG 2+ Special'
     formattedPickLabel = oLower === 'no' ? 'Both Teams Score 2+ Goals (No)' : 'Both Teams Score 2+ Goals'
-  } else if (mIdStr === '60300' || mIdStr === '60301') {
-    modelType = 'banker'
-    badgeLabel = mIdStr === '60300' ? 'Lead 1 Goal Special' : 'Lead 2 Goals Special'
-    formattedPickLabel = mIdStr === '60300' ? 'Any Team Leads by 1+ Goal' : 'Any Team Leads by 2+ Goals'
-  } else if (mIdStr === '60303' || mIdStr === '60304' || mIdStr === '60306' || mIdStr === '60307') {
+  } else if (mIdStr === '60045') {
+    modelType = 'goals_lock'
+    badgeLabel = 'Any Team O1.5'
+    formattedPickLabel = oLower === 'no' ? 'Any Team Over 1.5 Goals (No)' : 'Any Team Over 1.5 Goals (Yes)'
+  } else if (['60010', '60011', '60012', '60020', '60021', '60022'].includes(mIdStr)) {
     modelType = 'value_play'
-    badgeLabel = 'Team Lead Special'
-    const team = mIdStr === '60303' || mIdStr === '60304' ? home : away
-    const margin = mIdStr === '60303' || mIdStr === '60306' ? '1+ Goal' : '2+ Goals'
-    formattedPickLabel = `${team} Leads by ${margin} Anytime`
+    badgeLabel = 'Goals in a Row'
+    const countLabel = ['60020', '60021', '60022'].includes(mIdStr) ? '3+' : '2+'
+    const who = mIdStr === '60011' || mIdStr === '60021' ? home : mIdStr === '60012' || mIdStr === '60022' ? away : 'Any Team'
+    formattedPickLabel = oLower === 'no' ? `${who} ${countLabel} Goals in a Row (No)` : `${who} ${countLabel} Goals in a Row (Yes)`
+  } else if (mIdStr === '60300' || mIdStr === '60301' || mIdStr === '60302') {
+    modelType = 'banker'
+    const upLabel = mIdStr === '60300' ? '1UP' : mIdStr === '60302' ? '3UP' : '2UP'
+    badgeLabel = `Any Team ${upLabel}`
+    formattedPickLabel = oLower === 'no' ? `Any Team ${upLabel} (No)` : `Any Team ${upLabel} (Yes)`
+  } else if (['60303', '60304', '60305', '60306', '60307', '60308'].includes(mIdStr)) {
+    modelType = 'value_play'
+    const team = ['60303', '60304', '60305'].includes(mIdStr) ? home : away
+    const upLabel = ['60303', '60306'].includes(mIdStr) ? '1UP' : ['60305', '60308'].includes(mIdStr) ? '3UP' : '2UP'
+    badgeLabel = `Team ${upLabel}`
+    formattedPickLabel = oLower === 'no' ? `${team} ${upLabel} (No)` : `${team} ${upLabel} (Yes)`
+  } else if (mIdStr === '52' || mIdStr === '53' || mIdStr === '54') {
+    modelType = 'value_play'
+    badgeLabel = 'Highest Scoring Half'
+    const prefix = mIdStr === '53' ? `${home} ` : mIdStr === '54' ? `${away} ` : ''
+    formattedPickLabel = `${prefix}Highest Scoring Half (${oDesc})`
+  } else if (mIdStr === '900984') {
+    modelType = 'goals_lock'
+    badgeLabel = 'Goal in Both Halves'
+    formattedPickLabel = oLower === 'no' ? 'Goal in Both Halves (No)' : 'Goal in Both Halves (Yes)'
+  } else if (mIdStr === '900027') {
+    modelType = 'btts'
+    badgeLabel = 'BTTS Both Halves'
+    formattedPickLabel = oLower === 'no' ? 'BTTS in Both Halves (No)' : 'BTTS in Both Halves (Yes)'
+  } else if (mIdStr === '900041') {
+    modelType = 'value_play'
+    badgeLabel = 'No Draw & BTTS'
+    formattedPickLabel = oLower === 'no' ? 'No Draw & BTTS (No)' : 'No Draw & BTTS (Yes)'
+  } else if (mIdStr === '900987') {
+    modelType = 'value_play'
+    badgeLabel = 'Penalty Awarded'
+    formattedPickLabel = oLower === 'no' ? 'Penalty Awarded (No)' : 'Penalty Awarded (Yes)'
+  } else if (mIdStr === '800829') {
+    modelType = 'value_play'
+    badgeLabel = 'Goalkeeper Saves'
+    formattedPickLabel = oLower === 'no' ? 'Each Goalkeeper 1+ Save in Each Half (No)' : 'Each Goalkeeper 1+ Save in Each Half (Yes)'
+  } else if (mIdStr === '162') {
+    modelType = 'value_play'
+    badgeLabel = 'Corners 1X2'
+    const side = oDesc === 'Home' || oIdStr === '1' ? home : oDesc === 'Away' || oIdStr === '3' ? away : oDesc
+    formattedPickLabel = `Corners 1X2 (${side})`
   } else if (mIdStr === '56' || mIdStr === '57') {
     modelType = 'goals_lock'
     badgeLabel = 'Team Both Halves'

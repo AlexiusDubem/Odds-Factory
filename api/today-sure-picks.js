@@ -928,6 +928,7 @@ function selectFeedPicks(picks = []) {
     if (!byEvent.has(key)) byEvent.set(key, [])
     byEvent.get(key).push(pick)
   }
+  const PRIORITY_MARKET_IDS = new Set(['60301', '60045', '60101', '52', '900041', '900984'])
   const bestPerFixture = []
   for (const group of byEvent.values()) {
     group.sort((a, b) => existingPickRank(b) - existingPickRank(a))
@@ -946,8 +947,18 @@ function selectFeedPicks(picks = []) {
       }
       if (chosen.length >= 12) break
     }
+    // Preserve flagship Football.com/SportyBet options (Any Team 2UP 60301, Any Team O1.5 60045, etc.)
     for (const pick of group) {
-      if (chosen.length >= 16) break
+      if (chosen.length >= 18) break
+      const mId = String(pick.marketId || '')
+      if (PRIORITY_MARKET_IDS.has(mId) && !chosenIds.has(pick.id) && !seenMarketIds.has(mId)) {
+        seenMarketIds.add(mId)
+        chosen.push(slimPick(pick))
+        chosenIds.add(pick.id)
+      }
+    }
+    for (const pick of group) {
+      if (chosen.length >= 20) break
       const mId = String(pick.marketId || '')
       if (!chosenIds.has(pick.id) && !seenMarketIds.has(mId)) {
         seenMarketIds.add(mId)
@@ -956,7 +967,7 @@ function selectFeedPicks(picks = []) {
       }
     }
     for (const pick of group) {
-      if (chosen.length >= 16) break
+      if (chosen.length >= 20) break
       if (!chosenIds.has(pick.id)) {
         chosen.push(slimPick(pick))
         chosenIds.add(pick.id)

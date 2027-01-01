@@ -43,7 +43,8 @@ function hasValidShareData(d) {
   )
 }
 
-export default async function handler(req, res) {
+export default async function handler(req, res, deps = {}) {
+  const fetchShare = deps.fetchShareCodeImpl || fetchShareCode
   let body = req.body || {}
   if (typeof body === 'string') {
     try { body = JSON.parse(body) } catch { body = {} }
@@ -72,22 +73,22 @@ export default async function handler(req, res) {
   const secondaryHost = primaryHost === 'football' ? 'sportybet' : 'football'
 
   try {
-    let data = await fetchShareCode(code, 'ng', primaryHost)
+    let data = await fetchShare(code, 'ng', primaryHost)
     if (!hasValidShareData(data)) {
-      const altData = await fetchShareCode(code, 'ng', secondaryHost)
+      const altData = await fetchShare(code, 'ng', secondaryHost)
       if (hasValidShareData(altData) || !data) data = altData
     }
     if (!hasValidShareData(data)) {
       await new Promise((r) => setTimeout(r, data?.bizCode === 19411 ? 400 : 250))
-      const retryNg = await fetchShareCode(code, 'ng', primaryHost)
+      const retryNg = await fetchShare(code, 'ng', primaryHost)
       if (hasValidShareData(retryNg) || !data) data = retryNg
     }
     if (!hasValidShareData(data)) {
-      const ghData = await fetchShareCode(code, 'gh', primaryHost)
+      const ghData = await fetchShare(code, 'gh', primaryHost)
       if (hasValidShareData(ghData) || !data) data = ghData
     }
     if (!hasValidShareData(data)) {
-      const keData = await fetchShareCode(code, 'ke', primaryHost)
+      const keData = await fetchShare(code, 'ke', primaryHost)
       if (hasValidShareData(keData) || !data) data = keData
     }
     if (!data) {

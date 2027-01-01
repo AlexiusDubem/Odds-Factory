@@ -246,9 +246,52 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
           '854', '855', '856', '857', '858', '859', '860', '861', '862', '863', '864', '865', '1179', '800833',
         ])
         if (comboIds.has(mId) || mLower.includes('&') || mLower.includes('clean sheet')) score = 92
-      } else if (w.includes('multigoal') || w.includes('special') || w.includes('odd even') || w.includes('correct score') || w.includes('ht ft') || w.includes('both halves')) {
-        const specIds = new Set(['47', '548', '549', '550', '552', '553', '60000', '60180', '60210', '60300', '60301', '900984'])
-        if (specIds.has(mId) || mLower.includes('multigoal') || mLower.includes('odd/even') || mLower.includes('correct score')) score = 92
+      } else if (w.includes('any team 2up') || w.includes('any team to up') || w.includes('any team 2 up') || w.includes('any team two up') || w.includes('any team leads by 2')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (mId === '60301' && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = 100
+      } else if (w.includes('any team 1up') || w.includes('any team 1 up') || w.includes('any team leads by 1')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (mId === '60300' && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = 100
+      } else if (w.includes('any team 3up') || w.includes('any team 3 up') || w.includes('any team leads by 3')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (mId === '60302' && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = 100
+      } else if (w.includes('any team over 1') || w.includes('any team 2+')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (mId === '60045' && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = 100
+      } else if (w.includes('drawsave') || w.includes('draw save')) {
+        if (mId === '60101') {
+          if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 100
+          else if (oLower === 'home' || o.id === '1') score = 96
+        }
+      } else if (w.includes('never down')) {
+        if (mId === '60210') {
+          if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 100
+          else if (oLower === 'home' || o.id === '1') score = 96
+        }
+      } else if (w.includes('goals in a row') || w.includes('in a row')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (['60010', '60011', '60012', '60020', '60021', '60022'].includes(mId) && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = mId === '60010' ? 100 : 94
+      } else if (w.includes('highest scoring half')) {
+        if (mId === '52' || mId === '53' || mId === '54') {
+          if (w.includes('1st') && oLower.includes('1st')) score = 100
+          else if (w.includes('2nd') && oLower.includes('2nd')) score = 100
+          else if (w.includes('equal') && oLower.includes('equal')) score = 100
+          else if (mId === '52') score = 94
+        }
+      } else if (w.includes('goal in both halves') || w.includes('goals in both halves')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (mId === '900984' && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = 100
+      } else if (w.includes('no draw') && (w.includes('btts') || w.includes('gg'))) {
+        const wantNo = /\bno\b/.test(w.replace('no draw', '')) && !/\byes\b/.test(w)
+        if (mId === '900041' && (wantNo ? (oLower === 'no' || o.id === '40') : (oLower === 'yes' || o.id === '39'))) score = 100
+      } else if (w.includes('penalty')) {
+        const wantNo = /\bno\b/.test(w) && !/\byes\b/.test(w)
+        if (mId === '900987' && (wantNo ? (oLower === 'no' || o.id === '76') : (oLower === 'yes' || o.id === '74'))) score = 100
+      } else if (w.includes('goalkeeper save') || w.includes('keeper save')) {
+        if (mId === '800829' && (oLower === 'yes' || o.id === '74')) score = 100
+      } else if (w.includes('multigoal') || w.includes('special') || w.includes('odd even') || w.includes('correct score') || w.includes('ht ft') || w.includes('both halves') || w.includes('winning margin')) {
+        const specIds = new Set(['15', '47', '548', '549', '550', '552', '553', '60000', '60010', '60045', '60180', '60210', '60300', '60301', '800829', '900027', '900984', '900987'])
+        if (specIds.has(mId) || mLower.includes('multigoal') || mLower.includes('odd/even') || mLower.includes('correct score') || mLower.includes('winning margin')) score = 92
       } else if (w.includes('over 1 5') || w.includes('o1 5') || w.includes('over 1.5') || (w.includes('over') && lineNum === '1.5')) {
         if (mId === '18' && spec === 'total=1.5' && oLower.includes('over')) score = 100
       } else if (w.includes('over 2 5') || w.includes('o2 5') || w.includes('over 2.5') || (w.includes('over') && lineNum === '2.5')) {
@@ -260,11 +303,11 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
         if (mLower.includes('corner') && (spec.includes(lineNum) || oLower.includes(lineNum)) && oLower.includes(side)) score = 95
       } else if (w.includes('corner')) {
         if (mId === '166' && oLower.includes('over 8.5')) score = 90
-        else if (mId === '166' || mId === '177' || mLower.includes('corner')) score = 80
+        else if (mId === '162' || mId === '165' || mId === '166' || mId === '177' || mLower.includes('corner')) score = 80
       } else if (wantsBothTeamsCard) {
         if (mLower.includes('both') && (mLower.includes('card') || mLower.includes('booking')) && (oLower === 'yes' || oLower.includes('yes'))) score = 100
       } else if (w.includes('card') || w.includes('booking')) {
-        if (mId === '136' || mId === '137' || mId === '138' || mLower.includes('card') || mLower.includes('booking')) score = 90
+        if (['136', '137', '138', '800063', '800064', '800065', '900304', '900305', '900306', '900307'].includes(mId) || mLower.includes('card') || mLower.includes('booking')) score = 90
       } else if (w.includes('btts') || w === 'gg' || w === 'ng' || w.includes('both teams to score') || (w.includes('both teams') && !w.includes('card') && !w.includes('booking'))) {
         const wantNo = /\bno\b|\bng\b/.test(w)
         if ((mId === '29' || mId === '30' || mLower.includes('gg/ng')) && (wantNo ? (oLower === 'no' || oLower.includes('ng')) : (oLower === 'yes' || oLower.includes('gg')))) score = 100
@@ -273,12 +316,15 @@ function matchWantedMarketInEvent(wantedText = '', evData = {}, homeTeam = '', a
           if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 100
           else if ((w.includes('home') || (hNorm && w.includes(hNorm))) && (oLower === 'home' || o.id === '1')) score = 100
           else if (!w.includes('away') && (oLower === 'home' || o.id === '1')) score = 85
-        }
-      } else if (w.includes('2up') || w.includes('early payout')) {
+        } else if (mId === '60303' && (w.includes('home') || (hNorm && w.includes(hNorm))) && (oLower === 'yes' || o.id === '74')) score = 98
+        else if (mId === '60306' && (w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'yes' || o.id === '74')) score = 98
+      } else if (w.includes('2up') || w.includes('to up') || w.includes('early payout')) {
         if (mId === '60100' || mId === '60200') {
           if ((w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'away' || o.id === '3')) score = 100
           else if (oLower === 'home' || o.id === '1') score = 90
-        }
+        } else if (mId === '60304' && (w.includes('home') || (hNorm && w.includes(hNorm))) && (oLower === 'yes' || o.id === '74')) score = 98
+        else if (mId === '60307' && (w.includes('away') || (aNorm && w.includes(aNorm))) && (oLower === 'yes' || o.id === '74')) score = 98
+        else if (mId === '60301' && (oLower === 'yes' || o.id === '74')) score = 88
       } else if (w.includes('1x') || w.includes('home or draw')) {
         if (mId === '10' && (oLower === 'home/draw' || oLower === '1x' || oLower.includes('home or draw'))) score = 100
       } else if (w.includes('x2') || w.includes('away or draw') || w.includes('draw or away')) {

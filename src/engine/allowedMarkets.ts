@@ -27,6 +27,7 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '10',    // Double Chance
   '11',    // Draw No Bet
   '14',    // Handicap
+  '15',    // Winning Margin
   '16',    // Asian Handicap
   '18',    // Over/Under (Full-Match Goals)
   '19',    // Home Team Total Goals
@@ -42,6 +43,9 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '37',    // 1X2 & Over/Under
   '50',    // Home Win Either Half
   '51',    // Away Win Either Half
+  '52',    // Highest Scoring Half
+  '53',    // Home Highest Scoring Half
+  '54',    // Away Highest Scoring Half
   '56',    // Home Score Both Halves
   '57',    // Away Score Both Halves
   '58',    // Both Halves Over 1.5
@@ -65,6 +69,8 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '97',    // 2H Away Clean Sheet
   '136',   // Bookings / Cards
   '137',   // Total Cards
+  '162',   // Corners 1X2
+  '165',   // Corner Handicap
   '166',   // Corners Over/Under
   '177',   // 1H Corners
   '540',   // Double Chance & 1H GG/NG
@@ -89,8 +95,34 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '865',   // Away Team or Any Clean Sheet
   '1179',  // 1H Result or Match Result
   '60000', // GG/NG 2+
+  '60010', // Any Team 2+ Goals in a Row
+  '60011', // Home Team 2+ Goals in a Row
+  '60012', // Away Team 2+ Goals in a Row
+  '60020', // Any Team 3+ Goals in a Row
+  '60021', // Home Team 3+ Goals in a Row
+  '60022', // Away Team 3+ Goals in a Row
+  '60045', // Any Team Over 1.5
   '60100', // 1X2 - 2UP
+  '60101', // 1X2 - DrawSave
+  '60110', // Double Chance - 1UP
+  '60180', // Over/Under - EarlyGoals
+  '60181', // Home Team EarlyGoals
+  '60182', // Away Team EarlyGoals
   '60200', // 1X2 - 1UP
+  '60210', // 1X2 - Never Down
+  '60300', // Any Team 1UP
+  '60301', // Any Team 2UP
+  '60302', // Any Team 3UP
+  '60303', // Home Team 1UP
+  '60304', // Home Team 2UP
+  '60305', // Home Team 3UP
+  '60306', // Away Team 1UP
+  '60307', // Away Team 2UP
+  '60308', // Away Team 3UP
+  '800063', // Match Cards (3+/4+/5+)
+  '800064', // 1H Cards
+  '800065', // 2H Cards
+  '800829', // Each Goalkeeper 1+ Save in Each Half
   '800833', // GG or Over 2.5 Goals
   '219',   // Basketball Winner (incl. OT)
   '223',   // Basketball Handicap (incl. OT)
@@ -98,23 +130,42 @@ export const ALLOWED_MARKET_IDS = new Set<string>([
   '227',   // Basketball Home Team Total Points
   '228',   // Basketball Away Team Total Points
   '406',   // Ice Hockey Winner (incl. OT & SO)
+  '900027', // BTTS in Both Halves
+  '900036', // 1H Home Win to Nil
+  '900037', // 1H Away Win to Nil
+  '900038', // 2H Home Win to Nil
+  '900041', // No Draw & BTTS
+  '900042', // 1H DC & Over/Under
+  '900043', // 2H DC & Over/Under
+  '900052', // 2H Away Win to Nil
+  '900304', // Home Team Bookings
+  '900305', // Away Team Bookings
+  '900306', // 1H Home Bookings
+  '900307', // 1H Away Bookings
   '900393', // Shots on Target O/U
   '900394', // Shots O/U
   '900546', // Home SOT O/U
   '900547', // Away SOT O/U
   '900552', // Home Shots O/U
   '900553', // Away Shots O/U
+  '900984', // Goal in Both Halves
+  '900987', // Penalty Awarded
 ])
 
 export const ALLOWED_MARKET_ID_LIST = [
-  1, 10, 11, 14, 16, 18, 19, 20, 29, 30, 31, 32, 33, 34, 35, 36, 37,
-  50, 51, 56, 57, 58, 60, 63, 68, 69, 70, 75, 76, 77, 78, 79,
-  83, 85, 90, 91, 92, 95, 96, 97, 136, 137, 166, 177,
+  1, 10, 11, 14, 15, 16, 18, 19, 20, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+  50, 51, 52, 53, 54, 56, 57, 58, 60, 63, 68, 69, 70, 75, 76, 77, 78, 79,
+  83, 85, 90, 91, 92, 95, 96, 97, 136, 137, 162, 165, 166, 177,
   219, 223, 225, 227, 228, 406,
   540, 541, 542, 543, 544, 545, 546, 547,
   854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 865,
-  1179, 60000, 60100, 60200, 800833,
-  900393, 900394, 900546, 900547, 900552, 900553,
+  1179, 60000, 60010, 60011, 60012, 60020, 60021, 60022, 60045,
+  60100, 60101, 60110, 60180, 60181, 60182, 60200, 60210,
+  60300, 60301, 60302, 60303, 60304, 60305, 60306, 60307, 60308,
+  800063, 800064, 800065, 800829, 800833,
+  900027, 900036, 900037, 900038, 900041, 900042, 900043, 900052,
+  900304, 900305, 900306, 900307,
+  900393, 900394, 900546, 900547, 900552, 900553, 900984, 900987,
 ] as const
 
 export const ALLOWED_MARKET_FAMILIES: readonly AllowedMarketFamily[] = [
@@ -143,9 +194,9 @@ export const ALLOWED_MARKET_FAMILY_META: Record<AllowedMarketFamily, { label: st
     desc: 'Full-Time Match Result (Home / Draw / Away)',
   },
   early_payout: {
-    label: '1X2 1UP & 2UP',
+    label: '1UP / 2UP / Early Payout',
     shortLabel: '1UP / 2UP',
-    desc: '1X2 Early Payout when a team leads by 1 or 2 goals',
+    desc: 'Any/Home/Away 1UP, 2UP & 3UP, 1X2 1UP/2UP, DrawSave, Never Down & EarlyGoals',
   },
   double_chance: {
     label: 'Double Chance',
@@ -175,12 +226,12 @@ export const ALLOWED_MARKET_FAMILY_META: Record<AllowedMarketFamily, { label: st
   corners: {
     label: 'Corners',
     shortLabel: 'Corners',
-    desc: 'Full-Match, 1st Half & Team Corners',
+    desc: 'Full-Match, 1st Half, Corners 1X2, Corner Handicap & Team Corners',
   },
   halves: {
     label: '1H / 2H',
     shortLabel: '1H / 2H',
-    desc: '1st Half & 2nd Half Markets',
+    desc: '1st Half, 2nd Half, Highest Scoring Half & Half Win to Nil',
   },
   team_goals: {
     label: 'Team Goals',
@@ -190,7 +241,7 @@ export const ALLOWED_MARKET_FAMILY_META: Record<AllowedMarketFamily, { label: st
   cards: {
     label: 'Bookings / Cards',
     shortLabel: 'Cards',
-    desc: 'Total Yellow/Red Cards & Bookings',
+    desc: 'Match/Half Cards, Total Bookings & Team Cards',
   },
   shots: {
     label: 'Shots & SOT',
@@ -200,12 +251,12 @@ export const ALLOWED_MARKET_FAMILY_META: Record<AllowedMarketFamily, { label: st
   combos: {
     label: 'Combos',
     shortLabel: 'Combos',
-    desc: '1X2 + Over/Under, 1X2 + GG, Double Chance Combos',
+    desc: '1X2 + Over/Under, 1X2 + GG, No Draw & BTTS, OR-Combos & Double Chance Combos',
   },
   specials: {
     label: 'Specials',
     shortLabel: 'Specials',
-    desc: 'Goal Streaks, Winning Margin, Multigoals & Custom Props',
+    desc: 'Any Team Over 1.5, 2+/3+ Goals in a Row, Goal in Both Halves, Winning Margin, Penalty & Goalkeeper Saves',
   },
 }
 
