@@ -203,10 +203,12 @@ async function handleBookCachedPicks(jid) {
     return `Could not book: ${booked?.error || 'SportyBet rejected those selections.'}`
   }
 
-  const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+  const sportyUrl = booked.sportybetUrl || booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+  const footballUrl = booked.footballComUrl || `https://www.football.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
   return [
-    `SportyBet Code: \`${booked.shareCode}\``,
-    `Open: ${openUrl}`,
+    `Booking Code: \`${booked.shareCode}\``,
+    `SportyBet: ${sportyUrl}`,
+    `Football.com: ${footballUrl}`,
   ].join('\n')
 }
 
@@ -363,8 +365,9 @@ async function handleKeepSafeAndBook(jid) {
     lines.push(`*${idx + 1}. ${p.matchLabel}* — ${p.market} *@${Number(p.odds).toFixed(2)}*`)
   })
   if (booked?.shareCode) {
-    const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
-    lines.push('', `🎟️ *SportyBet Code:* \`${booked.shareCode}\``, `🔗 Open: ${openUrl}`)
+    const sportyUrl = booked.sportybetUrl || booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+    const footballUrl = booked.footballComUrl || `https://www.football.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+    lines.push('', `🎟️ *Booking Code:* \`${booked.shareCode}\``, `🔗 SportyBet: ${sportyUrl}`, `🔗 Football.com: ${footballUrl}`)
   } else if (hasFailed) {
     const failedLabels = booked.failedLegIndices.map((i) => {
       const leg = finalLegs[i]
@@ -372,7 +375,7 @@ async function handleKeepSafeAndBook(jid) {
     }).join('; ')
     lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s), *S* to replace them, or *0* for Menu.')
   } else {
-    lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book on SportyBet right now.'}`)
+    lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book right now.'}`)
   }
   lines.push('', '_Reply *0* for Menu._')
   return lines.join('\n')
@@ -382,7 +385,7 @@ async function handleSwapAndBook(jid) {
   const session = getSession(jid)
   const source = session.lastAuditedLegs?.length ? session.lastAuditedLegs : session.lastPicks
   if (!source || source.length === 0) {
-    return 'No audited slip cached yet. Paste a SportyBet code first or reply *0* for Menu.'
+    return 'No audited slip cached yet. Paste a SportyBet/Football.com code first or reply *0* for Menu.'
   }
 
   const swappedLegs = source.map((leg) => {
@@ -433,8 +436,9 @@ async function handleSwapAndBook(jid) {
     lines.push(`*${idx + 1}. ${p.matchLabel}* — ${p.market} *@${Number(p.odds).toFixed(2)}*`)
   })
   if (booked?.shareCode) {
-    const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
-    lines.push('', `🎟️ *SportyBet Code:* \`${booked.shareCode}\``, `🔗 Open: ${openUrl}`)
+    const sportyUrl = booked.sportybetUrl || booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+    const footballUrl = booked.footballComUrl || `https://www.football.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+    lines.push('', `🎟️ *Booking Code:* \`${booked.shareCode}\``, `🔗 SportyBet: ${sportyUrl}`, `🔗 Football.com: ${footballUrl}`)
   } else if (hasFailed) {
     const failedLabels = booked.failedLegIndices.map((i) => {
       const leg = swappedLegs[i]
@@ -442,7 +446,7 @@ async function handleSwapAndBook(jid) {
     }).join('; ')
     lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s), *S* to replace them, or *0* for Menu.')
   } else {
-    lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book on SportyBet right now.'}`)
+    lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book right now.'}`)
   }
   lines.push('', '_Reply *0* for Menu._')
   return lines.join('\n')

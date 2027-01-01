@@ -12,16 +12,31 @@ export function validateSelections(selections) {
   };
 }
 
-async function postShare(selections, device, source, regionCode = 'ng') {
+export const BOOKMAKER_HOSTS = {
+  sportybet: 'https://www.sportybet.com',
+  football: 'https://www.football.com',
+}
+
+export function buildDualBookmakerUrls(shareCode) {
+  if (!shareCode) return { sportybetUrl: null, footballComUrl: null }
+  const enc = encodeURIComponent(String(shareCode).trim())
+  return {
+    sportybetUrl: `https://www.sportybet.com/ng/?shareCode=${enc}`,
+    footballComUrl: `https://www.football.com/ng/?shareCode=${enc}`,
+  }
+}
+
+async function postShare(selections, device, source, regionCode = 'ng', bookmaker = 'sportybet') {
+  const origin = BOOKMAKER_HOSTS[bookmaker] || BOOKMAKER_HOSTS.sportybet
   try {
-    const response = await fetch(`https://www.sportybet.com/api/${regionCode}/orders/share`, {
+    const response = await fetch(`${origin}/api/${regionCode}/orders/share`, {
       method: 'POST',
       headers: {
         'Accept': 'application/json, text/plain, */*',
         'Content-Type': 'application/json',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        'Origin': 'https://www.sportybet.com',
-        'Referer': `https://www.sportybet.com/${regionCode}/`,
+        'Origin': origin,
+        'Referer': `${origin}/${regionCode}/`,
         'Sec-Fetch-Dest': 'empty',
         'Sec-Fetch-Mode': 'cors',
         'Sec-Fetch-Site': 'same-origin',
@@ -245,27 +260,35 @@ export default async function handler(req, res, deps = {}) {
   }
 
   try {
-    let posted = await postShareFn(selections, device, source, 'ng');
+    const preferredBookmaker = String(body.bookmaker || 'sportybet').toLowerCase() === 'football' ? 'football' : 'sportybet';
+    const fallbackBookmaker = preferredBookmaker === 'football' ? 'sportybet' : 'football';
+    let posted = await postShareFn(selections, device, source, 'ng', preferredBookmaker);
     if (!posted.data || posted.data?.bizCode === 19411) {
       await new Promise((r) => setTimeout(r, posted.data?.bizCode === 19411 ? 450 : 250));
-      posted = await postShareFn(selections, device, source, 'ng');
+      posted = await postShareFn(selections, device, source, 'ng', fallbackBookmaker);
     }
     const data = posted.data;
     if (!data) {
       return res.status(200).json({
         success: false,
-        error: 'Failed to fetch from SportyBet: empty or invalid response',
-        message: 'Failed to fetch from SportyBet: empty or invalid response',
+        error: 'Failed to reach SportyBet / Football.com: empty or invalid response',
+        message: 'Failed to reach SportyBet / Football.com: empty or invalid response',
       });
     }
     const shareCode = data?.data?.shareCode || data?.shareCode;
-    const shareURL = data?.data?.shareURL || (shareCode ? `https://www.sportybet.com/ng/?shareCode=${shareCode}` : null);
+    const { sportybetUrl, footballComUrl } = buildDualBookmakerUrls(shareCode);
+    const shareURL = preferredBookmaker === 'football'
+      ? (footballComUrl || data?.data?.shareURL || null)
+      : (sportybetUrl || data?.data?.shareURL || null);
 
     if (shareCode) {
       return res.status(200).json({
         success: true,
         shareCode,
         shareURL,
+        sportybetUrl,
+        footballComUrl,
+        bookmakers: ['sportybet', 'football.com'],
         raw: data
       });
     }

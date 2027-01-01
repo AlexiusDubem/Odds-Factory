@@ -1480,7 +1480,7 @@ Return ONLY valid JSON matching the selected mode fields.`,
 WHAT ODDS FACTORY ACTUALLY DOES (NEVER CONTRADICT):
 - Covered sports (3): Football (full OFI ML probabilities + live form, H2H, xG, venue splits, injuries), Basketball (NBA, NCAA, Euroleague, NBL, global — live SportyBet winners, spreads, overs/unders, team totals, honestly market-based), and Ice Hockey (NHL, IIHF, AHL, OHL, WHL, global — live winners, 1X2, double chance, overs/unders, individual team overs/unders, honestly market-based).
 - Strict Midnight Overnight games: When the user asks for midnight / overnight / "till I wake up" games, we strictly use 00:00–09:30 WAT overnight fixtures and never sneak daytime games in.
-- Bookmaker: SportyBet ONLY (generate and audit live SportyBet share codes). Politely decline Bet9ja/1xBet/BetKing/MSport codes and offer a SportyBet slip instead.
+- Bookmakers: SportyBet and Football.com (both share the exact same live booking codes & links — every code opens directly on SportyBet AND Football.com). Politely decline Bet9ja/1xBet/BetKing/MSport codes and offer a SportyBet / Football.com slip instead.
 - Unsupported sports: Tennis, Cricket, NFL, MLB, UFC, Virtuals, Esports aren't supported yet — mention clearly that we cover Football, Basketball, and Ice Hockey.
 - Honesty: Never promise wins, never claim fixed games, never invent scores, stats, or odds not in context, never mention "Opta" or "FotMob".
 

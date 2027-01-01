@@ -269,11 +269,15 @@ export function formatNaturalSlipMessage(
   }
 
   if (slip.bookingCode) {
-    const openUrl = `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(slip.bookingCode)}`
+    const enc = encodeURIComponent(slip.bookingCode)
+    const sportyUrl = `https://www.sportybet.com/ng/?shareCode=${enc}`
+    const footballUrl = `https://www.football.com/ng/?shareCode=${enc}`
     lines.push(
       '',
-      `SportyBet Code: ${code(slip.bookingCode)}`,
-      isTg ? `<a href="${escapeTelegramHtml(openUrl)}">Open directly on SportyBet</a>` : `Open: ${openUrl}`
+      `Booking Code: ${code(slip.bookingCode)}`,
+      isTg
+        ? `<a href="${escapeTelegramHtml(sportyUrl)}">Open on SportyBet</a> · <a href="${escapeTelegramHtml(footballUrl)}">Open on Football.com</a>`
+        : `SportyBet: ${sportyUrl}\nFootball.com: ${footballUrl}`
     )
   } else if (Array.isArray(slip.failedLegIndices) && slip.failedLegIndices.length > 0) {
     const failedLabels = slip.failedLegIndices

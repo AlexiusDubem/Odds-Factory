@@ -104,6 +104,16 @@ function extractLegsFromShareData(shareJson = {}) {
   return extractAuditedLegsFromShareData(shareJson, 'tg-leg')
 }
 
+function buildDualBookmakerButtons(shareCode, booked = {}) {
+  const code = encodeURIComponent(String(shareCode || '').trim())
+  const sportyUrl = booked?.sportybetUrl || booked?.shareURL || `https://www.sportybet.com/ng/?shareCode=${code}`
+  const footballUrl = booked?.footballComUrl || `https://www.football.com/ng/?shareCode=${code}`
+  return [
+    { text: 'Open on SportyBet ↗', url: sportyUrl },
+    { text: 'Open on Football.com ↗', url: footballUrl },
+  ]
+}
+
 async function bookSelectionsList(selections = []) {
   const valid = selections.map(toBookSelection).filter((s) => s.eventId && s.marketId && s.outcomeId)
   if (valid.length === 0) {
@@ -258,9 +268,8 @@ async function handleBuildAndBook(
   const buttons = []
   if (booked?.shareCode) {
     await patchTelegramSession(chatId, { step: null, lastPicks: assembled.legs, failedLegIndices: [] })
-    lines.push('', `🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
-    const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
-    buttons.push([{ text: `Open ${booked.shareCode} on SportyBet ↗`, url: openUrl }])
+    lines.push('', `🎟️ <b>Booking Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
+    buttons.push(buildDualBookmakerButtons(booked.shareCode, booked))
   } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
     const failedLabels = booked.failedLegIndices
       .map((i) => {
@@ -434,10 +443,8 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
     if (booked?.shareCode) {
       await sendTelegramMessage(
         chatId,
-        `<b>🛡️ Filtered Audited Version Ready</b>\nKept/swapped <b>${safeSelections.length}/${legs.length}</b> legs (${upgradedCount} swapped).\n\n🎟️ <b>New SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
-        booked.shareURL
-          ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
-          : {}
+        `<b>🛡️ Filtered Audited Version Ready</b>\nKept/swapped <b>${safeSelections.length}/${legs.length}</b> legs (${upgradedCount} swapped).\n\n🎟️ <b>New Booking Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
+        { reply_markup: { inline_keyboard: [buildDualBookmakerButtons(booked.shareCode, booked)] } }
       )
       await recordBotTelemetry({ chatId, fromUser, command: '/audit_rebook', detail: code, shareCode: booked.shareCode, legsCount: safeSelections.length })
     } else {
@@ -575,13 +582,11 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
     const booked = await bookSelectionsList(bookable)
     if (booked?.shareCode) {
       bookedShareCode = booked.shareCode
-      lines.push('', `🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
-      if (booked.shareURL) {
-        markup = {
-          reply_markup: {
-            inline_keyboard: [[{ text: `Open Code ${booked.shareCode} on SportyBet`, url: booked.shareURL }]],
-          },
-        }
+      lines.push('', `🎟️ <b>Booking Code:</b> <code>${escapeHtml(booked.shareCode)}</code>`)
+      markup = {
+        reply_markup: {
+          inline_keyboard: [buildDualBookmakerButtons(booked.shareCode, booked)],
+        },
       }
     } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
       const failedLabels = booked.failedLegIndices
@@ -626,7 +631,7 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
     const bookCacheId = await cacheSelectionsForBooking(bookable)
     markup = {
       reply_markup: {
-        inline_keyboard: [[{ text: `🎟️ Book ${bookable.length} Picks on SportyBet`, callback_data: `bcache:${bookCacheId}` }]],
+        inline_keyboard: [[{ text: `🎟️ Book ${bookable.length} Picks (SportyBet / Football.com)`, callback_data: `bcache:${bookCacheId}` }]],
       },
     }
   }
@@ -660,10 +665,8 @@ async function handleBookingFromCache(chatId, cacheId, fromUser = null) {
   if (booked?.shareCode) {
     await sendTelegramMessage(
       chatId,
-      `🎟️ <b>SportyBet Code Ready:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
-      booked.shareURL
-        ? { reply_markup: { inline_keyboard: [[{ text: `Open ${booked.shareCode} on SportyBet`, url: booked.shareURL }]] } }
-        : {}
+      `🎟️ <b>Booking Code Ready:</b> <code>${escapeHtml(booked.shareCode)}</code>`,
+      { reply_markup: { inline_keyboard: [buildDualBookmakerButtons(booked.shareCode, booked)] } }
     )
     await recordBotTelemetry({ chatId, fromUser, command: '/book_button', detail: `cached ${cached.length} legs`, shareCode: booked.shareCode, legsCount: cached.length })
   } else if (Array.isArray(booked?.failedLegIndices) && booked.failedLegIndices.length > 0) {
@@ -830,9 +833,13 @@ export default async function handler(req, res) {
               const summaryLines = [
                 `✅ <b>Updated Slip (${kept.length} games · @${newOdds.toFixed(2)}x)</b>`,
                 ...kept.map((p, idx) => `${idx + 1}. <b>${escapeHtml(p.matchLabel)}</b> — ${escapeHtml(p.market)} @<b>${Number(p.odds).toFixed(2)}</b>`),
-                booked?.shareCode ? `\n🎟️ <b>SportyBet Code:</b> <code>${escapeHtml(booked.shareCode)}</code>` : `\n⚠️ Booking note: ${escapeHtml(booked?.error || 'Could not book.')}`,
+                booked?.shareCode ? `\n🎟️ <b>Booking Code:</b> <code>${escapeHtml(booked.shareCode)}</code>` : `\n⚠️ Booking note: ${escapeHtml(booked?.error || 'Could not book.')}`,
               ]
-              await sendTelegramMessage(chatId, summaryLines.join('\n'))
+              await sendTelegramMessage(
+                chatId,
+                summaryLines.join('\n'),
+                booked?.shareCode ? { reply_markup: { inline_keyboard: [buildDualBookmakerButtons(booked.shareCode, booked)] } } : {}
+              )
             }
           } else {
             const firstIdx = failed[0] + 1

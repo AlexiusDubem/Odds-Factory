@@ -2120,7 +2120,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
               <div className="py-6 text-center space-y-2.5">
                 <UiIcon name="refresh" size={28} className="text-[#183b2d] mx-auto animate-spin" />
                 <div className="text-sm font-bold text-zinc-900">
-                  Booking with SportyBet…
+                  Booking with SportyBet &amp; Football.com…
                 </div>
               </div>
             ) : bookingCode ? (
@@ -2133,7 +2133,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     {bookingCode}
                   </div>
                   <span className="text-[11px] text-zinc-500 font-semibold block">
-                    Valid on SportyBet App &amp; Web
+                    Valid on SportyBet &amp; Football.com App &amp; Web
                   </span>
                 </div>
 
@@ -2146,22 +2146,35 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
                     <span>{copiedCode ? 'Copied Code!' : 'Copy Booking Code'}</span>
                   </button>
 
-                  {shareUrl && (
-                    <a
-                      href={shareUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full py-2.5 px-4 bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-2 text-center shadow-xs"
-                    >
-                      <UiIcon name="external" size={14} />
-                      <span>Open on SportyBet</span>
-                    </a>
+                  {bookingCode && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <a
+                        href={shareUrl || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(bookingCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2.5 px-3 bg-[#dfff46] hover:bg-[#d4f63c] text-[#16201c] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 text-center shadow-xs"
+                      >
+                        <UiIcon name="external" size={14} />
+                        <span>Open on SportyBet</span>
+                      </a>
+                      <a
+                        href={`https://www.football.com/ng/?shareCode=${encodeURIComponent(bookingCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2.5 px-3 bg-[#111914] hover:bg-[#1e2c24] text-[#dfff46] font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 text-center shadow-xs"
+                      >
+                        <UiIcon name="external" size={14} />
+                        <span>Open on Football.com</span>
+                      </a>
+                    </div>
                   )}
 
                   <button
                     type="button"
                     onClick={() => {
-                      const shareText = `Odds Factory Accumulator on SportyBet!\nBooking Code: ${bookingCode}\nTotal Multiplier: @${combinedOdds.toFixed(2)}x\n${shareUrl || ''}`
+                      const sportyLink = shareUrl || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(bookingCode)}`
+                      const footballLink = `https://www.football.com/ng/?shareCode=${encodeURIComponent(bookingCode)}`
+                      const shareText = `Odds Factory Accumulator!\nBooking Code: ${bookingCode}\nTotal Multiplier: @${combinedOdds.toFixed(2)}x\nSportyBet: ${sportyLink}\nFootball.com: ${footballLink}`
                       window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`, '_blank')
                     }}
                     className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"

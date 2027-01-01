@@ -1634,10 +1634,10 @@ export function RolloverPanel({ onSendToAudit }: Props) {
               {bookingCode && (
                 <div className="p-3.5 rounded-xl bg-[#183b2d] text-white flex items-center justify-between flex-wrap gap-2">
                   <div className="text-xs">
-                    <span className="text-[#b4d4bd] mr-2">SportyBet Copy-Trade Code:</span>
+                    <span className="text-[#b4d4bd] mr-2">Copy-Trade Code:</span>
                     <strong className="font-mono text-base tracking-[0.18em] text-[#dfff46]">{bookingCode}</strong>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => navigator.clipboard.writeText(bookingCode)}
@@ -1652,6 +1652,15 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                       className="px-3 py-1 rounded-lg bg-[#dfff46] hover:bg-[#d2f23a] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
                     >
                       <span>Open on SportyBet</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                    <a
+                      href={`https://www.football.com/ng/?shareCode=${encodeURIComponent(bookingCode)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1 rounded-lg bg-white hover:bg-[#eef4f0] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                    >
+                      <span>Open on Football.com</span>
                       <span aria-hidden="true">↗</span>
                     </a>
                   </div>
@@ -1702,7 +1711,7 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                     className="px-4 py-2 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <UiIcon name={isBooking ? 'refresh' : 'ticket'} size={14} className={isBooking ? 'animate-spin' : ''} />
-                    <span>{isBooking ? 'Booking…' : 'SportyBet Code'}</span>
+                    <span>{isBooking ? 'Booking…' : 'Book Code'}</span>
                   </button>
                   {onSendToAudit && (
                     <button
@@ -1756,15 +1765,26 @@ export function RolloverPanel({ onSendToAudit }: Props) {
                   <span className="text-zinc-400 mx-2">·</span>
                   <span className="text-zinc-600">@{d.odds.toFixed(2)}x</span>
                   {d.bookingCode && (
-                    <a
-                      href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(d.bookingCode)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-2 px-1.5 py-0.5 rounded bg-[#eef5f0] hover:bg-[#dcebe0] font-mono text-[10px] text-[#183b2d] no-underline inline-flex items-center gap-0.5"
-                      title="Open directly on SportyBet"
-                    >
-                      {d.bookingCode} ↗
-                    </a>
+                    <span className="inline-flex items-center gap-1 ml-2">
+                      <a
+                        href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(d.bookingCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-1.5 py-0.5 rounded bg-[#eef5f0] hover:bg-[#dcebe0] font-mono text-[10px] text-[#183b2d] no-underline inline-flex items-center gap-0.5"
+                        title="Open directly on SportyBet"
+                      >
+                        SportyBet {d.bookingCode} ↗
+                      </a>
+                      <a
+                        href={`https://www.football.com/ng/?shareCode=${encodeURIComponent(d.bookingCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-1.5 py-0.5 rounded bg-zinc-100 hover:bg-zinc-200 font-mono text-[10px] text-zinc-800 no-underline inline-flex items-center gap-0.5"
+                        title="Open directly on Football.com"
+                      >
+                        Football.com ↗
+                      </a>
+                    </span>
                   )}
                 </div>
                 <div className="flex items-center gap-3 font-mono">

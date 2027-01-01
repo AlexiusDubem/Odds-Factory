@@ -225,11 +225,13 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     try {
       // ── Multi-tier SportyBet Loading Waterfall (Vercel Serverless + Local Playwright) ──
       let json = null;
-      const code = bookingCode.trim().toUpperCase();
+      const rawInput = bookingCode.trim();
+      const shareUrlMatch = rawInput.match(/shareCode=([A-Za-z0-9]{4,12})/i);
+      const code = (shareUrlMatch?.[1] || rawInput).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
       // Tier 1: Vercel Serverless / Local Dev Proxy (/api/load)
       try {
-        const resp = await fetch(`/api/load?code=${code}`, {
+        const resp = await fetch(`/api/load?code=${encodeURIComponent(code)}`, {
           method: 'GET',
           headers: { 'Accept': 'application/json' },
         });
@@ -746,19 +748,19 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
         <div className="max-w-lg mx-auto my-6 text-center px-4 animate-in fade-in duration-200 space-y-5">
           <CompactBanner
             eyebrow="Slip Audit"
-            title="Audit a SportyBet Code"
-            subtitle="Paste a booking code to check risk and swap weak legs."
+            title="Audit a SportyBet / Football.com Code"
+            subtitle="Paste a booking code or share link to check risk and swap weak legs."
           />
 
           <form onSubmit={handleLoadBookingCode} className="bg-white border border-[#e3e9e5] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
             <input
               id="booking-code-input"
               type="text"
-              placeholder="e.g. X60VQ9"
+              placeholder="e.g. X60VQ9 or share link"
               value={bookingCode}
-              onChange={(e) => setBookingCode(e.target.value.toUpperCase())}
+              onChange={(e) => setBookingCode(e.target.value)}
               disabled={isLoading}
-              className="w-full px-4 py-3 rounded-xl bg-[#fafcfa] border border-[#e5e9e5] focus:border-[#183b2d] text-[#16201c] placeholder:text-[#8a9690] focus:outline-none text-center font-mono font-bold tracking-[0.2em] uppercase text-base transition-colors"
+              className="w-full px-4 py-3 rounded-xl bg-[#fafcfa] border border-[#e5e9e5] focus:border-[#183b2d] text-[#16201c] placeholder:text-[#8a9690] focus:outline-none text-center font-mono font-bold tracking-[0.14em] text-base transition-colors"
             />
             <button
               id="load-code-btn"
@@ -945,27 +947,47 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
           <div className="card p-6 border-2 border-[#183b2d] bg-[#fbfcf9] rounded-2xl shadow-xs space-y-3 animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="pill text-[10px] bg-[#e9f7e4] text-[#1d5d3d] border border-[#b9e5b7]">
-                ✓ Official SportyBet Booking Code
+                ✓ Official SportyBet &amp; Football.com Code
               </span>
-              <span className="text-xs text-[#71807a]">Valid for SportyBet Web & Mobile App</span>
+              <span className="text-xs text-[#71807a]">Valid on SportyBet &amp; Football.com Web &amp; App</span>
             </div>
-            <div className="p-4 bg-white border border-[#e5e9e3] rounded-xl flex items-center justify-between gap-4">
+            <div className="p-4 bg-white border border-[#e5e9e3] rounded-xl flex items-center justify-between gap-4 flex-wrap">
               <div className="font-mono font-extrabold text-3xl sm:text-4xl text-[#16201c] tracking-widest select-all">
                 {generatedCode}
               </div>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(generatedCode)
-                  toast('success', 'Copied!', 'Booking code copied to clipboard')
-                }}
-                className="primary-btn py-2 px-4 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <UiIcon name="copy" size={14} className="text-[#dfff46]" />
-                <span>Copy</span>
-              </button>
+              <div className="flex items-center flex-wrap gap-2">
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(generatedCode)
+                    toast('success', 'Copied!', 'Booking code copied to clipboard')
+                  }}
+                  className="primary-btn py-2 px-4 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <UiIcon name="copy" size={14} className="text-[#dfff46]" />
+                  <span>Copy</span>
+                </button>
+                <a
+                  href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(generatedCode)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3.5 rounded-xl bg-[#dfff46] hover:bg-[#d4f63c] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                >
+                  <span>Open on SportyBet</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+                <a
+                  href={`https://www.football.com/ng/?shareCode=${encodeURIComponent(generatedCode)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3.5 rounded-xl bg-[#111914] hover:bg-[#1e2c24] text-[#dfff46] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                >
+                  <span>Open on Football.com</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              </div>
             </div>
             <p className="fine m-0">
-              Load on SportyBet → <b>Betslip</b> → <b>Load Code</b>.
+              Open directly above or load via <b>Betslip</b> → <b>Load Code</b> on SportyBet or Football.com.
             </p>
           </div>
         )}

@@ -138,10 +138,12 @@ async function handleBookCachedPicks(waId) {
     return `Could not book: ${booked?.error || 'SportyBet rejected those selections.'}`
   }
 
-  const openUrl = booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+  const sportyUrl = booked.sportybetUrl || booked.shareURL || `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
+  const footballUrl = booked.footballComUrl || `https://www.football.com/ng/?shareCode=${encodeURIComponent(booked.shareCode)}`
   return [
-    `SportyBet Code: \`${booked.shareCode}\``,
-    `Open: ${openUrl}`,
+    `Booking Code: \`${booked.shareCode}\``,
+    `SportyBet: ${sportyUrl}`,
+    `Football.com: ${footballUrl}`,
   ].join('\n')
 }
 

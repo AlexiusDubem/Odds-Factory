@@ -586,12 +586,12 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                 {msg.slip.bookingCode && (
                   <div className="p-3 rounded-xl bg-[#183b2d] text-white flex items-center justify-between flex-wrap gap-2">
                     <div className="text-xs">
-                      <span className="text-[#b4d4bd] mr-2">SportyBet Booking Code:</span>
+                      <span className="text-[#b4d4bd] mr-2">Booking Code:</span>
                       <strong className="font-mono text-base tracking-[0.18em] text-[#dfff46]">
                         {msg.slip.bookingCode}
                       </strong>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => navigator.clipboard.writeText(msg.slip!.bookingCode!)}
@@ -606,6 +606,15 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                         className="px-2.5 py-1 rounded-lg bg-[#dfff46] hover:bg-[#d2f23a] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
                       >
                         <span>Open on SportyBet</span>
+                        <span aria-hidden="true">↗</span>
+                      </a>
+                      <a
+                        href={`https://www.football.com/ng/?shareCode=${encodeURIComponent(msg.slip.bookingCode)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#eef4f0] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                      >
+                        <span>Open on Football.com</span>
                         <span aria-hidden="true">↗</span>
                       </a>
                     </div>
