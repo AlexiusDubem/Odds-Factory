@@ -788,3 +788,44 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     extraLink: isRolloverAsk ? { label: 'Track your daily rollover here', url: WEB_ROUTES.rollover } : detailedLink,
   })
 }
+
+export async function handleIncomingWhatsAppImage(jid, { imageBase64 = '', imageMimeType = 'image/jpeg', caption = '' } = {}) {
+  const session = getSession(jid)
+  const ctxPicks = session.lastAuditedLegs?.length ? session.lastAuditedLegs : (session.lastPicks || [])
+  const currentHistory = Array.isArray(session.history) ? session.history : []
+  const promptText = String(caption || '').trim() || 'Scan and audit this bet slip screenshot'
+
+  const res = await askVercelAnalyst(promptText, currentHistory, ctxPicks, {
+    imageBase64,
+    imageMimeType,
+  })
+
+  const nextHistory = appendTurnHistory(
+    appendTurnHistory(currentHistory, 'user', `[Screenshot] ${promptText}`),
+    'assistant',
+    res?.reply || (res?.slip?.picks?.length ? `Audited ${res.slip.picks.length} legs from screenshot.` : '')
+  )
+
+  if (res?.slip?.picks?.length) {
+    await attachBookingCodeToSlip(res)
+    const hasFailedLegs = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
+    setSession(jid, {
+      step: hasFailedLegs ? 'awaiting_booking_recovery' : 'idle',
+      lastPicks: res.slip.picks,
+      lastAuditedLegs: res.slip.picks,
+      failedLegIndices: hasFailedLegs ? res.slip.failedLegIndices : [],
+      lastPrompt: promptText,
+      lastHeading: '',
+      history: nextHistory,
+      failCount: 0,
+    })
+    return formatAnalystSlipResponse(res, '', true)
+  }
+
+  setSession(jid, { step: 'idle', history: nextHistory })
+  return formatNaturalChatReply(
+    res?.reply || 'Could not read clear games from that screenshot. Try a closer crop or paste the booking code.',
+    { channel: 'whatsapp' }
+  )
+}
+

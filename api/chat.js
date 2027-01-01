@@ -12,7 +12,11 @@ import dns from 'node:dns'
 try { dns.setDefaultResultOrder('ipv4first') } catch {}
 
 import { callGemini, stripUserPii } from './_lib/gemini-client.js'
+import { parseBetSlipScreenshot } from './_lib/screenshot-parser.js'
 import picksHandler from './today-sure-picks.js'
+import loadHandler from './load.js'
+import evalLegsHandler from './eval-legs.js'
+import { extractAuditedLegsFromShareData } from './_lib/bot-brain.js'
 import { batchAnalyzeWithOFIAndScraper } from './_lib/ofi-unified-intel.js'
 import { CORE_SPORTYBET_MARKET_IDS } from './_lib/allowed-markets.js'
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
@@ -1397,6 +1401,140 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
   }
 }
 
+async function runScreenshotAudit(imageBase64, imageMimeType, captionText = '', deps = {}) {
+  const parseImpl = deps.parseBetSlipScreenshot || parseBetSlipScreenshot
+  const parsed = await parseImpl({
+    imageBase64,
+    mimeType: imageMimeType,
+    caption: captionText,
+    deps,
+  })
+
+  if (!parsed.success) {
+    return {
+      success: true,
+      mode: 'screenshot_audit',
+      reply: parsed.error || 'Could not read that screenshot. Please send a clearer crop or paste the booking code.',
+      slip: null,
+      screenshotMeta: { ok: false, bookmaker: null, bookingCode: null, extractedLegCount: 0 },
+    }
+  }
+
+  const screenshotMeta = {
+    ok: true,
+    isBetSlip: parsed.isBetSlip,
+    bookmaker: parsed.bookmaker,
+    bookingCode: parsed.bookingCode,
+    totalOdds: parsed.totalOdds,
+    extractedLegCount: parsed.legs.length,
+    summary: parsed.summary,
+  }
+
+  if (!parsed.isBetSlip && !parsed.bookingCode && parsed.legs.length === 0) {
+    return {
+      success: true,
+      mode: 'screenshot_audit',
+      reply: parsed.summary
+        ? `I scanned your image: ${parsed.summary} Send a bet slip screenshot, a SportyBet/Football.com code, or ask for picks and I'll build or audit it.`
+        : 'That image does not look like a readable bet slip. Send a clearer bet slip screenshot, a SportyBet/Football.com code, or tell me what odds you want.',
+      slip: null,
+      screenshotMeta,
+    }
+  }
+
+  const bookmakerLow = String(parsed.bookmaker || '').toLowerCase()
+  const isNativeBookmaker =
+    bookmakerLow.includes('sporty') || bookmakerLow.includes('football.com') || bookmakerLow === 'unknown'
+
+  // 1) If a SportyBet / Football.com booking code is visibly printed, load & audit it directly first
+  if (parsed.bookingCode && isNativeBookmaker) {
+    try {
+      const loadFn = deps.loadHandler || loadHandler
+      let loaded = null
+      await loadFn(
+        { method: 'GET', query: { code: parsed.bookingCode, bookmaker: bookmakerLow.includes('football') ? 'football' : 'sportybet' } },
+        { status() { return this }, setHeader() {}, json(d) { loaded = d; return this } }
+      )
+      const legs = extractAuditedLegsFromShareData(loaded, 'ss-leg')
+      if (legs.length > 0) {
+        const evalFn = deps.evalLegsHandler || evalLegsHandler
+        let evalData = null
+        await evalFn(
+          { method: 'POST', body: { legs, goal: { mode: 'balanced' } } },
+          { status() { return this }, setHeader() {}, json(d) { evalData = d; return this } }
+        )
+        const evals = evalData?.evals || []
+        const picks = legs.map((leg) => {
+          const ev = evals.find((e) => e.legId === leg.id)
+          const isRisky = Boolean(ev?.shouldDrop || ev?.status === 'RISKY')
+          return {
+            ...leg,
+            probability: typeof ev?.trueProbability === 'number' ? ev.trueProbability : null,
+            rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+            marketProbability: typeof ev?.marketProbability === 'number' ? ev.marketProbability : (leg.odds > 1 ? Number((1 / leg.odds).toFixed(6)) : null),
+            probabilitySource: ev?.ofiVersion ? 'model' : 'market-based',
+            ratingLabel: getPickRatingLabel({
+              ...leg,
+              rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+              ofiVersion: ev?.ofiVersion || null,
+            }),
+            isRisky,
+            status: ev?.status || (isRisky ? 'RISKY' : 'SAFE'),
+            closestSwap: ev?.closestSwap || null,
+            modelRationale: ev?.reason || (isRisky ? 'Flagged higher risk by OFI audit.' : 'Passed live OFI audit.'),
+          }
+        })
+        const combinedOdds = Number(picks.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
+        const slipMetrics = computeSlipMetrics(picks)
+        const survivalProb = computeSlipWinChancePct(picks)
+        const riskyCount = picks.filter((p) => p.isRisky).length
+        return {
+          success: true,
+          mode: 'screenshot_audit',
+          reply: `Identified ${parsed.bookmaker !== 'Unknown' ? `${parsed.bookmaker} ` : ''}code ${parsed.bookingCode} from your screenshot and audited ${picks.length} live legs (@${combinedOdds.toFixed(2)}x${riskyCount > 0 ? ` · ${riskyCount} risky leg(s) flagged` : ' · all legs passed OFI check'}). Ready to swap or book on SportyBet & Football.com!`,
+          slip: {
+            title: `Screenshot Audit · ${parsed.bookingCode} (${combinedOdds.toFixed(2)}x)`,
+            combinedOdds,
+            survivalProb,
+            slipMetrics,
+            picks,
+          },
+          screenshotMeta,
+        }
+      }
+    } catch {
+      // Fall back cleanly to resolving visibly printed legs
+    }
+  }
+
+  // 2) Resolve visibly printed matches & markets live against SportyBet / Football.com
+  if (parsed.legs.length > 0) {
+    const resolveFn = deps.runParseAndAuditSlip || runParseAndAuditSlip
+    const audited = await resolveFn(captionText || 'Screenshot bet slip', parsed.legs)
+    const matchedCount = audited?.slip?.picks?.length || 0
+    const sourceTag = parsed.bookmaker && parsed.bookmaker !== 'Unknown' ? ` from your ${parsed.bookmaker} screenshot` : ' from your screenshot'
+    const prefix = matchedCount > 0
+      ? `Scanned ${parsed.legs.length} leg(s)${sourceTag}${parsed.bookingCode ? ` (code ${parsed.bookingCode})` : ''} and matched ${matchedCount} live on SportyBet / Football.com. `
+      : `Read ${parsed.legs.length} leg(s)${sourceTag}, `
+    return {
+      ...audited,
+      mode: 'screenshot_audit',
+      reply: `${prefix}${audited?.reply || ''}`.trim(),
+      screenshotMeta,
+    }
+  }
+
+  return {
+    success: true,
+    mode: 'screenshot_audit',
+    reply: parsed.bookingCode
+      ? `Detected booking code ${parsed.bookingCode}${parsed.bookmaker !== 'Unknown' ? ` (${parsed.bookmaker})` : ''} in your screenshot, but it could not be loaded on SportyBet / Football.com (it may be expired or from another bookmaker without visible match lines).`
+      : 'Could not read clear match names and selections from that screenshot. Try a closer crop showing the teams and picks.',
+    slip: null,
+    screenshotMeta,
+  }
+}
+
 export default async function handler(req, res, deps = {}) {
   const geminiImpl = deps.callGemini || callGemini
   if (req.method !== 'POST') {
@@ -1412,13 +1550,27 @@ export default async function handler(req, res, deps = {}) {
   if (typeof body === 'string') {
     try { body = JSON.parse(body) } catch { body = {} }
   }
-  const { message = '', history = [], currentPicks = [] } = body
+  const {
+    message = '',
+    history = [],
+    currentPicks = [],
+    imageBase64 = '',
+    imageMimeType = 'image/jpeg',
+    image = '',
+  } = body
+  const rawImage = String(imageBase64 || image || '').trim()
   const userText = String(message || '').trim()
-  if (!userText) {
-    return res.status(400).json({ success: false, error: 'Missing message' })
+  if (!userText && !rawImage) {
+    return res.status(400).json({ success: false, error: 'Missing message or image' })
   }
 
   try {
+    // 0. Multimodal Screenshot Identification & Live Audit
+    if (rawImage) {
+      const ssResult = await runScreenshotAudit(rawImage, imageMimeType, userText, deps)
+      return res.status(200).json(ssResult)
+    }
+
     const hasCurrentPicks = Array.isArray(currentPicks) && currentPicks.length > 0
     const heurIntent = parseBotIntent(userText, { hasCurrentPicks })
 
@@ -1526,7 +1678,9 @@ Return ONLY valid JSON matching the selected mode fields.`,
 WHAT ODDS FACTORY ACTUALLY DOES (NEVER CONTRADICT):
 - Covered sports (3): Football (full OFI ML probabilities + live form, H2H, xG, venue splits, injuries), Basketball (NBA, NCAA, Euroleague, NBL, global — live SportyBet winners, spreads, overs/unders, team totals, honestly market-based), and Ice Hockey (NHL, IIHF, AHL, OHL, WHL, global — live winners, 1X2, double chance, overs/unders, individual team overs/unders, honestly market-based).
 - Strict Midnight Overnight games: When the user asks for midnight / overnight / "till I wake up" games, we strictly use 00:00–09:30 WAT overnight fixtures and never sneak daytime games in.
-- Bookmakers: SportyBet and Football.com (both share the exact same live booking codes & links — every code opens directly on SportyBet AND Football.com). Politely decline Bet9ja/1xBet/BetKing/MSport codes and offer a SportyBet / Football.com slip instead.
+- Bookmakers: SportyBet and Football.com (both share the exact same live booking codes & links — every code opens directly on SportyBet AND Football.com). Politely decline Bet9ja/1xBet/BetKing/MSport codes and offer a SportyBet / Football.com slip instead — or invite them to send a screenshot of any slip so we can identify its picks and rebuild/audit them on SportyBet & Football.com!
+- Screenshot Identification: Users can upload or paste bet slip screenshots directly on Web Chat, Slip Audit, WhatsApp, or Telegram to read codes/matches, audit risk, and book on SportyBet & Football.com.
+- Expanded Markets: Supports Any Team 2UP (60301), Home/Away 1UP/2UP/3UP, DrawSave, Never Down, Any Team Over 1.5, 2+/3+ Goals in a Row, Highest Scoring Half, Goal in Both Halves, No Draw & BTTS, Corners 1X2, Match/Half Cards, Penalty Awarded, and more.
 - Unsupported sports: Tennis, Cricket, NFL, MLB, UFC, Virtuals, Esports aren't supported yet — mention clearly that we cover Football, Basketball, and Ice Hockey.
 - Honesty: Never promise wins, never claim fixed games, never invent scores, stats, or odds not in context, never mention "Opta" or "FotMob".
 

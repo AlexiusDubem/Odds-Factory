@@ -509,10 +509,44 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
   await recordBotTelemetry({ chatId, fromUser, command: '/audit', detail: code, legsCount: legs.length, combinedOdds })
 }
 
-async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser = null, command = '/ask' } = {}) {
+async function downloadTelegramImageAsBase64(fileId, fallbackMime = 'image/jpeg') {
+  const token = String(process.env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!token || !fileId) return null
+  try {
+    const metaResp = await fetch(
+      `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+      { signal: AbortSignal.timeout(8000) }
+    )
+    if (!metaResp.ok) return null
+    const meta = await metaResp.json().catch(() => null)
+    const filePath = meta?.result?.file_path
+    if (!filePath) return null
+    const binResp = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+      signal: AbortSignal.timeout(12000),
+    })
+    if (!binResp.ok) return null
+    const buf = Buffer.from(await binResp.arrayBuffer())
+    if (!buf.length || buf.length > 5.5 * 1024 * 1024) return null
+    const ext = String(filePath).split('.').pop()?.toLowerCase() || ''
+    const inferredMime =
+      ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : fallbackMime
+    return {
+      imageBase64: buf.toString('base64'),
+      imageMimeType: inferredMime,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function handleChatPrompt(
+  chatId,
+  promptText,
+  { autoBook = false, fromUser = null, command = '/ask', imageBase64 = '', imageMimeType = 'image/jpeg' } = {}
+) {
   const clean = String(promptText || '').trim()
-  if (!clean) {
-    await sendTelegramMessage(chatId, 'Send a question or request, e.g. <code>/book 100 odds over goals, 1x2, double chance</code>.')
+  if (!clean && !imageBase64) {
+    await sendTelegramMessage(chatId, 'Send a question, a bet slip screenshot, or a request like <code>/book 100 odds over goals, 1x2, double chance</code>.')
     return
   }
 
@@ -520,13 +554,19 @@ async function handleChatPrompt(chatId, promptText, { autoBook = false, fromUser
   const sess = await getTelegramSession(chatId)
   const currentPicks = Array.isArray(sess.lastPicks) ? sess.lastPicks : []
   const currentHistory = Array.isArray(sess.history) ? sess.history : []
+  const effectivePrompt = clean || 'Scan and audit this bet slip screenshot'
   const chatRes = await invokeLocalHandler(chatHandler, {
     method: 'POST',
-    body: { message: clean, history: currentHistory, currentPicks },
+    body: {
+      message: effectivePrompt,
+      history: currentHistory,
+      currentPicks,
+      ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
+    },
   })
   const data = chatRes.data || {}
   const nextHistory = appendTurnHistory(
-    appendTurnHistory(currentHistory, 'user', clean),
+    appendTurnHistory(currentHistory, 'user', imageBase64 ? `[Screenshot] ${effectivePrompt}` : effectivePrompt),
     'assistant',
     data?.reply || (data?.slip?.picks?.length ? `Built ${data.slip.picks.length}-leg slip at ${data.slip.combinedOdds}x.` : '')
   )
@@ -857,6 +897,28 @@ export default async function handler(req, res) {
     const chatId = msg?.chat?.id
     const fromUser = msg?.from || null
     const text = String(msg?.text || '').trim()
+    const photoArr = Array.isArray(msg?.photo) ? msg.photo : []
+    const docImg = msg?.document && String(msg.document.mime_type || '').startsWith('image/') ? msg.document : null
+    if (chatId && (photoArr.length > 0 || docImg)) {
+      const targetFileId = photoArr.length > 0 ? photoArr[photoArr.length - 1]?.file_id : docImg?.file_id
+      const fallbackMime = docImg?.mime_type || 'image/jpeg'
+      const caption = String(msg?.caption || '').trim()
+      await sendTelegramTyping(chatId)
+      const media = await downloadTelegramImageAsBase64(targetFileId, fallbackMime)
+      if (!media) {
+        await sendTelegramMessage(chatId, '⚠️ Could not download that screenshot right now. Try resending or paste the booking code.')
+      } else {
+        await setPendingAction(chatId, null)
+        await handleChatPrompt(chatId, caption || 'Scan and audit this bet slip screenshot', {
+          autoBook: true,
+          fromUser,
+          command: '/screenshot',
+          imageBase64: media.imageBase64,
+          imageMimeType: media.imageMimeType,
+        })
+      }
+      return res.status(200).json({ ok: true })
+    }
     if (!chatId || !text) {
       return res.status(200).json({ ok: true })
     }

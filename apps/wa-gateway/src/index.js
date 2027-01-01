@@ -20,11 +20,12 @@ import { Boom } from '@hapi/boom'
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys'
-import { handleIncomingWhatsAppText } from './leo-menu.js'
+import { handleIncomingWhatsAppText, handleIncomingWhatsAppImage } from './leo-menu.js'
 
 const PORT = Number(process.env.PORT || 3010)
 const WA_BOT_NUMBER = String(process.env.WA_BOT_NUMBER || '2349045814444').replace(/\D/g, '')
@@ -346,7 +347,15 @@ async function startGateway() {
         const jid = !isGroup && rawJid.endsWith('@lid') && altJid.endsWith('@s.whatsapp.net')
           ? altJid
           : rawJid
-        if (!rawText && !isGroup) continue
+        const innerMsg =
+          msg?.message?.ephemeralMessage?.message ||
+          msg?.message?.viewOnceMessage?.message ||
+          msg?.message?.viewOnceMessageV2?.message ||
+          msg?.message ||
+          null
+        const imageMsg = innerMsg?.imageMessage || null
+
+        if (!rawText && !imageMsg && !isGroup) continue
 
         let text = rawText
         const senderJid = isGroup ? (msg.key.participant || jid) : jid
@@ -355,11 +364,11 @@ async function startGateway() {
           const { tagged, botIds } = isBotTaggedInGroup(msg, rawText, sock)
           if (!tagged) continue
           text = stripBotMentions(rawText, botIds)
-          // If the user only tagged the bot with no extra words, treat as "hi" (show menu)
-          if (!text) text = 'hi'
+          // If the user only tagged the bot with no extra words (and no image), treat as "hi" (show menu)
+          if (!text && !imageMsg) text = 'hi'
         }
 
-        if (!text) continue
+        if (!text && !imageMsg) continue
 
         if (isRateLimited(senderJid)) {
           await enqueueSafeReply(
@@ -372,6 +381,58 @@ async function startGateway() {
         }
 
         const sessionKey = isGroup ? `${jid}::${senderJid}` : jid
+
+        // Incoming bet slip screenshot -> download media buffer and send straight to Vision Audit
+        if (imageMsg) {
+          try {
+            const buffer = await downloadMediaMessage(
+              msg,
+              'buffer',
+              {},
+              { logger, reuploadRequest: sock.updateMediaMessage }
+            )
+            if (!buffer || buffer.length === 0) {
+              await enqueueSafeReply(
+                sock,
+                jid,
+                '⚠️ Could not download that image. Please resend the screenshot.',
+                isGroup ? { quoted: msg, mentions: [senderJid] } : undefined
+              )
+              continue
+            }
+            if (buffer.length > 5.5 * 1024 * 1024) {
+              await enqueueSafeReply(
+                sock,
+                jid,
+                '⚠️ That screenshot is over 5.5 MB. Please crop or resend a smaller screenshot.',
+                isGroup ? { quoted: msg, mentions: [senderJid] } : undefined
+              )
+              continue
+            }
+            const reply = await handleIncomingWhatsAppImage(sessionKey, {
+              imageBase64: buffer.toString('base64'),
+              imageMimeType: imageMsg.mimetype || 'image/jpeg',
+              caption: text,
+            })
+            if (reply) {
+              await enqueueSafeReply(
+                sock,
+                jid,
+                reply,
+                isGroup ? { quoted: msg, mentions: [senderJid] } : undefined
+              )
+            }
+          } catch (err) {
+            logger.error({ err: err?.message || err, jid, senderJid }, 'Error handling WhatsApp image screenshot')
+            await enqueueSafeReply(
+              sock,
+              jid,
+              '⚠️ Temporary error scanning that screenshot. Try again or paste the booking code.',
+              isGroup ? { quoted: msg, mentions: [senderJid] } : undefined
+            )
+          }
+          continue
+        }
 
         const processBufferedMessage = async (combinedText, lastMsg) => {
           try {

@@ -14,6 +14,7 @@ import {
   handleFixtureAnalysis,
   handleMatchIntelligence,
   handleEventMarkets,
+  handleParseScreenshot,
 } from './_lib/intel-handlers.js'
 
 export const config = { maxDuration: 30 }
@@ -26,6 +27,7 @@ function resolveAction(req) {
   if (urlPath.endsWith('/fixture-analysis')) return 'fixture-analysis'
   if (urlPath.endsWith('/match-intelligence')) return 'match-intelligence'
   if (urlPath.endsWith('/event-markets')) return 'event-markets'
+  if (urlPath.endsWith('/parse-screenshot')) return 'parse-screenshot'
   return ''
 }
 
@@ -35,9 +37,10 @@ export default async function handler(req, res) {
   if (action === 'fixture-analysis') return handleFixtureAnalysis(req, res)
   if (action === 'match-intelligence') return handleMatchIntelligence(req, res)
   if (action === 'event-markets') return handleEventMarkets(req, res)
+  if (action === 'parse-screenshot') return handleParseScreenshot(req, res)
 
   return res.status(400).json({
     success: false,
-    error: 'Missing or unsupported intel action. Use batch-rationales, fixture-analysis, match-intelligence, or event-markets.',
+    error: 'Missing or unsupported intel action. Use batch-rationales, fixture-analysis, match-intelligence, event-markets, or parse-screenshot.',
   })
 }

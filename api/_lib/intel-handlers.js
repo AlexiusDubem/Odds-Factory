@@ -759,3 +759,51 @@ export async function handleEventMarkets(req, res) {
     return res.status(500).json({ success: false, hasOptaData: false, error: err.message, picks: [], markets: [] })
   }
 }
+
+// ── 5. Bet Slip Screenshot Identification (Web Slip Editor & API) ─────────────
+
+export async function handleParseScreenshot(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' })
+  }
+
+  let body = req.body || {}
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body) } catch { body = {} }
+  }
+
+  const imageBase64 = body.imageBase64 || body.image || ''
+  const imageMimeType = body.imageMimeType || body.mimeType || 'image/jpeg'
+  const caption = String(body.caption || body.message || '').trim()
+
+  if (!imageBase64) {
+    return res.status(400).json({ success: false, error: 'Missing imageBase64 payload.' })
+  }
+
+  try {
+    const { default: chatHandler } = await import('../chat.js')
+    let chatData = null
+    let statusCode = 200
+    await chatHandler(
+      {
+        method: 'POST',
+        headers: req.headers || {},
+        body: {
+          message: caption || 'Audit this bet slip screenshot',
+          imageBase64,
+          imageMimeType,
+        },
+      },
+      {
+        status(c) { statusCode = c; return this },
+        setHeader() {},
+        json(d) { chatData = d; return this },
+      }
+    )
+    return res.status(statusCode).json(chatData || { success: false, error: 'Screenshot parsing failed.' })
+  } catch (err) {
+    console.error('Error in /api/intel?action=parse-screenshot:', err)
+    return res.status(500).json({ success: false, error: err?.message || 'Screenshot parsing error' })
+  }
+}
+

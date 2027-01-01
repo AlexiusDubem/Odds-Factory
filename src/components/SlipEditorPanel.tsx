@@ -83,6 +83,8 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
   const [bookingCode, setBookingCode]     = useState('')
   const [isLoading, setIsLoading]         = useState(false)
+  const [isScanningScreenshot, setIsScanningScreenshot] = useState(false)
+  const screenshotInputRef = useRef<HTMLInputElement>(null)
   const [goalMode, setGoalMode] = useState<OptimizationMode>('balanced')
   const [targetOdds, setTargetOdds] = useState<number | ''>(20)
   const [targetSurvival, setTargetSurvival] = useState<number | ''>(60)
@@ -739,6 +741,81 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
     eventMarketsCache.current.clear()
   }
 
+  const handleScanScreenshot = async (file: File | null | undefined) => {
+    if (!file || isScanningScreenshot) return
+    setIsScanningScreenshot(true)
+    setEditLog([])
+    setHasOptimized(false)
+    eventMarketsCache.current.clear()
+
+    try {
+      const { prepareScreenshotFile } = await import('../utils/screenshotImage')
+      const prepared = await prepareScreenshotFile(file)
+      const resp = await fetch('/api/intel?action=parse-screenshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: prepared.base64,
+          imageMimeType: prepared.mimeType,
+          caption: 'Audit this bet slip screenshot',
+        }),
+        signal: AbortSignal.timeout(45000),
+      })
+      const data = await resp.json().catch(() => null)
+      const picks = Array.isArray(data?.slip?.picks) ? data.slip.picks : []
+      if (!data?.success || picks.length === 0) {
+        toast('warning', 'Screenshot Scan', data?.reply || data?.error || 'Could not match live games from that screenshot.')
+        return
+      }
+
+      const legs: SlipLeg[] = picks.map((p: any, idx: number) => {
+        const hasProb = typeof p.probability === 'number' && Number.isFinite(p.probability) && p.probability > 0
+        const probPct = hasProb ? (p.probability <= 1 ? Math.round(p.probability * 100) : Math.round(p.probability)) : 0
+        return {
+          id: p.id || `ss-leg-${Date.now()}-${idx}`,
+          matchId: String(p.eventId || p.matchId || `ev-${idx}`),
+          matchLabel: p.matchLabel || `${p.homeTeam || 'Home'} vs ${p.awayTeam || 'Away'}`,
+          sport: p.sport || 'football',
+          profile: 'balanced',
+          market: p.market || '1X2',
+          odds: Number(p.odds) || 1.5,
+          probability: probPct,
+          ev: typeof p.ev === 'number' && Number.isFinite(p.ev) ? p.ev : 0,
+          tier: (probPct >= 72 ? 1 : probPct >= 56 ? 2 : 3) as 1 | 2 | 3,
+          rationale: p.modelRationale || '',
+          hasOptaData: undefined,
+          rawSelection: {
+            eventId: String(p.eventId || p.rawSelection?.eventId || ''),
+            marketId: String(p.marketId || p.rawSelection?.marketId || ''),
+            outcomeId: String(p.outcomeId || p.rawSelection?.outcomeId || ''),
+            specifier: String(p.specifier || p.rawSelection?.specifier || ''),
+            estimateStartTime: p.estimateStartTime ?? p.rawSelection?.estimateStartTime ?? null,
+          },
+        }
+      })
+
+      const newSlip: Slip = {
+        id: `ss-slip-${Date.now()}`,
+        name: data.slip.title || `Screenshot Slip (${legs.length} games)`,
+        mode: 'single_acca',
+        legs,
+        combinedOdds: calcCombinedOdds(legs),
+        survivalProbability: calcSurvival(legs),
+        createdAt: new Date().toISOString(),
+        stakePercent: 10,
+        stakeAmount: 1000,
+        status: 'pending',
+      }
+      setSlips([newSlip])
+      toast('success', 'Screenshot Loaded', data.reply || `Identified ${legs.length} live games from your screenshot.`)
+      await runOptaAudit(newSlip, false)
+    } catch (err: any) {
+      toast('error', 'Screenshot Scan Failed', err?.message || 'Could not scan that screenshot right now.')
+    } finally {
+      setIsScanningScreenshot(false)
+    }
+  }
+
   // ─── RENDER — empty state ─────────────────────────────────────────────────
 
   if (slips.length === 0) {
@@ -749,7 +826,7 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
           <CompactBanner
             eyebrow="Slip Audit"
             title="Audit a SportyBet / Football.com Code"
-            subtitle="Paste a booking code or share link to check risk and swap weak legs."
+            subtitle="Paste a booking code, share link, or scan a bet slip screenshot to audit risk and swap weak legs."
           />
 
           <form onSubmit={handleLoadBookingCode} className="bg-white border border-[#e3e9e5] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
@@ -759,17 +836,45 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
               placeholder="e.g. X60VQ9 or share link"
               value={bookingCode}
               onChange={(e) => setBookingCode(e.target.value)}
-              disabled={isLoading}
+              disabled={isLoading || isScanningScreenshot}
               className="w-full px-4 py-3 rounded-xl bg-[#fafcfa] border border-[#e5e9e5] focus:border-[#183b2d] text-[#16201c] placeholder:text-[#8a9690] focus:outline-none text-center font-mono font-bold tracking-[0.14em] text-base transition-colors"
             />
             <button
               id="load-code-btn"
               type="submit"
-              disabled={isLoading || !bookingCode.trim()}
+              disabled={isLoading || isScanningScreenshot || !bookingCode.trim()}
               className="w-full py-3 px-5 rounded-xl bg-[#16201c] hover:bg-[#202d28] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-all disabled:opacity-50"
             >
               <UiIcon name={isLoading ? 'refresh' : 'lightning'} size={15} className={`text-[#dfff46] ${isLoading ? 'animate-spin' : ''}`} />
               <span>{isLoading ? 'Loading & auditing…' : 'Load & Audit Code'}</span>
+            </button>
+
+            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-zinc-400 pt-0.5">
+              <div className="h-px flex-1 bg-[#e5e9e5]" />
+              <span>or</span>
+              <div className="h-px flex-1 bg-[#e5e9e5]" />
+            </div>
+
+            <input
+              ref={screenshotInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                void handleScanScreenshot(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              id="scan-screenshot-btn"
+              type="button"
+              disabled={isLoading || isScanningScreenshot}
+              onClick={() => screenshotInputRef.current?.click()}
+              className="w-full py-2.5 px-5 rounded-xl bg-[#f2f7f4] hover:bg-[#e5efe8] border border-[#cde0d4] text-[#183b2d] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+            >
+              <UiIcon name={isScanningScreenshot ? 'refresh' : 'audit'} size={15} className={isScanningScreenshot ? 'animate-spin' : ''} />
+              <span>{isScanningScreenshot ? 'Scanning screenshot…' : 'Scan Bet Slip Screenshot'}</span>
             </button>
           </form>
         </div>

@@ -251,16 +251,48 @@ async function handleAuditCode(waId, rawCode) {
   return lines.join('\n')
 }
 
-async function runAnalyst(message, currentPicks = [], history = []) {
+async function runAnalyst(message, currentPicks = [], history = [], media = null) {
   const res = await invokeLocalHandler(chatHandler, {
     method: 'POST',
     body: {
       message,
       history: Array.isArray(history) ? history : [],
       currentPicks: Array.isArray(currentPicks) ? currentPicks : [],
+      ...(media?.imageBase64 ? { imageBase64: media.imageBase64, imageMimeType: media.imageMimeType || 'image/jpeg' } : {}),
     },
   })
   return res.data
+}
+
+export async function routeLeoImageMessage(waId, { imageBase64 = '', imageMimeType = 'image/jpeg', caption = '' } = {}) {
+  const session = await getSession(waId)
+  const curHistory = Array.isArray(session.history) ? session.history : []
+  const promptText = String(caption || '').trim() || 'Scan and audit this bet slip screenshot'
+  const res = await runAnalyst(promptText, session.lastPicks || [], curHistory, { imageBase64, imageMimeType })
+  const nextHistory = appendTurnHistory(
+    appendTurnHistory(curHistory, 'user', `[Screenshot] ${promptText}`),
+    'assistant',
+    res?.reply || (res?.slip?.picks?.length ? `Audited ${res.slip.picks.length} legs from screenshot.` : '')
+  )
+
+  if (res?.slip?.picks?.length) {
+    await attachCloudBookingCode(res)
+    const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
+    await setSession(waId, {
+      step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
+      lastPicks: res.slip.picks,
+      failedLegIndices: hasFailed ? res.slip.failedLegIndices : [],
+      history: nextHistory,
+      failCount: 0,
+    })
+    return formatAnalystSlipResponse(res, '', false)
+  }
+
+  await setSession(waId, { step: 'idle', history: nextHistory })
+  return formatNaturalChatReply(
+    res?.reply || 'Could not read clear games from that screenshot. Try a closer crop or paste the booking code.',
+    { channel: 'whatsapp' }
+  )
 }
 
 export async function routeLeoMessage(waId, rawText, pushName = '') {
@@ -511,6 +543,34 @@ async function sendWhatsAppCloudMessage(phoneNumberId, to, bodyText) {
   }
 }
 
+async function downloadWhatsAppCloudMedia(mediaId, fallbackMime = 'image/jpeg') {
+  const token = String(process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+  if (!token || !mediaId) return null
+  try {
+    const metaResp = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(mediaId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!metaResp.ok) return null
+    const meta = await metaResp.json().catch(() => null)
+    const mediaUrl = meta?.url
+    if (!mediaUrl) return null
+    const binResp = await fetch(mediaUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(12000),
+    })
+    if (!binResp.ok) return null
+    const buf = Buffer.from(await binResp.arrayBuffer())
+    if (!buf.length || buf.length > 5.5 * 1024 * 1024) return null
+    return {
+      imageBase64: buf.toString('base64'),
+      imageMimeType: meta?.mime_type || binResp.headers.get('content-type') || fallbackMime,
+    }
+  } catch {
+    return null
+  }
+}
+
 export async function handleWhatsAppWebhook(req, res) {
   // 1. Meta Webhook Verification Handshake
   if (req.method === 'GET') {
@@ -549,6 +609,20 @@ export async function handleWhatsAppWebhook(req, res) {
           const from = String(msg?.from || '').trim()
           const msgType = msg?.type
           if (!from) continue
+
+          if (msgType === 'image' && msg?.image?.id) {
+            const media = await downloadWhatsAppCloudMedia(msg.image.id, msg.image.mime_type || 'image/jpeg')
+            const reply = media
+              ? await routeLeoImageMessage(from, {
+                  ...media,
+                  caption: msg?.image?.caption || '',
+                })
+              : '⚠️ Could not download that screenshot from WhatsApp right now. Try resending or paste the booking code.'
+            if (reply) {
+              await sendWhatsAppCloudMessage(phoneNumberId, from, reply)
+            }
+            continue
+          }
 
           const text =
             msgType === 'text'

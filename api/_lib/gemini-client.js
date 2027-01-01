@@ -301,3 +301,140 @@ export async function callAiProvider({
 export async function callGemini(options = {}) {
   return callAiProvider(options)
 }
+
+/**
+ * Multimodal Vision client for bet slip screenshot identification.
+ * Sends strictly the image + extraction instructions (zero user PII).
+ * Uses Gemini 2.5 Flash / Pro inlineData, falling back to OpenRouter :free vision if configured.
+ */
+export async function callGeminiVision({
+  prompt,
+  imageBase64,
+  mimeType = 'image/jpeg',
+  systemInstruction = '',
+  json = true,
+  temperature = 0.1,
+  maxOutputTokens = 2400,
+  timeoutMs = 15000,
+  models,
+  deps = {},
+} = {}) {
+  const fetchImpl = deps.fetchImpl || globalThis.fetch
+  const env = deps.env || process.env
+  if (!prompt || !imageBase64 || typeof fetchImpl !== 'function') return null
+
+  const cleanBase64 = String(imageBase64)
+    .trim()
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '')
+    .replace(/\s+/g, '')
+  if (!cleanBase64) return null
+
+  const safeMime = /^image\/(jpeg|jpg|png|webp|gif)$/i.test(String(mimeType || ''))
+    ? String(mimeType).toLowerCase().replace('image/jpg', 'image/jpeg')
+    : 'image/jpeg'
+
+  // 1. Primary: Gemini 2.5 Flash / Pro multimodal inlineData
+  const geminiKey = env?.GEMINI_API_KEY
+  if (geminiKey) {
+    const list = Array.isArray(models) && models.length > 0 ? models : AI_PROVIDER_SPECS.gemini.defaultModels
+    for (const model of list) {
+      try {
+        const body = {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: String(prompt) },
+                { inlineData: { mimeType: safeMime, data: cleanBase64 } },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature,
+            maxOutputTokens,
+            ...(json ? { response_mime_type: 'application/json' } : {}),
+          },
+        }
+        if (systemInstruction) {
+          body.systemInstruction = { parts: [{ text: String(systemInstruction) }] }
+        }
+        const resp = await fetchImpl(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-goog-api-key': geminiKey,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(timeoutMs),
+          }
+        )
+        if (!resp.ok) continue
+        const data = await resp.json()
+        const text = data?.candidates?.[0]?.content?.parts
+          ?.map((p) => p?.text || '')
+          .join('')
+          .trim()
+        if (!text) continue
+        if (json) {
+          const parsed = parseGeminiJson(text)
+          if (parsed !== null) return parsed
+        } else {
+          return text
+        }
+      } catch {
+        // Try next Gemini model
+      }
+    }
+  }
+
+  // 2. Fallback: OpenRouter :free multimodal endpoint if configured
+  const openRouterKey = env?.OPENROUTER_API_KEY
+  if (openRouterKey) {
+    try {
+      const resp = await fetchImpl(AI_PROVIDER_SPECS.openrouter.endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openRouterKey}`,
+          'HTTP-Referer': 'https://oddsfactorybetsai.vercel.app',
+          'X-Title': 'Odds Factory',
+        },
+        body: JSON.stringify({
+          model: 'openrouter/free',
+          temperature,
+          max_tokens: maxOutputTokens,
+          messages: [
+            ...(systemInstruction ? [{ role: 'system', content: String(systemInstruction) }] : []),
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: String(prompt) },
+                { type: 'image_url', image_url: { url: `data:${safeMime};base64,${cleanBase64}` } },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (resp.ok) {
+        const data = await resp.json()
+        const text = String(data?.choices?.[0]?.message?.content || '').trim()
+        if (text) {
+          if (json) {
+            const parsed = parseGeminiJson(text)
+            if (parsed !== null) return parsed
+          } else {
+            return text
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
+
+  return null
+}
+
