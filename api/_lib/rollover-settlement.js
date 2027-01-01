@@ -853,8 +853,9 @@ export function evaluateLegAgainstResult(leg, matchRes) {
     if (mText.includes('odd/even') || mText.includes('odd or even')) {
       if (totCorners != null) {
         const isOdd = totCorners % 2 === 1
-        if (marketOnly.includes('odd')) return isOdd ? { status: 'won', reason: `Corners ${totCorners} is Odd — Won.` } : { status: 'lost', reason: `Corners ${totCorners} is Even.` }
-        if (marketOnly.includes('even')) return !isOdd ? { status: 'won', reason: `Corners ${totCorners} is Even — Won.` } : { status: 'lost', reason: `Corners ${totCorners} is Odd.` }
+        const choiceOnly = marketOnly.replace(/odd\s*\/\s*even|odd\s+or\s+even/g, '').trim()
+        if (/\bodd\b/.test(choiceOnly)) return isOdd ? { status: 'won', reason: `Corners ${totCorners} is Odd — Won.` } : { status: 'lost', reason: `Corners ${totCorners} is Even.` }
+        if (/\beven\b/.test(choiceOnly)) return !isOdd ? { status: 'won', reason: `Corners ${totCorners} is Even — Won.` } : { status: 'lost', reason: `Corners ${totCorners} is Odd.` }
       }
     }
     const lineMatch = marketOnly.match(/(over|under)\s*(\d+(?:\.\d+)?)/)
@@ -983,8 +984,9 @@ export function evaluateLegAgainstResult(leg, matchRes) {
     }
     if (mText.includes('odd/even') || mText.includes('odd or even')) {
       const isOdd = hTot % 2 === 1
-      if (marketOnly.includes('odd')) return isOdd ? { status: 'won', reason: `${hTag} (${hTot} goals) is Odd — Won.` } : { status: 'lost', reason: `${hTag} (${hTot} goals) is Even.` }
-      if (marketOnly.includes('even')) return !isOdd ? { status: 'won', reason: `${hTag} (${hTot} goals) is Even — Won.` } : { status: 'lost', reason: `${hTag} (${hTot} goals) is Odd.` }
+      const choiceOnly = marketOnly.replace(/odd\s*\/\s*even|odd\s+or\s+even/g, '').trim()
+      if (/\bodd\b/.test(choiceOnly)) return isOdd ? { status: 'won', reason: `${hTag} (${hTot} goals) is Odd — Won.` } : { status: 'lost', reason: `${hTag} (${hTot} goals) is Even.` }
+      if (/\beven\b/.test(choiceOnly)) return !isOdd ? { status: 'won', reason: `${hTag} (${hTot} goals) is Even — Won.` } : { status: 'lost', reason: `${hTag} (${hTot} goals) is Odd.` }
     }
     if (mText.includes('exact goals')) {
       const actual = (mentionsHome && !mentionsAway) ? hh : (mentionsAway && !mentionsHome) ? ha : hTot
@@ -1293,8 +1295,9 @@ export function evaluateLegAgainstResult(leg, matchRes) {
   if (mText.includes('odd/even') || mText.includes('odd or even')) {
     const actual = (mentionsHome && !mentionsAway) ? h : (mentionsAway && !mentionsHome) ? a : total
     const isOdd = actual % 2 === 1
-    if (marketOnly.includes('odd')) return isOdd ? { status: 'won', reason: `${scoreStr} (${actual} goals) is Odd — Won.` } : { status: 'lost', reason: `${scoreStr} (${actual} goals) is Even.` }
-    if (marketOnly.includes('even')) return !isOdd ? { status: 'won', reason: `${scoreStr} (${actual} goals) is Even — Won.` } : { status: 'lost', reason: `${scoreStr} (${actual} goals) is Odd.` }
+    const choiceOnly = marketOnly.replace(/odd\s*\/\s*even|odd\s+or\s+even/g, '').trim()
+    if (/\bodd\b/.test(choiceOnly)) return isOdd ? { status: 'won', reason: `${scoreStr} (${actual} goals) is Odd — Won.` } : { status: 'lost', reason: `${scoreStr} (${actual} goals) is Even.` }
+    if (/\beven\b/.test(choiceOnly)) return !isOdd ? { status: 'won', reason: `${scoreStr} (${actual} goals) is Even — Won.` } : { status: 'lost', reason: `${scoreStr} (${actual} goals) is Odd.` }
   }
   if (mText.includes('multiscore') || mText.includes('multi score')) {
     const scores = [...marketOnly.matchAll(/(\d+)\s*[:\-]\s*(\d+)/g)]

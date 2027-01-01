@@ -600,8 +600,8 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                                   All-Win Chance: <strong className="text-[#183b2d]">{metrics.allWinChancePct !== null ? `${metrics.allWinChancePct}%` : formatSlipWinChanceLabel(msg.slip!.survivalProb ?? msg.slip!.picks)}</strong>
                                 </span>
                                 <span>·</span>
-                                <span>
-                                  Exp. Return: <strong className="text-[#183b2d]">{metrics.expectedReturnPerUnit !== null ? `${metrics.expectedReturnPerUnit.toFixed(2)}x` : 'not rated'}</strong>
+                                <span title="Average long-run return per 1 unit staked based on estimated hit chance">
+                                  Avg. Payback: <strong className="text-[#183b2d]">{metrics.expectedReturnPerUnit !== null ? `${metrics.expectedReturnPerUnit.toFixed(2)} per 1` : 'not rated'}</strong>
                                 </span>
                                 <span>·</span>
                                 <span>{msg.slip!.picks.length} legs</span>
@@ -612,7 +612,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                                     ₦{Math.round(1000 * msg.slip!.combinedOdds).toLocaleString()}
                                   </strong>
                                 </span>
-                                {metrics.warning && !String(msg.text || '').includes('Negative expected return') && (
+                                {metrics.warning && !/negative expected return/i.test(String(msg.text || '')) && (
                                   <span className="w-full mt-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-sans text-[11px] font-medium">
                                     {metrics.warning}
                                   </span>

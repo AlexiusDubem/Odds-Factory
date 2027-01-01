@@ -252,7 +252,7 @@ async function handleBuildAndBook(
   const lines = [
     `<b>${modeLabel === 'Rollover' ? '📈' : modeLabel === 'Lower-Odds' ? '🛡️' : '⚡'} ${escapeHtml(modeLabel.toUpperCase())} SLIP</b>`,
     `Odds: <b>@${assembled.combinedOdds.toFixed(2)}x</b> · All-Win Chance: <b>${escapeHtml(slipMetrics.allWinChancePct !== null ? `${slipMetrics.allWinChancePct}%` : formatSlipWinChanceLabel(assembled.survivalPct))}</b>`,
-    `Expected Return: <b>${escapeHtml(summary.expectedReturnLabel)}</b>`,
+    ...(summary.expectedReturnLabel !== 'not rated' ? [`Avg. Payback: <b>${escapeHtml(summary.expectedReturnLabel)}</b>`] : []),
     ...(slipMetrics.warning ? [escapeHtml(slipMetrics.warning)] : []),
     '━━━━━━━━━━━━━━━━━━━━',
   ]

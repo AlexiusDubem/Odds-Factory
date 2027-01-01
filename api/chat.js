@@ -27,6 +27,12 @@ import { attachShadowReviewsToPicks } from './_lib/shadow-llm-review.js'
 import { attachShadowNewsTagsToPicks } from './_lib/prematch-news-tags.js'
 import { sanitizePickExplanation } from './_lib/explanation-guard.js'
 import {
+  applyAiResponseGuardrails,
+  shouldIncludeNewYearGreeting,
+  SYSTEM_GUARDRAILS_PROMPT,
+} from './_lib/ai-guardrails.js'
+import { formatMarketRulesContext } from './_lib/market-rules.js'
+import {
   getBalanceGroup,
   getMaxPerBalanceGroup,
   orderWithoutConsecutiveRepeats,
@@ -932,17 +938,19 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
     : ''
 
   const slipMetrics = computeSlipMetrics(shadowReviewedLegs)
-  const expectedText = slipMetrics.expectedReturnPerUnit !== null
-    ? `Expected return: ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit.`
-    : 'Expected return: not rated.'
   const warningText = slipMetrics.warning || ''
+  const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
+  const naturalLead = applyAiResponseGuardrails(
+    gem?.reply || '',
+    `Put together ${formattedLegs.length} solid picks from live ${bmLabel} odds at @${combinedOdds.toFixed(2)}x${survivalLabel !== 'not rated' ? ` (around ${survivalLabel} chance all legs land together)` : ''}.`
+  )
+  const leadMentionsNeg = /negative expected return/i.test(naturalLead)
   const baseReply = shortfallNote
-    ? [shortfallNote, autoExtendedNote, expectedText, warningText].filter(Boolean).join(' ')
+    ? [shortfallNote, autoExtendedNote, warningText].filter(Boolean).join(' ')
     : [
         autoExtendedNote,
-        gem?.reply || `Built a ${formattedLegs.length}-leg ticket at @${combinedOdds.toFixed(2)}x combined odds (${survivalLabel} ticket win probability).`,
-        expectedText,
-        warningText,
+        naturalLead,
+        leadMentionsNeg ? '' : warningText,
       ].filter(Boolean).join(' ')
 
   return {
@@ -1702,27 +1710,28 @@ Return ONLY valid JSON matching the selected mode fields.`,
       return res.status(200).json({ bookmaker: activeBookmaker, ...result })
     }
 
-    // Conversational QA grounded in active slip / live picks (PII stripped)
+    // Conversational QA grounded in active slip + full market rules catalog (PII stripped)
     const contextPicks = Array.isArray(currentPicks) && currentPicks.length > 0
       ? currentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${formatPickProbabilityLabel(p)}) — ${p.modelRationale || ''}`).join('\n')
       : 'No active slip attached.'
+    const matchedRulesContext = formatMarketRulesContext(userText, 4)
+    const includeNewYearOnce = shouldIncludeNewYearGreeting({ history })
+    const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
 
     const qaAnswer = await geminiImpl({
-      prompt: `You are Odds Factory — talk like a sharp, honest, relaxed human sports buddy who actually watches the games and respects the user's time.
+      prompt: `You are Odds Factory — talk freely like a sharp, warm, honest human sports buddy who actually watches matches and chats naturally with people (not a stiff corporate bot).
 
-WHAT ODDS FACTORY ACTUALLY DOES (NEVER CONTRADICT):
-- Covered sports (3): Football (full OFI ML probabilities + live form, H2H, xG, venue splits, injuries), Basketball (NBA, NCAA, Euroleague, NBL, global — live SportyBet winners, spreads, overs/unders, team totals, honestly market-based), and Ice Hockey (NHL, IIHF, AHL, OHL, WHL, global — live winners, 1X2, double chance, overs/unders, individual team overs/unders, honestly market-based).
-- Strict Midnight Overnight games: When the user asks for midnight / overnight / "till I wake up" games, we strictly use 00:00–09:30 WAT overnight fixtures and never sneak daytime games in.
-- Bookmakers: SportyBet and Football.com (both share the exact same live booking codes & links — every code opens directly on SportyBet AND Football.com). Politely decline Bet9ja/1xBet/BetKing/MSport codes and offer a SportyBet / Football.com slip instead — or invite them to send a screenshot of any slip so we can identify its picks and rebuild/audit them on SportyBet & Football.com!
-- Screenshot Identification: Users can upload or paste bet slip screenshots directly on Web Chat, Slip Audit, WhatsApp, or Telegram to read codes/matches, audit risk, and book on SportyBet & Football.com.
-- Expanded Markets: Supports Any Team 2UP (60301), Home/Away 1UP/2UP/3UP, DrawSave, Never Down, Any Team Over 1.5, 2+/3+ Goals in a Row, Highest Scoring Half, Goal in Both Halves, No Draw & BTTS, Corners 1X2, Match/Half Cards, Penalty Awarded, and more.
-- Unsupported sports: Tennis, Cricket, NFL, MLB, UFC, Virtuals, Esports aren't supported yet — mention clearly that we cover Football, Basketball, and Ice Hockey.
-- Honesty: Never promise wins, never claim fixed games, never invent scores, stats, or odds not in context, never mention "Opta" or "FotMob".
+${SYSTEM_GUARDRAILS_PROMPT}
 
-VOICE & STYLE:
-- Sound human and conversational — react to what the user just said (including casual chat, follow-ups, or opinions) instead of dumping a robotic FAQ template or bullet wall unless they explicitly ask for a list.
-- Use the conversation history naturally so it feels like one continuous chat.
-- Keep replies concise, direct, and plain text (no noisy markdown asterisks or decorative divider bars).
+WHAT ODDS FACTORY ACTUALLY COVERS (NEVER CONTRADICT):
+- Sports (3): Football (full ML probability model + live form, head-to-head, goals, venue splits, injuries), Basketball (NBA, NCAA, Euroleague, NBL, global — winners, spreads, overs/unders, individual team totals, market-based), and Ice Hockey (NHL, IIHF, AHL, OHL, WHL, global — winners, 1X2, double chance, overs/unders, team totals, market-based).
+- Active bookmaker for this user: ${bmLabel}. We directly support BOTH SportyBet and Football.com (live scraping, booking, and loading — and every generated booking code opens directly on both SportyBet and Football.com). If someone mentions Bet9ja/1xBet/BetKing/MSport, politely explain we book on SportyBet & Football.com, or invite them to drop a screenshot so we can read & rebuild it for them.
+- Strict Midnight Overnight games: When asked for midnight / overnight / "till I wake up" games, we strictly filter 00:00–09:30 WAT overnight fixtures.
+- Screenshot Identification: Users can drop a bet slip screenshot in Web Chat, Slip Audit, WhatsApp, or Telegram to scan, audit risk, and get a SportyBet / Football.com code.
+- Market Rules Mastery: You know all SportyBet & Football.com football settlement rules (Early Payout 1UP/2UP/3UP, Any Team 2UP, Never Down, DrawSave, EarlyGoals 9:59/29:59/49:59 triggers, Home/Away No Bet, Goals in a Row, AND/OR Combos, Halves, Corners, Bookings yellow=1/10pts & red=2/25pts, Time Intervals, Player props, Overtime & Penalty Shootouts).
+- Unsupported sports: Tennis, Cricket, NFL, MLB, UFC, Virtuals, Esports aren't live yet — say so casually and offer Football, Basketball, or Ice Hockey instead.
+${includeNewYearOnce ? '\nSEASONAL NOTE (ONE-TIME ONLY): Today is New Year 2027 and this is the very first message of the chat. You may weave in ONE brief, natural "Happy New Year!" greeting if it fits smoothly — keep it casual and never overdo it.' : '\nSEASONAL NOTE: Do NOT say Happy New Year again unless the user explicitly says it first.'}
+${matchedRulesContext ? `\nVERIFIED SPORTYBET / FOOTBALL.COM SETTLEMENT RULES RELEVANT TO THIS QUESTION:\n${matchedRulesContext}\nExplain these rules in friendly, easy-to-understand human language.` : ''}
 
 Active Slip Context:
 ${contextPicks}
@@ -1732,15 +1741,20 @@ ${(history || []).slice(-8).map((h) => `${h.role}: ${stripUserPii(h.text)}`).joi
 
 Latest Message: ${sanitizedUserText}`,
       json: false,
-      temperature: 0.55,
+      temperature: 0.72,
       maxOutputTokens: 1000,
       timeoutMs: 8500,
     })
 
+    const fallbackQa = includeNewYearOnce
+      ? 'Happy New Year! I’m right here — tell me what Football, Basketball, or Ice Hockey games you’re eyeing, ask how any SportyBet / Football.com market settles, or drop a code/screenshot and we’ll break it down.'
+      : 'I’m here — tell me what Football, Basketball, or Ice Hockey slip you want to look at, ask how any market works, or drop a SportyBet / Football.com code or screenshot.'
+
     return res.status(200).json({
       success: true,
       mode: 'qa',
-      reply: qaAnswer || 'I’m here — drop a Football, Basketball, or Ice Hockey slip idea (like "10 odds football today" or "50 odds NBA & NHL midnight overs"), or paste a SportyBet code and I’ll check it.',
+      bookmaker: activeBookmaker,
+      reply: applyAiResponseGuardrails(qaAnswer, fallbackQa),
       slip: null,
     })
   } catch (err) {

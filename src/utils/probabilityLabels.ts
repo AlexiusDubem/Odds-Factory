@@ -168,7 +168,7 @@ export function computeSlipMetrics(
   const isNegativeExpectedReturn =
     expectedReturnPerUnit !== null && expectedReturnPerUnit < 1.0
   const warning = isNegativeExpectedReturn
-    ? `⚠️ Negative expected return (${expectedReturnPerUnit.toFixed(2)}x per 1 staked) — long-run expectation is below stake.`
+    ? `Heads up: negative expected return — over the long run this averages about ${expectedReturnPerUnit.toFixed(2)}x back per 1.00 staked (bookmaker margin), so keep your stake light.`
     : null
 
   return {
@@ -188,7 +188,7 @@ export function formatSlipMetricsSummary(
   return {
     totalOddsLabel: m.combinedOdds > 0 ? `@${m.combinedOdds.toFixed(2)}x` : '—',
     allWinChanceLabel: m.allWinChancePct !== null ? `${m.allWinChancePct}%` : 'not rated',
-    expectedReturnLabel: m.expectedReturnPerUnit !== null ? `${m.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated',
+    expectedReturnLabel: m.expectedReturnPerUnit !== null ? `${m.expectedReturnPerUnit.toFixed(2)} back per 1 staked` : 'not rated',
     warning: m.warning,
   }
 }

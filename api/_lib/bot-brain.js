@@ -242,7 +242,7 @@ export function formatNaturalSlipMessage(
 
   lines.push(
     '',
-    `${b(`${slip.picks.length} legs · @${totalOdds}x`)} · All-win chance: ${b(hitText)} · Exp. return: ${b(expText)}`
+    `${b(`${slip.picks.length} legs · @${totalOdds}x`)} · All-win chance: ${b(hitText)}${expText && expText !== 'not rated' ? ` · Avg. payback: ${b(expText)}` : ''}`
   )
 
   // Print the negative-EV warning ONCE (skip if already included in aiLead)
@@ -301,7 +301,7 @@ export function formatNaturalSlipMessage(
   } else if (slip.bookingError) {
     lines.push('', `Booking note: ${fmt(slip.bookingError)}`)
   } else if (!isTg) {
-    lines.push('', i('Say "book it" (or C) for the SportyBet code, or tell me any leg to swap or drop.'))
+    lines.push('', i('Say "book it" (or C) for the SportyBet / Football.com code, or tell me any leg to swap or drop.'))
   }
 
   if (rolloverUrl) {
