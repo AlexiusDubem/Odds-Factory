@@ -464,33 +464,40 @@ export function extractMultiSportPicksFromEvent(ev, tournament, sportKey, option
   return picks
 }
 
-async function fetchSportySportPage(sportCfg, timeline, pageNum, fetchImpl) {
+async function fetchSportySportPage(sportCfg, timeline, pageNum, fetchImpl, bookmaker = 'sportybet') {
   const mId = encodeURIComponent(sportCfg.marketIds.join(','))
   const sId = encodeURIComponent(sportCfg.sportId)
 
-  for (const region of SPORTY_REGIONS) {
-    try {
-      const url = `https://www.sportybet.com/api/${region}/factsCenter/pcUpcomingEvents?sportId=${sId}&marketId=${mId}&pageSize=100&pageNum=${pageNum}&timeline=${timeline}&_t=${Date.now()}`
-      const resp = await fetchImpl(url, {
-        headers: { ...SPORTY_HEADERS, Referer: `https://www.sportybet.com/${region}/` },
-        signal: AbortSignal.timeout(8500),
-      })
-      if (!resp.ok) continue
-      const txt = await resp.text()
-      if (!txt || !txt.trim().startsWith('{')) continue
-      const json = JSON.parse(txt)
-      if (json?.bizCode === 10000 && json?.data) {
-        return json.data
+  const hostOrigins =
+    bookmaker === 'football'
+      ? ['https://www.football.com', 'https://www.sportybet.com']
+      : ['https://www.sportybet.com', 'https://www.football.com']
+
+  for (const origin of hostOrigins) {
+    for (const region of SPORTY_REGIONS) {
+      try {
+        const url = `${origin}/api/${region}/factsCenter/pcUpcomingEvents?sportId=${sId}&marketId=${mId}&pageSize=100&pageNum=${pageNum}&timeline=${timeline}&_t=${Date.now()}`
+        const resp = await fetchImpl(url, {
+          headers: { ...SPORTY_HEADERS, Origin: origin, Referer: `${origin}/${region}/` },
+          signal: AbortSignal.timeout(8500),
+        })
+        if (!resp.ok) continue
+        const txt = await resp.text()
+        if (!txt || !txt.trim().startsWith('{')) continue
+        const json = JSON.parse(txt)
+        if (json?.bizCode === 10000 && json?.data) {
+          return json.data
+        }
+      } catch {
+        // Try next regional host sequentially
       }
-    } catch {
-      // Try next regional host sequentially
     }
   }
   return null
 }
 
 /**
- * Fetches live Basketball and/or Ice Hockey picks from SportyBet with strict window filtering
+ * Fetches live Basketball and/or Ice Hockey picks from SportyBet or Football.com with strict window filtering
  * and zero silent auto-expansion for `duration === 'midnight'`.
  */
 export async function fetchMultiSportPicks({
@@ -498,6 +505,7 @@ export async function fetchMultiSportPicks({
   duration = 'today_tomorrow',
   maxHours = 48,
   nowMs = Date.now(),
+  bookmaker = 'sportybet',
   fetchImpl = fetch,
 } = {}) {
   const targetSports = sports.filter((s) => Boolean(SPORTY_SPORT_CONFIG[s]))
@@ -522,17 +530,18 @@ export async function fetchMultiSportPicks({
   const allPicks = []
   const compMap = new Map()
   const seenEvents = new Set()
+  const primaryBookmaker = /^football/i.test(String(bookmaker || '')) ? 'football' : 'sportybet'
 
   for (const sportKey of targetSports) {
     const cfg = SPORTY_SPORT_CONFIG[sportKey]
-    const p1 = await fetchSportySportPage(cfg, timeline, 1, fetchImpl)
+    const p1 = await fetchSportySportPage(cfg, timeline, 1, fetchImpl, primaryBookmaker)
     const tournaments = Array.isArray(p1?.tournaments) ? [...p1.tournaments] : []
     const totalNum = Number(p1?.totalNum || 0)
     const pagesToFetch = Math.min(cfg.maxPages, Math.max(1, Math.ceil(totalNum / 100)))
 
     for (let pg = 2; pg <= pagesToFetch; pg++) {
       await new Promise((r) => setTimeout(r, 120))
-      const extra = await fetchSportySportPage(cfg, timeline, pg, fetchImpl)
+      const extra = await fetchSportySportPage(cfg, timeline, pg, fetchImpl, primaryBookmaker)
       if (Array.isArray(extra?.tournaments)) {
         tournaments.push(...extra.tournaments)
       }

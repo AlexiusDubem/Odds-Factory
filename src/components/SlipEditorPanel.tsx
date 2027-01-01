@@ -233,7 +233,11 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
       // Tier 1: Vercel Serverless / Local Dev Proxy (/api/load)
       try {
-        const resp = await fetch(`/api/load?code=${encodeURIComponent(code)}`, {
+        let activeBm = 'sportybet'
+        try {
+          activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+        } catch {}
+        const resp = await fetch(`/api/load?code=${encodeURIComponent(code)}&bookmaker=${encodeURIComponent(activeBm)}`, {
           method: 'GET',
           headers: { 'Accept': 'application/json' },
         });
@@ -595,10 +599,14 @@ export function SlipEditorPanel({ matches, slips, setSlips, onSlipUpdated }: Pro
 
       for (const ep of endpoints) {
         try {
+          let activeBm = 'sportybet'
+          try {
+            activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+          } catch {}
           const r = await fetch(ep, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ selections, device: 'web', source: 'betslip' }),
+            body: JSON.stringify({ selections, device: 'web', source: 'betslip', bookmaker: activeBm }),
           });
           if (r.ok) {
             res = r;

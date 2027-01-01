@@ -102,10 +102,19 @@ export async function fetchEventMarketsWithOpta(
   eventId: string,
   homeTeam = '',
   awayTeam = '',
-  league = ''
+  league = '',
+  bookmaker?: 'sportybet' | 'football'
 ): Promise<EventMarketsResponse | null> {
   if (!eventId) return null
-  const qs = new URLSearchParams({ eventId, homeTeam, awayTeam, league }).toString()
+  let activeBm = bookmaker
+  if (!activeBm) {
+    try {
+      activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+    } catch {
+      activeBm = 'sportybet'
+    }
+  }
+  const qs = new URLSearchParams({ eventId, homeTeam, awayTeam, league, bookmaker: activeBm }).toString()
   const endpoints = import.meta.env.PROD
     ? [`/api/event-markets?${qs}`]
     : [

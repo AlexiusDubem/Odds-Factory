@@ -38,14 +38,19 @@ export const DashboardPanel = ({ }: Props) => {
       }
     }
 
-    // 2. Fetch live Opta-verified SportyBet sure picks (STRICT NO-FALLBACK)
+    // 2. Fetch live OFI-verified picks from active bookmaker (SportyBet / Football.com)
     try {
+      let activeBm = 'sportybet'
+      try {
+        activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+      } catch {}
+      const qs = `duration=today&bookmaker=${encodeURIComponent(activeBm)}`
       const endpoints = import.meta.env.PROD
-        ? ['/api/today-sure-picks?duration=today']
+        ? [`/api/today-sure-picks?${qs}`]
         : [
-            '/api/local/today-sure-picks?duration=today',
-            '/api/today-sure-picks?duration=today',
-            'http://localhost:3001/today-sure-picks?duration=today',
+            `/api/local/today-sure-picks?${qs}`,
+            `/api/today-sure-picks?${qs}`,
+            `http://localhost:3001/today-sure-picks?${qs}`,
           ]
       for (const url of endpoints) {
         const res = await fetch(url).catch(() => null)

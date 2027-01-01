@@ -227,7 +227,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
       const fetchEndpoint = async (dur: string, sp: string) => {
         const isProd = import.meta.env.PROD
-        const qs = `duration=${encodeURIComponent(dur)}&sport=${encodeURIComponent(sp)}`
+        let activeBm = 'sportybet'
+        try {
+          activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+        } catch {}
+        const qs = `duration=${encodeURIComponent(dur)}&sport=${encodeURIComponent(sp)}&bookmaker=${encodeURIComponent(activeBm)}`
         const urls = isProd
           ? [`/api/today-sure-picks?${qs}`]
           : [
@@ -314,6 +318,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   useEffect(() => {
     fetchLiveSportyBetMatches(duration, selectedSport)
+  }, [duration, selectedSport, fetchLiveSportyBetMatches])
+
+  useEffect(() => {
+    const onBmChange = () => {
+      fetchLiveSportyBetMatches(duration, selectedSport)
+    }
+    window.addEventListener('odds-factory-bookmaker-changed', onBmChange)
+    return () => window.removeEventListener('odds-factory-bookmaker-changed', onBmChange)
   }, [duration, selectedSport, fetchLiveSportyBetMatches])
 
   const handleDurationChange = (val: MatchDuration) => {
@@ -936,7 +948,11 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       return item
     })
 
-    const payload = { selections, outcomes: selections, device: 'web', source: 'betslip' }
+    let activeBm = 'sportybet'
+    try {
+      activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+    } catch {}
+    const payload = { selections, outcomes: selections, device: 'web', source: 'betslip', bookmaker: activeBm }
 
     try {
       const bookEndpoints = import.meta.env.PROD

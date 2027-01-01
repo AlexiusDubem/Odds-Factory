@@ -510,7 +510,7 @@ export async function handleEventMarkets(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { eventId = '', homeTeam = '', awayTeam = '', league = '' } = req.query || {}
+  const { eventId = '', homeTeam = '', awayTeam = '', league = '', bookmaker = 'sportybet' } = req.query || {}
   if (!eventId) {
     return res.status(400).json({ success: false, error: 'Missing eventId' })
   }
@@ -520,16 +520,19 @@ export async function handleEventMarkets(req, res) {
       'Accept': 'application/json, text/plain, */*',
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     }
+    const hostOrigins = /^football/i.test(String(bookmaker || ''))
+      ? ['https://www.football.com', 'https://www.sportybet.com']
+      : ['https://www.sportybet.com', 'https://www.football.com']
 
-    const fetchEventJson = async (regionCode = 'ng') => {
+    const fetchEventJson = async (origin, regionCode = 'ng') => {
       try {
         const evResp = await fetch(
-          `https://www.sportybet.com/api/${regionCode}/factsCenter/event?eventId=${encodeURIComponent(String(eventId))}&productId=3`,
+          `${origin}/api/${regionCode}/factsCenter/event?eventId=${encodeURIComponent(String(eventId))}&productId=3`,
           {
             headers: {
               ...hdrs,
-              Origin: 'https://www.sportybet.com',
-              Referer: `https://www.sportybet.com/${regionCode}/`,
+              Origin: origin,
+              Referer: `${origin}/${regionCode}/`,
             },
             signal: AbortSignal.timeout(8000),
           }
@@ -544,10 +547,13 @@ export async function handleEventMarkets(req, res) {
     }
 
     let evJson = null
-    for (const region of ['ng', 'ke', 'gh', 'tz']) {
-      evJson = await fetchEventJson(region)
+    for (const origin of hostOrigins) {
+      for (const region of ['ng', 'ke', 'gh', 'tz']) {
+        evJson = await fetchEventJson(origin, region)
+        if (evJson?.data) break
+        await new Promise((r) => setTimeout(r, 140))
+      }
       if (evJson?.data) break
-      await new Promise((r) => setTimeout(r, 150))
     }
 
     const evData = evJson?.data
@@ -555,7 +561,7 @@ export async function handleEventMarkets(req, res) {
       return res.status(200).json({
         success: false,
         hasOptaData: false,
-        message: 'Fixture markets could not be loaded from SportyBet (the match may have already started or ended).',
+        message: 'Fixture markets could not be loaded from SportyBet or Football.com (the match may have already started or ended).',
         picks: [],
         markets: [],
       })

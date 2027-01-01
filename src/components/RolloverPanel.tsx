@@ -714,12 +714,17 @@ export function RolloverPanel({ onSendToAudit }: Props) {
         : new Set<string>()
 
       const fetchDuration = async (dur: string) => {
+        let activeBm = 'sportybet'
+        try {
+          activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+        } catch {}
+        const qs = `duration=${encodeURIComponent(dur)}&bookmaker=${encodeURIComponent(activeBm)}`
         const eps = import.meta.env.PROD
-          ? [`/api/today-sure-picks?duration=${dur}`]
+          ? [`/api/today-sure-picks?${qs}`]
           : [
-              `/api/local/today-sure-picks?duration=${dur}`,
-              `/api/today-sure-picks?duration=${dur}`,
-              `http://localhost:3001/today-sure-picks?duration=${dur}`,
+              `/api/local/today-sure-picks?${qs}`,
+              `/api/today-sure-picks?${qs}`,
+              `http://localhost:3001/today-sure-picks?${qs}`,
             ]
         for (const ep of eps) {
           try {
@@ -876,10 +881,14 @@ export function RolloverPanel({ onSendToAudit }: Props) {
 
     for (const ep of eps) {
       try {
+        let activeBm = 'sportybet'
+        try {
+          activeBm = /^football/i.test(localStorage.getItem('odds_factory_bookmaker_pref') || '') ? 'football' : 'sportybet'
+        } catch {}
         const res = await fetch(ep, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ selections, device: 'web', source: 'betslip' }),
+          body: JSON.stringify({ selections, device: 'web', source: 'betslip', bookmaker: activeBm }),
         })
         if (res.ok) {
           const d = await res.json()

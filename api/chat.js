@@ -61,6 +61,41 @@ const SB_HEADERS = {
   'Referer': 'https://www.sportybet.com/ng/',
 }
 
+const BOOKMAKER_ORIGINS = {
+  sportybet: 'https://www.sportybet.com',
+  football: 'https://www.football.com',
+}
+
+function resolveBookmaker(bodyBookmaker = '', userText = '') {
+  const txt = String(userText || '').toLowerCase()
+  if (/\bfootball\.?com\b/i.test(txt)) return 'football'
+  if (/\bsporty(?:bet)?\b/i.test(txt)) return 'sportybet'
+  return /^football/i.test(String(bodyBookmaker || '').trim()) ? 'football' : 'sportybet'
+}
+
+async function fetchBookmakerEvent(eventId, bookmaker = 'sportybet', fetchImpl = fetch, timeoutMs = 5000) {
+  const order = bookmaker === 'football' ? ['football', 'sportybet'] : ['sportybet', 'football']
+  for (const bm of order) {
+    const origin = BOOKMAKER_ORIGINS[bm]
+    try {
+      const resp = await fetchImpl(
+        `${origin}/api/ng/factsCenter/event?eventId=${encodeURIComponent(eventId)}&productId=3&_t=${Date.now()}`,
+        {
+          headers: { ...SB_HEADERS, Origin: origin, Referer: `${origin}/ng/` },
+          signal: AbortSignal.timeout(timeoutMs),
+        }
+      )
+      const txt = await resp.text()
+      if (!txt || !txt.trim().startsWith('{')) continue
+      const data = JSON.parse(txt)?.data
+      if (data) return data
+    } catch {
+      // failover to secondary bookmaker host
+    }
+  }
+  return null
+}
+
 function norm(s = '') {
   return String(s || '')
     .toLowerCase()
@@ -76,35 +111,43 @@ function teamNameMatchesEvent(queryTeam = '', evHome = '', evAway = '') {
   return teamsMatch(queryTeam, evHome, '') || teamsMatch(queryTeam, evAway, '')
 }
 
-async function fetchLiveSportyEventsDirectory() {
+async function fetchLiveSportyEventsDirectory(bookmaker = 'sportybet') {
+  const hostOrder = bookmaker === 'football' ? ['football', 'sportybet'] : ['sportybet', 'football']
   const fetchSportPage = async (sportId, sportKey, marketIdParam, pageNum = 1) => {
-    try {
-      const resp = await fetch(
-        `https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents?sportId=${encodeURIComponent(sportId)}&marketId=${marketIdParam}&pageSize=100&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
-        { headers: SB_HEADERS, signal: AbortSignal.timeout(8500) }
-      )
-      const txt = await resp.text()
-      if (!txt || !txt.trim().startsWith('{')) return { list: [], totalNum: 0 }
-      const json = JSON.parse(txt)
-      const list = []
-      for (const t of (json?.data?.tournaments || [])) {
-        const cat = t.categoryName || ''
-        for (const ev of (t.events || [])) {
-          list.push({
-            eventId: ev.eventId,
-            homeTeam: ev.homeTeamName,
-            awayTeam: ev.awayTeamName,
-            league: cat && !String(t.name || '').toLowerCase().includes(cat.toLowerCase()) ? `${cat} · ${t.name}` : (t.name || ''),
-            sport: sportKey,
-            estimateStartTime: ev.estimateStartTime,
-            markets: ev.markets || [],
-          })
+    for (const bm of hostOrder) {
+      const origin = BOOKMAKER_ORIGINS[bm]
+      try {
+        const resp = await fetch(
+          `${origin}/api/ng/factsCenter/pcUpcomingEvents?sportId=${encodeURIComponent(sportId)}&marketId=${marketIdParam}&pageSize=100&pageNum=${pageNum}&timeline=168&_t=${Date.now()}`,
+          {
+            headers: { ...SB_HEADERS, Origin: origin, Referer: `${origin}/ng/` },
+            signal: AbortSignal.timeout(8500),
+          }
+        )
+        const txt = await resp.text()
+        if (!txt || !txt.trim().startsWith('{')) continue
+        const json = JSON.parse(txt)
+        const list = []
+        for (const t of (json?.data?.tournaments || [])) {
+          const cat = t.categoryName || ''
+          for (const ev of (t.events || [])) {
+            list.push({
+              eventId: ev.eventId,
+              homeTeam: ev.homeTeamName,
+              awayTeam: ev.awayTeamName,
+              league: cat && !String(t.name || '').toLowerCase().includes(cat.toLowerCase()) ? `${cat} · ${t.name}` : (t.name || ''),
+              sport: sportKey,
+              estimateStartTime: ev.estimateStartTime,
+              markets: ev.markets || [],
+            })
+          }
         }
+        return { list, totalNum: Number(json?.data?.totalNum || 0) }
+      } catch {
+        // try failover bookmaker host
       }
-      return { list, totalNum: Number(json?.data?.totalNum || 0) }
-    } catch {
-      return { list: [], totalNum: 0 }
     }
+    return { list: [], totalNum: 0 }
   }
 
   const fbMkt = CORE_SPORTYBET_MARKET_IDS.join('%2C')
@@ -412,6 +455,7 @@ function isTopCompetitionName(league = '') {
 async function runBuildTicket(intent, userMessage, deps = {}) {
   const fetchImpl = deps.fetchImpl || fetch
   const geminiImpl = deps.callGemini || callGemini
+  const activeBookmaker = resolveBookmaker(intent.bookmaker || deps.bookmaker, userMessage)
   const requestedSports = Array.isArray(intent.sports) && intent.sports.length > 0
     ? intent.sports
     : [intent.sport && intent.sport !== 'mixed' ? intent.sport : 'football']
@@ -425,7 +469,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   const fetchSlate = deps.fetchSlate || (async (dur, sportParam = sportQueryParam) => {
     let payload
     await picksHandler(
-      { method: 'GET', query: { duration: dur, sport: sportParam } },
+      { method: 'GET', query: { duration: dur, sport: sportParam, bookmaker: activeBookmaker } },
       { status() { return this }, setHeader() {}, json(d) { payload = d } }
     )
     return payload?.picks || []
@@ -647,13 +691,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     const fetchedFull = await Promise.all(
       uniqueCandidates.map(async (cand) => {
         try {
-          const resp = await fetchImpl(
-            `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(cand.eventId)}&productId=3`,
-            { headers: SB_HEADERS, signal: AbortSignal.timeout(4500) }
-          )
-          const txt = await resp.text()
-          if (!txt || !txt.trim().startsWith('{')) return null
-          const evData = JSON.parse(txt)?.data
+          const evData = await fetchBookmakerEvent(cand.eventId, activeBookmaker, fetchImpl, 4500)
           if (!evData) return null
           const matchedLine = matchWantedMarketInEvent(
             exactPhrase || userMessage,
@@ -910,10 +948,12 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   return {
     success: true,
     mode: 'build_ticket',
+    bookmaker: activeBookmaker,
     targetReached,
     reply: baseReply,
     slip: {
       title: `Chat Builder · ${combinedOdds.toFixed(2)}x (${formattedLegs.length} Legs)`,
+      bookmaker: activeBookmaker,
       combinedOdds,
       survivalProb,
       slipMetrics,
@@ -922,7 +962,8 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   }
 }
 
-async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
+async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = [], bookmaker = 'sportybet') {
+  const activeBookmaker = resolveBookmaker(bookmaker, userMessage)
   // Strictly sanitize extracted legs — never read a plain sentence as team names
   const aiLegs = sanitizeParsedLegs(parsedLegsFromAi)
   const items = aiLegs.length > 0 ? aiLegs : extractPastedSlipLegs(userMessage)
@@ -930,20 +971,21 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
     return {
       success: true,
       mode: 'parse_slip',
-      reply: 'I did not detect specific football match names in that message. Paste fixtures like "Arsenal vs Chelsea Over 1.5" or ask for target odds and a market (for example, "20 odds both teams to receive a card").',
+      bookmaker: activeBookmaker,
+      reply: 'I did not detect specific match names in that message. Paste fixtures like "Arsenal vs Chelsea Over 1.5" or ask for target odds and a market (for example, "20 odds any team 2up").',
       slip: null,
     }
   }
 
   const [directory, espnMatches] = await Promise.all([
-    fetchLiveSportyEventsDirectory(),
+    fetchLiveSportyEventsDirectory(activeBookmaker),
     getEspnMatchesWindow(3).catch(() => []),
   ])
   // Merge picksHandler directory so recently fetched events are always matched immediately
   try {
     let cachedSlate
     await picksHandler(
-      { method: 'GET', query: { duration: '3days' } },
+      { method: 'GET', query: { duration: '3days', bookmaker: activeBookmaker } },
       { status() { return this }, setHeader() {}, json(d) { cachedSlate = d } }
     )
     const dirIds = new Set(directory.map((d) => d.eventId))
@@ -983,16 +1025,11 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = []) {
       continue
     }
 
-    // Fetch full SportyBet markets for this exact event
+    // Fetch full bookmaker markets for this exact event (SportyBet / Football.com failover)
     let fullEvData = { markets: matchedEv.markets || [] }
     try {
-      const evResp = await fetch(
-        `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(matchedEv.eventId)}&productId=3&_t=${Date.now()}`,
-        { headers: SB_HEADERS, signal: AbortSignal.timeout(6000) }
-      )
-      const txt = await evResp.text()
-      const evJson = txt && txt.trim().startsWith('{') ? JSON.parse(txt) : null
-      if (evJson?.data?.markets) fullEvData = evJson.data
+      const fetchedEv = await fetchBookmakerEvent(matchedEv.eventId, activeBookmaker, fetch, 6000)
+      if (fetchedEv?.markets) fullEvData = fetchedEv
     } catch {}
 
     const matchedLine = matchWantedMarketInEvent(mQ, fullEvData, matchedEv.homeTeam, matchedEv.awayTeam)
@@ -1282,13 +1319,7 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
         if (hasSpecificTarget && !matchesTargetLeg(leg, idx, workingLegs.length)) return leg
         if (!leg.eventId) return hasSpecificTarget ? leg : null
         try {
-          const resp = await fetchImpl(
-            `https://www.sportybet.com/api/ng/factsCenter/event?eventId=${encodeURIComponent(leg.eventId)}&productId=3`,
-            { headers: SB_HEADERS, signal: AbortSignal.timeout(4500) }
-          )
-          const txt = await resp.text()
-          if (!txt || !txt.trim().startsWith('{')) return hasSpecificTarget ? leg : null
-          const evData = JSON.parse(txt)?.data
+          const evData = await fetchBookmakerEvent(leg.eventId, resolveBookmaker(intent.bookmaker || deps.bookmaker, userMessage), fetchImpl, 4500)
           if (!evData) return hasSpecificTarget ? leg : null
           const matchedLine = matchWantedMarketInEvent(wantedDesc, evData, leg.homeTeam, leg.awayTeam)
           if (!matchedLine) return hasSpecificTarget ? leg : null
@@ -1557,9 +1588,12 @@ export default async function handler(req, res, deps = {}) {
     imageBase64 = '',
     imageMimeType = 'image/jpeg',
     image = '',
+    bookmaker = '',
   } = body
   const rawImage = String(imageBase64 || image || '').trim()
   const userText = String(message || '').trim()
+  const activeBookmaker = resolveBookmaker(bookmaker, userText)
+  const effectiveDeps = { ...deps, bookmaker: activeBookmaker }
   if (!userText && !rawImage) {
     return res.status(400).json({ success: false, error: 'Missing message or image' })
   }
@@ -1567,8 +1601,8 @@ export default async function handler(req, res, deps = {}) {
   try {
     // 0. Multimodal Screenshot Identification & Live Audit
     if (rawImage) {
-      const ssResult = await runScreenshotAudit(rawImage, imageMimeType, userText, deps)
-      return res.status(200).json(ssResult)
+      const ssResult = await runScreenshotAudit(rawImage, imageMimeType, userText, effectiveDeps)
+      return res.status(200).json({ bookmaker: activeBookmaker, ...ssResult })
     }
 
     const hasCurrentPicks = Array.isArray(currentPicks) && currentPicks.length > 0
@@ -1579,6 +1613,7 @@ export default async function handler(req, res, deps = {}) {
       return res.status(200).json({
         success: true,
         mode: 'unsupported_sport',
+        bookmaker: activeBookmaker,
         sport: heurIntent.sport,
         reply: heurIntent.reply,
         slip: null,
@@ -1587,8 +1622,8 @@ export default async function handler(req, res, deps = {}) {
 
     // 2. Deterministic edit commands (remove, swap, change market, keep safe)
     if (heurIntent.mode === 'edit_slip') {
-      const result = await runEditSlip(heurIntent, userText, currentPicks, deps)
-      return res.status(200).json(result)
+      const result = await runEditSlip({ ...heurIntent, bookmaker: activeBookmaker }, userText, currentPicks, effectiveDeps)
+      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
     }
 
     const sanitizedHistory = (Array.isArray(history) ? history : [])
@@ -1653,18 +1688,18 @@ Return ONLY valid JSON matching the selected mode fields.`,
     const intent = mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText)
 
     if (intent.mode === 'edit_slip') {
-      const result = await runEditSlip(intent, userText, currentPicks, deps)
-      return res.status(200).json(result)
+      const result = await runEditSlip({ ...intent, bookmaker: activeBookmaker }, userText, currentPicks, effectiveDeps)
+      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
     }
 
     if (intent.mode === 'parse_slip') {
-      const result = await runParseAndAuditSlip(userText, intent.legs)
-      return res.status(200).json(result)
+      const result = await runParseAndAuditSlip(userText, intent.legs, activeBookmaker)
+      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
     }
 
     if (intent.mode === 'build_ticket') {
-      const result = await runBuildTicket(intent, userText, deps)
-      return res.status(200).json(result)
+      const result = await runBuildTicket({ ...intent, bookmaker: activeBookmaker }, userText, effectiveDeps)
+      return res.status(200).json({ bookmaker: activeBookmaker, ...result })
     }
 
     // Conversational QA grounded in active slip / live picks (PII stripped)

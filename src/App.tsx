@@ -25,6 +25,13 @@ import {
 } from './services/notificationService'
 import { doc, setDoc, serverTimestamp, collection, query, where, orderBy, limit, onSnapshot, increment, arrayUnion } from 'firebase/firestore'
 import { UpdatePrompt } from './components/UpdatePrompt'
+import {
+  getBookmakerPreference,
+  setBookmakerPreference,
+  subscribeBookmakerPreference,
+  isNewYear2027WebWindow,
+  type BookmakerId,
+} from './utils/bookmakerPreference'
 
 const ADMIN_EMAIL = 'alexiusdubem7@gmail.com'
 
@@ -46,6 +53,15 @@ function OddsFactoryWorkspace() {
   const [loading, setLoading] = useState(true)
   const [slips, setSlips] = useState<Slip[]>([])
   const [activeBroadcast, setActiveBroadcast] = useState<ActiveBroadcast | null>(null)
+  const [bookmaker, setBookmaker] = useState<BookmakerId>(() => getBookmakerPreference())
+  const [showNewYearBanner, setShowNewYearBanner] = useState<boolean>(() => {
+    if (!isNewYear2027WebWindow()) return false
+    try {
+      return !sessionStorage.getItem('dismissed_ny_2027')
+    } catch {
+      return true
+    }
+  })
   const [phoneAlertStatus, setPhoneAlertStatus] = useState<PhoneAlertStatus>(() => getPhoneAlertStatus())
   const [showPushPrompt, setShowPushPrompt] = useState<boolean>(() => {
     try {
@@ -55,6 +71,15 @@ function OddsFactoryWorkspace() {
     }
   })
   const [enablingPhoneAlerts, setEnablingPhoneAlerts] = useState(false)
+
+  useEffect(() => {
+    return subscribeBookmakerPreference((next) => setBookmaker(next))
+  }, [])
+
+  const handleBookmakerSwitch = (next: BookmakerId) => {
+    setBookmaker(next)
+    setBookmakerPreference(next)
+  }
 
   const isAdmin = Boolean(user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL)
 
@@ -277,6 +302,33 @@ function OddsFactoryWorkspace() {
 
   return (
     <div className="min-h-screen bg-[#f3f5f1] text-[#0f1914]">
+      {/* ── Seasonal Happy New Year 2027 Banner (auto-retires after Jan 7, 2027) ── */}
+      {showNewYearBanner && (
+        <div className="bg-gradient-to-r from-[#0f291e] via-[#183b2d] to-[#123326] text-white px-4 py-2 text-xs border-b border-[#2c5a46]">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="px-2 py-0.5 rounded-md bg-[#dfff46] text-[#0f1914] font-mono text-[10px] font-black uppercase tracking-wider shrink-0">
+                2027
+              </span>
+              <span className="truncate font-semibold text-[#eaf3ec]">
+                Happy New Year! Odds Factory 2027 is live with SportyBet + Football.com, screenshot audits, and smarter AI analysis.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                try { sessionStorage.setItem('dismissed_ny_2027', '1') } catch {}
+                setShowNewYearBanner(false)
+              }}
+              className="text-[#b8cfbe] hover:text-white p-1 rounded hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              title="Dismiss New Year banner"
+            >
+              <UiIcon name="close" size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── Active Broadcast Announcement Banner ──────────────────────────── */}
       {activeBroadcast && (
         <div className="bg-[#183b2d] text-white px-4 py-2.5 text-xs font-semibold border-b border-[#2d5543] shadow-sm animate-in fade-in duration-200">
@@ -352,7 +404,7 @@ function OddsFactoryWorkspace() {
             <div className="min-w-0 leading-tight">
               <div className="text-[15px] font-extrabold text-[#0f1914]">Odds Factory</div>
               <div className="text-[9px] font-mono font-bold uppercase tracking-[0.08em] text-[#0e8a5c]">
-                6 Core Markets
+                14 Markets · 3 Sports
               </div>
             </div>
           </div>
@@ -460,7 +512,35 @@ function OddsFactoryWorkspace() {
             </div>
 
             <div className="actions shrink-0">
-              <div className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-white border border-[#dce2dc] text-[10px] font-mono font-bold text-[#123326]">
+              <div
+                role="group"
+                aria-label="Bookmaker source"
+                className="inline-flex items-center p-0.5 rounded-[10px] bg-white border border-[#dce2dc] shadow-2xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleBookmakerSwitch('sportybet')}
+                  className={`h-7 px-2.5 rounded-[8px] text-[10px] font-extrabold transition-colors cursor-pointer ${
+                    bookmaker === 'sportybet'
+                      ? 'bg-[#123326] text-[#dfff46]'
+                      : 'text-[#52655c] hover:text-[#123326]'
+                  }`}
+                >
+                  SportyBet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBookmakerSwitch('football')}
+                  className={`h-7 px-2.5 rounded-[8px] text-[10px] font-extrabold transition-colors cursor-pointer ${
+                    bookmaker === 'football'
+                      ? 'bg-[#123326] text-[#dfff46]'
+                      : 'text-[#52655c] hover:text-[#123326]'
+                  }`}
+                >
+                  Football.com
+                </button>
+              </div>
+              <div className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-white border border-[#dce2dc] text-[10px] font-mono font-bold text-[#123326]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#0e8a5c] animate-pulse" />
                 <span>OFI LIVE</span>
               </div>

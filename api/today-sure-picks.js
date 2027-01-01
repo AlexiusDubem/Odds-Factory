@@ -343,12 +343,18 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' })
   }
 
-  const { duration = 'today', force = '', sport = 'football' } = req.query || {}
+  const { duration = 'today', force = '', sport = 'football', bookmaker = 'sportybet' } = req.query || {}
   const requestedDuration = String(duration).toLowerCase()
+  const primaryBookmaker = /^football/i.test(String(bookmaker || '')) ? 'football' : 'sportybet'
+  const secondaryBookmaker = primaryBookmaker === 'football' ? 'sportybet' : 'football'
+  const BOOKMAKER_ORIGINS = {
+    sportybet: 'https://www.sportybet.com',
+    football: 'https://www.football.com',
+  }
   const { sportKey, sports: requestedSports } = parseRequestedSports(sport)
   const includesFootball = requestedSports.includes('football')
   const extraSports = requestedSports.filter((s) => s !== 'football')
-  const cacheKey = `${requestedDuration}:${sportKey}`
+  const cacheKey = `${requestedDuration}:${sportKey}:${primaryBookmaker}`
 
   const cached = responseCache.get(cacheKey)
   if (!force && cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
@@ -369,11 +375,13 @@ export default async function handler(req, res) {
         sports: extraSports,
         duration: requestedDuration,
         maxHours,
+        bookmaker: primaryBookmaker,
       })
       const rankedPicks = selectFeedPicks(multi.picks)
       const discoveredMarkets = rebuildDiscoveredMarkets(rankedPicks)
       const payload = {
         success: true,
+        bookmaker: primaryBookmaker,
         duration: requestedDuration,
         requestedDuration,
         sport: sportKey,
@@ -406,10 +414,10 @@ export default async function handler(req, res) {
             sports: extraSports,
             duration: requestedDuration,
             maxHours,
+            bookmaker: primaryBookmaker,
           }).catch(() => ({ picks: [], competitions: [], totalScannedFixtures: 0 }))
         : Promise.resolve({ picks: [], competitions: [], totalScannedFixtures: 0 })
-    // Full-slate scan across Core + Expanded + Combo/OR-Combo/Clean-Sheet SportyBet markets
-    // SportyBet accepts all 39 market IDs in one request, avoiding bizCode 19411 rate limits from parallel chunk storms.
+    // Full-slate scan across Core + Expanded + Combo/OR-Combo/Clean-Sheet markets on SportyBet or Football.com
     const ALL_SCAN_MARKET_IDS = [...new Set([
       ...CORE_SPORTYBET_MARKET_IDS,
       ...EXPANDED_SCAN_MARKET_IDS,
@@ -421,19 +429,21 @@ export default async function handler(req, res) {
     const CHUNK_HALF_2 = ALL_SCAN_MARKET_IDS.slice(HALF_SPLIT).join('%2C')
 
     const REGION_ORDER = ['ng', 'ke', 'gh', 'tz']
+    const HOST_ORDER = [primaryBookmaker, secondaryBookmaker]
     const fetchChunk = async (marketParam, queryTimeline, pageNum = 1) => {
       if (!marketParam) return { ok: false, tournaments: [], totalNum: 0 }
-      const attempt = async (regionCode = 'ng') => {
+      const attempt = async (hostKey = primaryBookmaker, regionCode = 'ng') => {
+        const origin = BOOKMAKER_ORIGINS[hostKey] || BOOKMAKER_ORIGINS.sportybet
         try {
           const resp = await fetch(
-            `https://www.sportybet.com/api/${regionCode}/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=100&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
+            `${origin}/api/${regionCode}/factsCenter/pcUpcomingEvents?sportId=sr%3Asport%3A1&marketId=${marketParam}&pageSize=100&pageNum=${pageNum}&timeline=${queryTimeline}&_t=${Date.now()}`,
             {
               headers: {
                 'Accept': 'application/json, text/plain, */*',
                 'Accept-Language': 'en-US,en;q=0.9',
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                'Origin': 'https://www.sportybet.com',
-                'Referer': `https://www.sportybet.com/${regionCode}/`,
+                'Origin': origin,
+                'Referer': `${origin}/${regionCode}/`,
               },
               signal: AbortSignal.timeout(6500),
             }
@@ -446,6 +456,7 @@ export default async function handler(req, res) {
           if (body?.bizCode !== 10000 && tournaments.length === 0) return null
           return {
             ok: true,
+            bookmaker: hostKey,
             region: regionCode,
             tournaments,
             totalNum: Number(body?.data?.totalNum || 0),
@@ -454,11 +465,14 @@ export default async function handler(req, res) {
           return null
         }
       }
-      for (let i = 0; i < REGION_ORDER.length; i++) {
-        const res = await attempt(REGION_ORDER[i])
-        if (res?.ok) return res
-        if (i < REGION_ORDER.length - 1) {
-          await new Promise((r) => setTimeout(r, 200))
+      for (const hostKey of HOST_ORDER) {
+        for (let i = 0; i < REGION_ORDER.length; i++) {
+          const res = await attempt(hostKey, REGION_ORDER[i])
+          if (res?.ok) return res
+          if (res?.rateLimited) break
+          if (i < REGION_ORDER.length - 1) {
+            await new Promise((r) => setTimeout(r, 180))
+          }
         }
       }
       return { ok: false, tournaments: [], totalNum: 0 }
@@ -849,6 +863,7 @@ export default async function handler(req, res) {
 
     const payload = {
       success: true,
+      bookmaker: primaryBookmaker,
       duration: effectiveDuration,
       requestedDuration,
       sport: sportKey,

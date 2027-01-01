@@ -4,6 +4,13 @@ import type { Slip, SlipLeg } from '../types'
 import { MatchIntelligenceModal } from './MatchIntelligenceModal'
 import { CompactBanner, UiIcon, type SemanticIconName } from './ui/PremiumPrimitives'
 import { computeSlipMetrics, computeSlipWinChancePct, formatPickProbabilityLabel, formatSlipWinChanceLabel } from '../utils/probabilityLabels'
+import {
+  getBookmakerPreference,
+  setBookmakerPreference,
+  subscribeBookmakerPreference,
+  getBookmakerLabel,
+  type BookmakerId,
+} from '../utils/bookmakerPreference'
 
 function parseInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
@@ -155,8 +162,13 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
   const [inspectingTarget, setInspectingTarget] = useState<{ msgId: string; pick: ChatPick } | null>(null)
   const [pendingImage, setPendingImage] = useState<{ base64: string; mimeType: string; dataUrl: string; name: string } | null>(null)
   const [imageError, setImageError] = useState<string | null>(null)
+  const [bookmaker, setBookmaker] = useState<BookmakerId>(() => getBookmakerPreference())
   const fileInputRef = useRef<HTMLInputElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    return subscribeBookmakerPreference((next) => setBookmaker(next))
+  }, [])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -211,8 +223,9 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               message: trimmed || 'Audit this bet slip screenshot',
-              history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+              history: messages.filter((m) => m.id !== 'welcome').slice(-6).map((m) => ({ role: m.role, text: m.text })),
               currentPicks: latestSlipPicks,
+              bookmaker,
               ...(attached ? { imageBase64: attached.base64, imageMimeType: attached.mimeType } : {}),
             }),
             signal: AbortSignal.timeout(45000),
@@ -350,7 +363,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
         const res = await fetch(ep, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ selections, device: 'web', source: 'betslip' }),
+          body: JSON.stringify({ selections, device: 'web', source: 'betslip', bookmaker }),
         })
         if (res.ok) {
           const d = await res.json()
@@ -461,15 +474,51 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
         }
         title="Analyst Workspace"
         actions={
-          messages.length > 1 ? (
-            <button
-              type="button"
-              onClick={() => setMessages([WELCOME_MSG])}
-              className="h-9 px-3 rounded-[10px] bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
+          <div className="flex items-center gap-2 flex-wrap">
+            <div
+              role="group"
+              aria-label="Chat bookmaker"
+              className="inline-flex items-center p-0.5 rounded-[10px] bg-white/10 border border-white/15"
             >
-              Reset
-            </button>
-          ) : null
+              <button
+                type="button"
+                onClick={() => {
+                  setBookmaker('sportybet')
+                  setBookmakerPreference('sportybet')
+                }}
+                className={`h-7 px-2.5 rounded-[8px] text-[10px] font-extrabold transition-colors cursor-pointer ${
+                  bookmaker === 'sportybet'
+                    ? 'bg-[#dfff46] text-[#0f1914]'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                SportyBet
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBookmaker('football')
+                  setBookmakerPreference('football')
+                }}
+                className={`h-7 px-2.5 rounded-[8px] text-[10px] font-extrabold transition-colors cursor-pointer ${
+                  bookmaker === 'football'
+                    ? 'bg-[#dfff46] text-[#0f1914]'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                Football.com
+              </button>
+            </div>
+            {messages.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setMessages([WELCOME_MSG])}
+                className="h-8 px-3 rounded-[10px] bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+          </div>
         }
       />
 
@@ -581,7 +630,7 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                           className="px-3 py-1.5 rounded-xl bg-[#183b2d] hover:bg-[#22523f] text-[#dfff46] font-extrabold text-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <UiIcon name={msg.slip.isBooking ? 'refresh' : 'ticket'} size={14} className={msg.slip.isBooking ? 'animate-spin' : ''} />
-                          <span>{msg.slip.isBooking ? 'Booking…' : 'SportyBet Code'}</span>
+                          <span>{msg.slip.isBooking ? 'Booking…' : `${getBookmakerLabel(bookmaker)} Code`}</span>
                         </button>
                         {riskyCount > 0 && (
                           <button
@@ -631,7 +680,9 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                         href={`https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(msg.slip.bookingCode)}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-1 rounded-lg bg-[#dfff46] hover:bg-[#d2f23a] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                        className={`px-2.5 py-1 rounded-lg text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1 ${
+                          bookmaker === 'sportybet' ? 'bg-[#dfff46] hover:bg-[#d2f23a] order-1' : 'bg-white hover:bg-[#eef4f0] order-2'
+                        }`}
                       >
                         <span>Open on SportyBet</span>
                         <span aria-hidden="true">↗</span>
@@ -640,7 +691,9 @@ export function ChatAssistantPanel({ onSendToAudit }: Props) {
                         href={`https://www.football.com/ng/?shareCode=${encodeURIComponent(msg.slip.bookingCode)}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#eef4f0] text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1"
+                        className={`px-2.5 py-1 rounded-lg text-[#111914] text-xs font-extrabold no-underline inline-flex items-center gap-1 ${
+                          bookmaker === 'football' ? 'bg-[#dfff46] hover:bg-[#d2f23a] order-1' : 'bg-white hover:bg-[#eef4f0] order-2'
+                        }`}
                       >
                         <span>Open on Football.com</span>
                         <span aria-hidden="true">↗</span>
