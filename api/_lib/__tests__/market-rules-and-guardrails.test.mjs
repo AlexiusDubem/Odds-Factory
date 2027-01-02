@@ -620,3 +620,30 @@ test('isUserFrustrated ignores messages that contain concrete betting commands s
   assert.equal(isUserFrustrated('wrong again, make it underdog team 2UP No'), false)
 })
 
+
+test('pasted SportyBet / Football.com booking codes are detected, betting jargon and Bet9ja are not', async () => {
+  const { extractBookingCodeFromText } = await import('../bot-parser.js')
+  assert.deepEqual(extractBookingCodeFromText('X92013A9'), { code: 'X92013A9', bookmaker: null })
+  assert.deepEqual(extractBookingCodeFromText('check this code KXQXY3 sportybet'), { code: 'KXQXY3', bookmaker: 'sportybet' })
+  assert.deepEqual(extractBookingCodeFromText('check my code KXQXY3 on football.com'), { code: 'KXQXY3', bookmaker: 'football' })
+  assert.equal(extractBookingCodeFromText('Give me 10 odds Bet9ja code'), null)
+  assert.equal(extractBookingCodeFromText('underdog 2UP no on football.com'), null)
+  assert.equal(extractBookingCodeFromText('1X2 over 2.5 today 100odds'), null)
+})
+
+test('chat loads and audits a pasted booking code instead of refusing it', async () => {
+  let payload = null
+  const res = { status() { return this }, setHeader() {}, json(d) { payload = d; return this } }
+  await chatHandler(
+    { method: 'POST', headers: {}, body: { message: 'check this code KXQXY3 sportybet' } },
+    res,
+    {
+      callGemini: async () => null,
+      loadHandler: async (req, r) => r.json({ bizCode: 10000, data: { outcomes: [] } }),
+      evalLegsHandler: async (req, r) => r.json({ evals: [] }),
+    }
+  )
+  assert.equal(payload.mode, 'code_audit')
+  assert.notEqual(payload.mode, 'cannot_fulfill')
+  assert.match(payload.reply, /KXQXY3/)
+})

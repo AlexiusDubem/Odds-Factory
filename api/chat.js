@@ -51,6 +51,7 @@ import {
   parseTargetOddsFromText,
   extractPastedSlipLegs,
   sanitizeParsedLegs,
+  extractBookingCodeFromText,
 } from './_lib/bot-parser.js'
 import {
   buildFixtureOptaProfile,
@@ -1743,6 +1744,89 @@ async function runScreenshotAudit(imageBase64, imageMimeType, captionText = '', 
   }
 }
 
+/**
+ * Loads a SportyBet / Football.com booking code typed or pasted as text and audits each leg live.
+ * Tries the named bookmaker first, then the other one when the bookmaker was not stated.
+ */
+async function runBookingCodeAudit(code, bookmakerHint = null, deps = {}) {
+  const order = bookmakerHint === 'football' ? ['football', 'sportybet'] : ['sportybet', 'football']
+  const tryOrder = bookmakerHint ? [bookmakerHint, ...order.filter((b) => b !== bookmakerHint)] : order
+  const loadFn = deps.loadHandler || loadHandler
+  let legs = []
+  let usedBookmaker = null
+  for (const bm of tryOrder) {
+    try {
+      let loaded = null
+      await loadFn(
+        { method: 'GET', query: { code, bookmaker: bm } },
+        { status() { return this }, setHeader() {}, json(d) { loaded = d; return this } }
+      )
+      legs = extractAuditedLegsFromShareData(loaded, 'code-leg')
+      if (legs.length > 0) { usedBookmaker = bm; break }
+    } catch {
+      // try next bookmaker
+    }
+  }
+  const bmLabel = (b) => (b === 'football' ? 'Football.com' : 'SportyBet')
+  if (legs.length === 0) {
+    return {
+      success: true,
+      mode: 'code_audit',
+      bookmaker: bookmakerHint || 'sportybet',
+      wantsBookingCode: false,
+      reply: `I tried to load ${code} on ${bookmakerHint ? bmLabel(bookmakerHint) : 'SportyBet and Football.com'} but nothing came back. The code may have expired, been typed wrong, or belong to another bookmaker. Please re-check it or send a screenshot of the slip.`,
+      slip: null,
+    }
+  }
+  const evalFn = deps.evalLegsHandler || evalLegsHandler
+  let evalData = null
+  try {
+    await evalFn(
+      { method: 'POST', body: { legs, goal: { mode: 'balanced' } } },
+      { status() { return this }, setHeader() {}, json(d) { evalData = d; return this } }
+    )
+  } catch {
+    evalData = null
+  }
+  const evals = evalData?.evals || []
+  const picks = legs.map((leg) => {
+    const ev = evals.find((e) => e.legId === leg.id)
+    const isRisky = Boolean(ev?.shouldDrop || ev?.status === 'RISKY')
+    return {
+      ...leg,
+      probability: typeof ev?.trueProbability === 'number' ? ev.trueProbability : null,
+      rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+      marketProbability: typeof ev?.marketProbability === 'number' ? ev.marketProbability : (leg.odds > 1 ? Number((1 / leg.odds).toFixed(6)) : null),
+      probabilitySource: ev?.ofiVersion ? 'model' : 'market-based',
+      ratingLabel: getPickRatingLabel({
+        ...leg,
+        rawModelProbability: typeof ev?.rawModelProbability === 'number' ? ev.rawModelProbability : null,
+        ofiVersion: ev?.ofiVersion || null,
+      }),
+      isRisky,
+      status: ev?.status || (isRisky ? 'RISKY' : 'SAFE'),
+      closestSwap: ev?.closestSwap || null,
+      modelRationale: ev?.reason || (isRisky ? 'Flagged higher risk by OFI audit.' : 'Passed live OFI audit.'),
+    }
+  })
+  const combinedOdds = Number(picks.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
+  const riskyCount = picks.filter((p) => p.isRisky).length
+  return {
+    success: true,
+    mode: 'code_audit',
+    bookmaker: usedBookmaker,
+    wantsBookingCode: false,
+    reply: `Loaded ${bmLabel(usedBookmaker)} code ${code}: ${picks.length} legs at ${combinedOdds.toFixed(2)}x. ${riskyCount > 0 ? `${riskyCount} leg(s) flagged risky by the audit; tell me to drop or swap them.` : 'No leg was flagged risky by the audit (that is not a guarantee of winning).'}`,
+    slip: {
+      title: `${bmLabel(usedBookmaker)} Code ${code} (${combinedOdds.toFixed(2)}x)`,
+      combinedOdds,
+      survivalProb: computeSlipWinChancePct(picks),
+      slipMetrics: computeSlipMetrics(picks),
+      picks,
+    },
+  }
+}
+
 export default async function handler(req, res, deps = {}) {
   const geminiImpl = deps.callGemini || callGemini
   if (req.method !== 'POST') {
@@ -1780,6 +1864,13 @@ export default async function handler(req, res, deps = {}) {
     if (rawImage) {
       const ssResult = await runScreenshotAudit(rawImage, imageMimeType, userText, effectiveDeps)
       return res.status(200).json({ bookmaker: activeBookmaker, ...ssResult })
+    }
+
+    // 0b. Booking code typed/pasted as text (SportyBet / Football.com) -> load & audit it, never refuse it
+    const pastedCode = extractBookingCodeFromText(userText)
+    if (pastedCode) {
+      const codeResult = await runBookingCodeAudit(pastedCode.code, pastedCode.bookmaker, effectiveDeps)
+      return res.status(200).json(codeResult)
     }
 
     const hasCurrentPicks = Array.isArray(currentPicks) && currentPicks.length > 0
@@ -1826,7 +1917,7 @@ WHAT ODDS FACTORY CAN DO LIVE:
 - Live Ice Hockey Markets: Winner (incl. OT & SO), 1X2 (Reg.), Double Chance (Reg.), Over/Under Goals, Team Totals, Handicap.
 - WHAT WE CANNOT DO (MUST return mode:"cannot_fulfill"):
   - Any other sport (tennis, cricket, UFC/MMA, boxing, NFL, MLB, esports/virtuals, table tennis, horse racing).
-  - Booking codes for unsupported bookmakers (Bet9ja, 1xBet, BetKing, MSport, Bet9ja code conversion without a screenshot).
+  - Booking codes for unsupported bookmakers (Bet9ja, 1xBet, BetKing, MSport). NOTE: SportyBet and Football.com codes pasted as text are loaded and audited automatically BEFORE you see the message, so never refuse those.
   - Player prop markets we do not scan live (e.g. "Haaland to score a header", "LeBron 30+ points", "player shots/assists/tackles/cards"), 1-minute interval props, throw-ins, offsides, woodwork, or guaranteed/fixed/sure-win promises.
 
 CRITICAL INSTRUCTION RULES:

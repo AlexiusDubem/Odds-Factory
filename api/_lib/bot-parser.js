@@ -1250,3 +1250,41 @@ export function mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText = '
 
   return intent
 }
+
+/**
+ * Detects a SportyBet / Football.com booking (share) code typed or pasted as text.
+ * Returns { code, bookmaker } (bookmaker: 'sportybet' | 'football' | null when unknown) or null.
+ * Deliberately conservative: a bare token only counts when it is the whole message or
+ * the message mentions "code"/"booking"/bookmaker/"load"/"check", so 1X2, 2UP, "100odds" etc. never match.
+ */
+export function extractBookingCodeFromText(rawText = '') {
+  const text = String(rawText || '').trim()
+  if (!text) return null
+  const bookmaker = /football\s*\.?\s*com|\bfootball\s*com\b/i.test(text)
+    ? 'football'
+    : /sporty/i.test(text)
+      ? 'sportybet'
+      : null
+
+  const urlMatch = text.match(/share[_-]?code=([A-Za-z0-9]{4,12})/i)
+  if (urlMatch) return { code: urlMatch[1].toUpperCase(), bookmaker }
+
+  const hasKeyword = /\b(code|codes|booking|book\s?code|bookingcode|sharecode|share|load|check|audit|open|verify|sporty\s?bet|sporty|football\.com)\b/i.test(text)
+  const bareOnly = /^[A-Za-z0-9]{5,9}$/.test(text)
+  if (!hasKeyword && !bareOnly) return null
+
+  const STOP = /^(?:\d+(?:odds|x|up|games|legs|picks)|1x2|2up|1up|3up|over\d+|under\d+)$/i
+  const candidates = [...text.matchAll(/\b[A-Za-z0-9]{5,9}\b/g)]
+    .map((m) => m[0])
+    .filter((tok) => !STOP.test(tok))
+    .filter((tok) => /\d/.test(tok) && /[A-Za-z]/.test(tok))
+    .filter((tok) => !/^(?:bet9ja|1xbet|betking|msport|betway|sportybet|nairabet|bet365|livescore)$/i.test(tok))
+    .filter((tok) => tok === tok.toUpperCase() || bareOnly || new RegExp(`\\bcodes?\\s*(?:is|:|-|=)?\\s*${tok}\\b`, 'i').test(text))
+  if (candidates.length === 0) {
+    // All-letter code (rare) only when the user clearly says "code" and the token is uppercase in the original
+    const letters = [...text.matchAll(/\b[A-Z]{6,8}\b/g)].map((m) => m[0])
+    if (/\bcode\b/i.test(text) && letters.length === 1) return { code: letters[0], bookmaker }
+    return null
+  }
+  return { code: candidates[0].toUpperCase(), bookmaker }
+}
