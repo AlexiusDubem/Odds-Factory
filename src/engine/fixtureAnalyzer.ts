@@ -296,7 +296,11 @@ export function analyzeFixtureIndependently(
       }
 
       // Score cleanly across all Basketball / Ice Hockey families (Winner, Spread/Handicap, Over/Under, Team Totals)
-      let score = trueProb * 85
+      // plus log-survival efficiency so less-juiced lines rank higher.
+      const logEff = odds > 1.01 && trueProb > 0.01 && trueProb < 1
+        ? Math.log(trueProb) / Math.log(odds)
+        : -2.0
+      let score = trueProb * 85 + Math.max(-10, Math.min(10, (logEff + 1.15) * 14))
       if (odds >= 1.25 && odds <= 2.15) score += 18
       else if (odds >= 1.12 && odds < 1.25) score += 10
       else if (odds > 2.15 && odds <= 3.10) score += 12
@@ -724,7 +728,7 @@ export function assembleTargetOddsTicket(
     const ordered = orderItemsWithoutConsecutiveRepeats(balanced, getFixtureGroup)
     const noB2B: FixtureAnalysisResult[] = []
     for (const f of ordered) {
-      if (limitedSportGroupCount === undefined && noB2B.length > 0 && getFixtureGroup(noB2B[noB2B.length - 1]) === getFixtureGroup(f)) {
+      if (limitedSportGroupCount === undefined && !poolHasNonFootball && noB2B.length > 0 && getFixtureGroup(noB2B[noB2B.length - 1]) === getFixtureGroup(f)) {
         continue
       }
       noB2B.push(f)

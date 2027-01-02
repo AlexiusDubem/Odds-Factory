@@ -37,6 +37,7 @@ import {
   extractAuditedLegsFromShareData,
   formatNaturalSlipMessage,
 } from '../_lib/bot-brain.js'
+import { parseBookingCodeAndInstruction } from '../_lib/bot-parser.js'
 import {
   answerTelegramCallback,
   assembleSlipNearTarget,
@@ -360,18 +361,20 @@ async function handleToggleAlerts(chatId, fromUser = {}, argText = '') {
   }
 }
 
-async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, fromUser = null } = {}) {
-  const urlMatch = String(rawCode || '').match(/shareCode=([A-Za-z0-9]{4,10})/i)
-  const code = (urlMatch?.[1] || String(rawCode || '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
-  if (!code || code.length < 4 || code.length > 10) {
-    await sendTelegramMessage(chatId, 'Send a valid SportyBet booking code, e.g. <code>/audit XGJSW3</code>.')
+async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, fromUser = null, bookmakerHint = null } = {}) {
+  const parsed = parseBookingCodeAndInstruction(rawCode)
+  const urlMatch = String(rawCode || '').match(/share[_-]?code=([A-Za-z0-9]{4,12})/i)
+  const code = (parsed?.code || urlMatch?.[1] || String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')).toUpperCase()
+  const bmHint = bookmakerHint || parsed?.bookmaker || ''
+  if (!code || code.length < 4 || code.length > 10 || !(/[A-Z]/.test(code) && /\d/.test(code))) {
+    await sendTelegramMessage(chatId, 'Send a valid SportyBet or Football.com booking code, e.g. <code>/audit XGJSW3</code>.')
     return
   }
 
   await sendTelegramTyping(chatId)
   const loadRes = await invokeLocalHandler(loadHandler, {
     method: 'GET',
-    query: { code },
+    query: bmHint ? { code, bookmaker: bmHint } : { code },
   })
   const shareJson = loadRes.data
   if (!shareJson || shareJson.error || (shareJson.bizCode !== undefined && shareJson.bizCode !== 10000)) {
@@ -381,9 +384,10 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
       await sendTelegramMessage(chatId, escapeHtml(buildSmootherExperienceMessage(code, 'audit')), { reply_markup: START_KEYBOARD })
       return
     }
+    const bmLabel = bmHint === 'football' ? 'Football.com' : 'SportyBet'
     await sendTelegramMessage(
       chatId,
-      `Could not load booking code <code>${escapeHtml(code)}</code>. Verify it is active on SportyBet.`
+      `Could not load booking code <code>${escapeHtml(code)}</code> on ${bmLabel} (also checked the other bookmaker). Verify it is active.`
     )
     return
   }
@@ -398,7 +402,7 @@ async function auditAndReportCode(chatId, rawCode = '', { autoBookSafe = false, 
     }
     await sendTelegramMessage(
       chatId,
-      `No real-sport football selections found in <code>${escapeHtml(code)}</code> (simulated/ended slips are excluded).`
+      `No real-sport selections found in <code>${escapeHtml(code)}</code> (simulated/ended slips are excluded).`
     )
     return
   }
@@ -618,7 +622,11 @@ async function handleChatPrompt(
   let markup = {}
 
   let bookedShareCode = null
-  const shouldAutoBook = autoBook && data.wantsBookingCode !== false
+  const isExplicitBookCmd = command === '/book' || command === '/safe' || command === '/rollover' || command === '/swap'
+  const shouldAutoBook =
+    autoBook &&
+    data.wantsBookingCode !== false &&
+    (isExplicitBookCmd || data.wantsBookingCode === true)
   const targetBookmaker = data.bookmaker || data.slip?.bookmaker || 'sportybet'
   if (data.slip?.bookingCode) {
     bookedShareCode = data.slip.bookingCode
@@ -1007,12 +1015,14 @@ export default async function handler(req, res) {
       await setPendingAction(chatId, null)
       await handleToggleAlerts(chatId, fromUser, argText)
     } else {
-      // Check if user pasted a SportyBet share URL or raw 5-8 char booking code directly
-      const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
-      const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
-      if (urlCode || bareCode) {
+      // Check if user pasted a SportyBet / Football.com share URL or booking code directly
+      const parsedCode = parseBookingCodeAndInstruction(text)
+      if (parsedCode && !parsedCode.restText) {
         await setPendingAction(chatId, null)
-        await auditAndReportCode(chatId, urlCode || bareCode, { fromUser })
+        await auditAndReportCode(chatId, parsedCode.code, { fromUser, bookmakerHint: parsedCode.bookmaker })
+      } else if (parsedCode && parsedCode.restText) {
+        await setPendingAction(chatId, null)
+        await handleChatPrompt(chatId, text, { autoBook: false, fromUser, command: '/chat' })
       } else if (!text.startsWith('/')) {
         const pending = await getPendingAction(chatId)
         await setPendingAction(chatId, null)

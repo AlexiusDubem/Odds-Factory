@@ -8,6 +8,9 @@
  * 3. Reject weak picks — never weaken quality thresholds for variety or target odds; return fewer and explain why.
  */
 
+import { computeLogSurvivalEfficiency } from './slip-quality.js'
+import { computeAdaptiveAdjustment } from './self-learning.js'
+
 export function isModelRatedPick(pick = {}) {
   if (!pick) return false
   if (pick.probabilitySource === 'model' || pick.ratingLabel === 'model-rated') return true
@@ -51,7 +54,8 @@ export function computePickValueMetrics(pick = {}) {
 
 /**
  * Ranks a single candidate pick for per-match comparison and slip selection.
- * Uses probability AND price (expected value EV = p * odds - 1) rather than probability alone.
+ * Uses probability AND price (expected value EV = p * odds - 1) rather than probability alone,
+ * plus multi-leg log-survival efficiency and bounded adaptive calibration from settled history.
  * Market-based picks are never given an artificial value boost and rank below positive-EV model-rated picks.
  */
 export function scorePickByValue(
@@ -60,6 +64,7 @@ export function scorePickByValue(
     idealPerLeg = null,
     rolloverSafe = false,
     preferredFamilies = [],
+    adaptiveMemory = null,
   } = {}
 ) {
   const odds = Number(pick?.odds || 0)
@@ -96,17 +101,23 @@ export function scorePickByValue(
     stabilityAdj = (prob - 0.65) * 0.45
   }
 
+  const logEff = computeLogSurvivalEfficiency(prob, odds)
+  const logEffBonus = logEff !== null ? Math.max(-1.6, Math.min(0.4, logEff + 1.15)) * 0.14 : 0
+  const adaptiveAdj = adaptiveMemory !== false
+    ? Math.max(-0.12, Math.min(0.08, computeAdaptiveAdjustment(pick, adaptiveMemory).adjustment))
+    : 0
+
   if (metrics.isModelRated && metrics.ev !== null) {
     // Value-first score: expected value (prob * odds - 1) dominates over raw probability alone,
     // with a modest hit-rate term so reliable positive-EV legs beat thin-edge longshots.
     const clampedEv = Math.max(-0.12, Math.min(0.30, metrics.ev))
     const probSupport = (prob - 0.50) * 0.28
-    return 0.25 + clampedEv * 2.8 + probSupport + oddsFit + formBonus + leagueBonus + prefBonus + stabilityAdj
+    return 0.25 + clampedEv * 2.8 + probSupport + oddsFit + formBonus + leagueBonus + prefBonus + stabilityAdj + logEffBonus + adaptiveAdj
   }
 
   // Market-based picks: NEVER treated as value picks; scored modestly below positive-EV model picks.
   const marketStability = (prob - 0.50) * 0.20
-  return 0.12 + marketStability + oddsFit + formBonus + leagueBonus + prefBonus + stabilityAdj
+  return 0.12 + marketStability + oddsFit + formBonus + leagueBonus + prefBonus + stabilityAdj + (logEffBonus * 0.6) + (adaptiveAdj * 0.7)
 }
 
 /**

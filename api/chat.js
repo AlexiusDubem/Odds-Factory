@@ -51,8 +51,18 @@ import {
   parseTargetOddsFromText,
   extractPastedSlipLegs,
   sanitizeParsedLegs,
-  extractBookingCodeFromText,
+  parseBookingCodeAndInstruction,
 } from './_lib/bot-parser.js'
+import {
+  detectSlipMarketClashes,
+  isJunkOrTrapDefaultMarket,
+  assessPunterPickRisk,
+} from './_lib/slip-quality.js'
+import {
+  loadAdaptiveMemory,
+  getAdaptiveMemorySnapshot,
+  getLearningStatusSummary,
+} from './_lib/self-learning.js'
 import {
   buildFixtureOptaProfile,
   evaluateMarketWithOpta,
@@ -63,6 +73,32 @@ import {
   teamsMatch,
 } from './_lib/opta-engine.js'
 import { isInMidnightWindow } from './_lib/multi-sport-feed.js'
+
+/**
+ * Generates a natural, non-template plain-text reply strictly grounded in JSON facts
+ * (zero raw user text or PII). Falls back cleanly when LLM is unavailable or returns empty.
+ */
+async function generateNaturalReply(geminiImpl, { instruction = '', factsJson = {}, fallback = '' } = {}) {
+  try {
+    const out = await geminiImpl({
+      prompt: `You are Odds Factory — talk freely like a sharp, warm, honest human sports buddy.
+NO stiff bot templates, NO markdown asterisks, NO decorative dividers.
+${SYSTEM_GUARDRAILS_PROMPT}
+
+TASK: ${instruction}
+VERIFIED_FACTS=${JSON.stringify(factsJson)}
+
+Write 1–3 concise, plain-English sentences strictly grounded in VERIFIED_FACTS. Never invent any fixture, code, percentage, or promise.`,
+      json: false,
+      temperature: 0.45,
+      maxOutputTokens: 280,
+      timeoutMs: 4500,
+    })
+    return applyAiResponseGuardrails(typeof out === 'string' ? out : '', fallback)
+  } catch {
+    return applyAiResponseGuardrails('', fallback)
+  }
+}
 
 const SB_HEADERS = {
   'Accept': 'application/json, text/plain, */*',
@@ -625,9 +661,17 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
         ? 2.85
         : 2.35
 
+  const isPunterSlip = Boolean(intent.isPunterSlip)
+  const effectiveRiskProfile = isPunterSlip ? 'safe' : intent.riskProfile
+  const explicitMarketOverride =
+    !wantedMarkets.includes('ALL') || Boolean(exactPhrase) || strictIds.length > 0
+  const adaptiveMemory = getAdaptiveMemorySnapshot()
+
   const maxLegs =
     targetLegs ||
-    (usedDirectCustomOnly && targetOdds
+    (isPunterSlip && (!targetOdds || targetOdds <= 6)
+      ? 5
+      : usedDirectCustomOnly && targetOdds
       ? Math.min(35, Math.max(16, Math.ceil(Math.log(targetOdds) / Math.log(1.06))))
       : usedDirectCustomOnly
       ? 10
@@ -644,9 +688,9 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
       : 10)
   const idealPerLeg = targetOdds
     ? Math.min(maxLegOdds, Math.max(minLegOdds, Math.pow(targetOdds, 1 / Math.max(3, Math.min(maxLegs, targetLegs || (targetOdds >= 500 ? 22 : targetOdds >= 80 ? 16 : 10))))))
-    : intent.riskProfile === 'safe'
+    : effectiveRiskProfile === 'safe'
     ? 1.28
-    : intent.riskProfile === 'booming'
+    : effectiveRiskProfile === 'booming'
     ? 1.54
     : 1.38
 
@@ -660,8 +704,9 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     return (
       scorePickByValue(p, {
         idealPerLeg,
-        rolloverSafe: intent.riskProfile === 'safe',
+        rolloverSafe: effectiveRiskProfile === 'safe',
         preferredFamilies: wantedMarkets,
+        adaptiveMemory,
       }) + microPenalty
     )
   }
@@ -669,6 +714,7 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
   const groupEligibleByEvent = (sourcePicks, floorOdds, enforceStrict = strictOnly) => {
     const matches = sourcePicks.filter((p) => {
       if (isPickExcluded(p)) return false
+      if (!explicitMarketOverride && !usedDirectCustomOnly && isJunkOrTrapDefaultMarket(p)) return false
       if (intent.top10Only && !p.isTop10League && !isTopCompetitionName(p.league)) return false
       if (leagueFilters.length > 0 && !pickMatchesLeagueFilters(p, leagueFilters)) return false
       if (teamFilters.length > 0) {
@@ -714,15 +760,18 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
         if (!isYes) return false
       }
       if (typeof p.edge === 'number' && p.edge < -0.015) return false
+      if (isPunterSlip && !usedDirectCustomOnly && !explicitMarketOverride) {
+        if (!assessPunterPickRisk(p, 'safe').allowed) return false
+      }
       const effectiveProb = typeof p.probability === 'number' && Number.isFinite(p.probability)
         ? p.probability
         : (typeof p.marketProbability === 'number' && Number.isFinite(p.marketProbability) ? p.marketProbability : (p.odds > 1 ? 1 / p.odds : 0))
       const explicitlyRequestedFamily = !wantedMarkets.includes('ALL') && wantedMarkets.some((w) => w.toLowerCase() === String(p.marketFamily || '').toLowerCase())
       const minProbRequired = explicitlyRequestedFamily
-        ? (intent.riskProfile === 'safe' ? minQualityProb : (isUnmodelledMarket(p) ? Math.min(minQualityProb, 0.35) : Math.min(minQualityProb, 0.42)))
+        ? (effectiveRiskProfile === 'safe' ? minQualityProb : (isUnmodelledMarket(p) ? Math.min(minQualityProb, 0.35) : Math.min(minQualityProb, 0.42)))
         : minQualityProb
       if (!exactPhrase && !usedDirectCustomOnly && effectiveProb < minProbRequired) return false
-      if (!usedDirectCustomOnly && intent.riskProfile === 'safe' && p.odds > 1.75) return false
+      if (!usedDirectCustomOnly && effectiveRiskProfile === 'safe' && p.odds > 1.75) return false
       return p.odds >= floorOdds && p.odds <= maxLegOdds
     })
 
@@ -860,15 +909,15 @@ async function runBuildTicket(intent, userMessage, deps = {}) {
     }
   }
 
-  const explicitMarketOverride =
-    !wantedMarkets.includes('ALL') || Boolean(exactPhrase) || strictIds.length > 0
-
   // Rank distinct events by their best qualified candidate (with slight ±0.025 jitter for ticket freshness)
   const rankedEventLists = [...byEvent.values()]
-    .map((list) => ({
-      list,
-      rank: scoreCandidate(list[0]) + (Math.random() - 0.5) * 0.05,
-    }))
+    .map((list) => {
+      const topBonus = isPunterSlip && (list[0]?.isTop10League || isTopCompetitionName(list[0]?.league)) ? 0.35 : 0
+      return {
+        list,
+        rank: scoreCandidate(list[0]) + topBonus + (Math.random() - 0.5) * 0.05,
+      }
+    })
     .sort((a, b) => b.rank - a.rank)
     .map((entry) => entry.list)
 
@@ -1065,8 +1114,12 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
       })
     : ''
 
+  const clashCheck = detectSlipMarketClashes(formattedLegs)
   const slipMetrics = computeSlipMetrics(shadowReviewedLegs)
   const warningText = slipMetrics.warning || ''
+  const clashNote = clashCheck.hasClashes
+    ? ` Heads up: ${clashCheck.clashes.length} potential clash/duplicate leg(s) detected (${clashCheck.clashes[0].reason}).`
+    : ''
   const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
   const wantsBookingCode = intent.wantsBookingCode ?? (intent.autoBookRequested ? true : null)
 
@@ -1106,17 +1159,18 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   const bookingLead = autoBookingCode
     ? `Booked live on ${bmLabel} — your code is ${autoBookingCode}.`
     : ''
-  const naturalLead = applyAiResponseGuardrails(
-    gem?.reply || '',
-    `Put together ${formattedLegs.length} live ${bmLabel} picks${exactPhrase ? ` (${intent.exactMarketPhrase || exactPhrase})` : ''} at @${combinedOdds.toFixed(2)}x${survivalLabel !== 'not rated' ? ` (around ${survivalLabel} chance all legs land together)` : ''}.`
-  )
+  const fallbackLead = `Put together ${formattedLegs.length} live ${bmLabel} ${isPunterSlip ? 'disciplined punter ' : ''}picks${exactPhrase ? ` (${intent.exactMarketPhrase || exactPhrase})` : ''} at @${combinedOdds.toFixed(2)}x${survivalLabel !== 'not rated' ? ` (around ${survivalLabel} chance all legs land together)` : ''}.`
+  const naturalLead = shortfallNote
+    ? applyAiResponseGuardrails('', shortfallNote)
+    : applyAiResponseGuardrails(gem?.reply || '', fallbackLead)
   const leadMentionsNeg = /negative expected return/i.test(naturalLead)
   const baseReply = shortfallNote
-    ? [shortfallNote, autoExtendedNote, bookingLead, warningText].filter(Boolean).join(' ')
+    ? [shortfallNote, autoExtendedNote, bookingLead, clashNote.trim(), warningText].filter(Boolean).join(' ')
     : [
         autoExtendedNote,
         naturalLead,
         bookingLead,
+        clashNote.trim(),
         leadMentionsNeg ? '' : warningText,
       ].filter(Boolean).join(' ')
 
@@ -1133,6 +1187,7 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
       combinedOdds,
       survivalProb,
       slipMetrics,
+      clashes: clashCheck.clashes,
       ...(autoBookingCode ? { bookingCode: autoBookingCode, sportybetUrl: autoSportybetUrl, footballComUrl: autoFootballComUrl } : {}),
       ...(autoBookingError ? { bookingError: autoBookingError, failedLegIndices: autoFailedLegIndices } : {}),
       picks: shadowReviewedLegs,
@@ -1140,7 +1195,8 @@ Return ONLY JSON: { "reply": "...", "reasons": { "id": "..." } }`,
   }
 }
 
-async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = [], bookmaker = 'sportybet') {
+async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = [], bookmaker = 'sportybet', deps = {}) {
+  const geminiImpl = deps.callGemini || callGemini
   const activeBookmaker = resolveBookmaker(bookmaker, userMessage)
   // Strictly sanitize extracted legs — never read a plain sentence as team names
   const aiLegs = sanitizeParsedLegs(parsedLegsFromAi)
@@ -1346,16 +1402,54 @@ async function runParseAndAuditSlip(userMessage, parsedLegsFromAi = [], bookmake
   await logPicksToLedger(resolvedPicks, 'chat-parse').catch(() => {})
   const shadowReviewedPicks = await attachShadowReviewsToPicks(resolvedPicks, { maxLlmPicks: 4 }).catch(() => resolvedPicks)
 
+  const clashCheck = detectSlipMarketClashes(shadowReviewedPicks)
+  if (clashCheck.hasClashes) {
+    for (const c of clashCheck.clashes) {
+      if (c.severity === 'contradiction') {
+        for (const idx of c.legIndices) {
+          if (shadowReviewedPicks[idx]) {
+            shadowReviewedPicks[idx] = {
+              ...shadowReviewedPicks[idx],
+              isRisky: true,
+              clashWarning: c.reason,
+              riskNote: `Market clash: ${c.reason}`,
+            }
+          }
+        }
+      }
+    }
+  }
+  const effectiveRiskyCount = shadowReviewedPicks.filter((p) => p.isRisky).length
+  const bmLabel = activeBookmaker === 'football' ? 'Football.com' : 'SportyBet'
   const slipMetrics = computeSlipMetrics(shadowReviewedPicks)
+  const fallbackReply = `Matched and audited ${resolvedPicks.length} live ${bmLabel} game${resolvedPicks.length > 1 ? 's' : ''}${unmatched.length > 0 ? ` (${unmatched.length} unavailable: ${unmatched.join('; ')})` : ''} at @${combinedOdds.toFixed(2)}x (${survivalLabel} hit chance). ${slipMetrics.expectedReturnPerUnit !== null ? `Expected return: ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit.` : 'Expected return: not rated.'}${clashCheck.hasClashes ? ` Heads up: ${clashCheck.clashes.length} clash/duplicate detected (${clashCheck.clashes[0].reason}).` : ''}${slipMetrics.warning ? ` ${slipMetrics.warning}` : ''} ${effectiveRiskyCount > 0 ? `${effectiveRiskyCount} risky pick${effectiveRiskyCount > 1 ? 's' : ''} flagged before booking.` : 'No leg was flagged risky — ready when you want to book.'}`
+  const reply = await generateNaturalReply(geminiImpl, {
+    instruction: 'Briefly summarize the live audit result of the user-pasted slip in relaxed human English. Mention any clash, risky count, unmatched fixtures, and negative expected return warning if present.',
+    factsJson: {
+      bookmaker: bmLabel,
+      matchedCount: resolvedPicks.length,
+      unmatchedCount: unmatched.length,
+      combinedOdds,
+      winChance: survivalLabel,
+      expectedReturnPerUnit: slipMetrics.expectedReturnPerUnit,
+      warning: slipMetrics.warning || null,
+      riskyCount: effectiveRiskyCount,
+      clashes: clashCheck.clashes.map((c) => c.reason),
+    },
+    fallback: fallbackReply,
+  })
   return {
     success: true,
     mode: 'parse_slip',
-    reply: `Matched and audited ${resolvedPicks.length} live SportyBet game${resolvedPicks.length > 1 ? 's' : ''}${unmatched.length > 0 ? ` (${unmatched.length} unavailable: ${unmatched.join('; ')})` : ''}. Combined odds: @${combinedOdds.toFixed(2)}x (${survivalLabel} ticket win chance). ${slipMetrics.expectedReturnPerUnit !== null ? `Expected return: ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit.` : 'Expected return: not rated.'}${slipMetrics.warning ? ` ${slipMetrics.warning}` : ''} ${riskyCount > 0 ? `⚠️ ${riskyCount} risky pick${riskyCount > 1 ? 's' : ''} flagged for removal before generating your booking code.` : 'Every leg looks clean — ready to generate your SportyBet booking code!'}`,
+    bookmaker: activeBookmaker,
+    reply,
     slip: {
       title: `Audited Custom Slip · ${combinedOdds.toFixed(2)}x`,
+      bookmaker: activeBookmaker,
       combinedOdds,
       survivalProb,
       slipMetrics,
+      clashes: clashCheck.clashes,
       picks: shadowReviewedPicks,
     },
   }
@@ -1595,16 +1689,37 @@ async function runEditSlip(intent, userMessage, currentPicks = [], deps = {}) {
 
   await logPicksToLedger(workingLegs, 'chat-edit').catch(() => {})
 
+  const clashCheck = detectSlipMarketClashes(workingLegs)
+  const resolvedBm = resolveBookmaker(intent.bookmaker || deps.bookmaker, userMessage)
+  const bmLabel = resolvedBm === 'football' ? 'Football.com' : 'SportyBet'
   const slipMetrics = computeSlipMetrics(workingLegs)
+  const fallbackReply = `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ${survivalLabel} hit chance · ${slipMetrics.expectedReturnPerUnit !== null ? `expected return ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'expected return not rated'})${exactPhrase ? ` strictly using ${exactPhrase}` : ''}.${clashCheck.hasClashes ? ` Heads up: ${clashCheck.clashes.length} clash/duplicate detected (${clashCheck.clashes[0].reason}).` : ''}${slipMetrics.warning ? ` ${slipMetrics.warning}` : ''} Ready to book on ${bmLabel} whenever you say so.`
+  const reply = await generateNaturalReply(deps.callGemini || callGemini, {
+    instruction: 'Briefly confirm how the slip was edited in relaxed human English. Mention leg count, combined odds, win chance, expected return warning if present, any clashes, and the active bookmaker.',
+    factsJson: {
+      bookmaker: bmLabel,
+      legCount: workingLegs.length,
+      combinedOdds,
+      winChance: survivalLabel,
+      expectedReturnPerUnit: slipMetrics.expectedReturnPerUnit,
+      warning: slipMetrics.warning || null,
+      exactMarket: exactPhrase || null,
+      clashes: clashCheck.clashes.map((c) => c.reason),
+    },
+    fallback: fallbackReply,
+  })
   return {
     success: true,
     mode: 'edit_slip',
-    reply: `Edited your slip (${workingLegs.length} legs · @${combinedOdds.toFixed(2)}x · ${survivalLabel} hit chance · ${slipMetrics.expectedReturnPerUnit !== null ? `expected return ${slipMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'expected return not rated'})${exactPhrase ? ` strictly using ${exactPhrase}` : ''}.${slipMetrics.warning ? ` ${slipMetrics.warning}` : ''} Ready to book on SportyBet!`,
+    bookmaker: resolvedBm,
+    reply,
     slip: {
       title: `Edited Slip · ${combinedOdds.toFixed(2)}x`,
+      bookmaker: resolvedBm,
       combinedOdds,
       survivalProb,
       slipMetrics,
+      clashes: clashCheck.clashes,
       picks: workingLegs,
     },
   }
@@ -1693,19 +1808,52 @@ async function runScreenshotAudit(imageBase64, imageMimeType, captionText = '', 
             modelRationale: ev?.reason || (isRisky ? 'Flagged higher risk by OFI audit.' : 'Passed live OFI audit.'),
           }
         })
+        const clashCheck = detectSlipMarketClashes(picks)
+        if (clashCheck.hasClashes) {
+          for (const c of clashCheck.clashes) {
+            if (c.severity === 'contradiction') {
+              for (const idx of c.legIndices) {
+                if (picks[idx]) {
+                  picks[idx] = {
+                    ...picks[idx],
+                    isRisky: true,
+                    status: 'RISKY',
+                    clashWarning: c.reason,
+                    riskNote: `Market clash: ${c.reason}`,
+                  }
+                }
+              }
+            }
+          }
+        }
         const combinedOdds = Number(picks.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
         const slipMetrics = computeSlipMetrics(picks)
         const survivalProb = computeSlipWinChancePct(picks)
         const riskyCount = picks.filter((p) => p.isRisky).length
+        const fallbackSs = `Identified ${parsed.bookmaker !== 'Unknown' ? `${parsed.bookmaker} ` : ''}code ${parsed.bookingCode} from your screenshot and audited ${picks.length} live legs (@${combinedOdds.toFixed(2)}x${clashCheck.hasClashes ? ` · ${clashCheck.clashes.length} clash/duplicate detected (${clashCheck.clashes[0].reason})` : ''}${riskyCount > 0 ? ` · ${riskyCount} risky leg(s) flagged` : ' · no leg flagged risky'}). Ready to swap or book on SportyBet & Football.com!`
+        const rawReplySs = await generateNaturalReply(deps.callGemini || callGemini, {
+          instruction: 'Briefly summarize the live audit of the booking code read from the user screenshot in relaxed plain English. Always include the exact booking code, leg count, combined odds, any clashes, and risky leg count.',
+          factsJson: {
+            code: parsed.bookingCode,
+            bookmaker: parsed.bookmaker !== 'Unknown' ? parsed.bookmaker : 'SportyBet / Football.com',
+            legCount: picks.length,
+            combinedOdds,
+            riskyCount,
+            clashes: clashCheck.clashes.map((c) => c.reason),
+          },
+          fallback: fallbackSs,
+        })
+        const replySs = rawReplySs.includes(parsed.bookingCode) ? rawReplySs : `${parsed.bookingCode}: ${rawReplySs}`
         return {
           success: true,
           mode: 'screenshot_audit',
-          reply: `Identified ${parsed.bookmaker !== 'Unknown' ? `${parsed.bookmaker} ` : ''}code ${parsed.bookingCode} from your screenshot and audited ${picks.length} live legs (@${combinedOdds.toFixed(2)}x${riskyCount > 0 ? ` · ${riskyCount} risky leg(s) flagged` : ' · all legs passed OFI check'}). Ready to swap or book on SportyBet & Football.com!`,
+          reply: replySs,
           slip: {
             title: `Screenshot Audit · ${parsed.bookingCode} (${combinedOdds.toFixed(2)}x)`,
             combinedOdds,
             survivalProb,
             slipMetrics,
+            clashes: clashCheck.clashes,
             picks,
           },
           screenshotMeta,
@@ -1719,7 +1867,7 @@ async function runScreenshotAudit(imageBase64, imageMimeType, captionText = '', 
   // 2) Resolve visibly printed matches & markets live against SportyBet / Football.com
   if (parsed.legs.length > 0) {
     const resolveFn = deps.runParseAndAuditSlip || runParseAndAuditSlip
-    const audited = await resolveFn(captionText || 'Screenshot bet slip', parsed.legs)
+    const audited = await resolveFn(captionText || 'Screenshot bet slip', parsed.legs, deps.bookmaker || 'sportybet', deps)
     const matchedCount = audited?.slip?.picks?.length || 0
     const sourceTag = parsed.bookmaker && parsed.bookmaker !== 'Unknown' ? ` from your ${parsed.bookmaker} screenshot` : ' from your screenshot'
     const prefix = matchedCount > 0
@@ -1809,19 +1957,52 @@ async function runBookingCodeAudit(code, bookmakerHint = null, deps = {}) {
       modelRationale: ev?.reason || (isRisky ? 'Flagged higher risk by OFI audit.' : 'Passed live OFI audit.'),
     }
   })
+  const clashCheck = detectSlipMarketClashes(picks)
+  if (clashCheck.hasClashes) {
+    for (const c of clashCheck.clashes) {
+      if (c.severity === 'contradiction') {
+        for (const idx of c.legIndices) {
+          if (picks[idx]) {
+            picks[idx] = {
+              ...picks[idx],
+              isRisky: true,
+              status: 'RISKY',
+              clashWarning: c.reason,
+              riskNote: `Market clash: ${c.reason}`,
+            }
+          }
+        }
+      }
+    }
+  }
   const combinedOdds = Number(picks.reduce((a, p) => a * Number(p.odds || 1), 1).toFixed(2))
   const riskyCount = picks.filter((p) => p.isRisky).length
+  const fallbackAudit = `Loaded ${bmLabel(usedBookmaker)} code ${code}: ${picks.length} legs at ${combinedOdds.toFixed(2)}x.${clashCheck.hasClashes ? ` Heads up: ${clashCheck.clashes.length} clash/duplicate detected (${clashCheck.clashes[0].reason}).` : ''} ${riskyCount > 0 ? `${riskyCount} leg(s) flagged risky by the audit; tell me to drop or swap them.` : 'No leg was flagged risky by the audit (that is not a guarantee of winning).'}`
+  const rawAuditReply = await generateNaturalReply(deps.callGemini || callGemini, {
+    instruction: 'Briefly report the audit result for the loaded booking code in relaxed plain English. Always mention the exact code, bookmaker, leg count, combined odds, any market clashes, and risky leg count. Never promise wins.',
+    factsJson: {
+      code,
+      bookmaker: bmLabel(usedBookmaker),
+      legCount: picks.length,
+      combinedOdds,
+      riskyCount,
+      clashes: clashCheck.clashes.map((c) => c.reason),
+    },
+    fallback: fallbackAudit,
+  })
+  const auditReply = rawAuditReply.includes(code) ? rawAuditReply : `${code}: ${rawAuditReply}`
   return {
     success: true,
     mode: 'code_audit',
     bookmaker: usedBookmaker,
     wantsBookingCode: false,
-    reply: `Loaded ${bmLabel(usedBookmaker)} code ${code}: ${picks.length} legs at ${combinedOdds.toFixed(2)}x. ${riskyCount > 0 ? `${riskyCount} leg(s) flagged risky by the audit; tell me to drop or swap them.` : 'No leg was flagged risky by the audit (that is not a guarantee of winning).'}`,
+    reply: auditReply,
     slip: {
       title: `${bmLabel(usedBookmaker)} Code ${code} (${combinedOdds.toFixed(2)}x)`,
       combinedOdds,
       survivalProb: computeSlipWinChancePct(picks),
       slipMetrics: computeSlipMetrics(picks),
+      clashes: clashCheck.clashes,
       picks,
     },
   }
@@ -1860,28 +2041,39 @@ export default async function handler(req, res, deps = {}) {
   }
 
   try {
+    await loadAdaptiveMemory().catch(() => null)
+
     // 0. Multimodal Screenshot Identification & Live Audit
     if (rawImage) {
       const ssResult = await runScreenshotAudit(rawImage, imageMimeType, userText, effectiveDeps)
       return res.status(200).json({ bookmaker: activeBookmaker, ...ssResult })
     }
 
-    // 0b. Booking code typed/pasted as text (SportyBet / Football.com) -> load & audit it, never refuse it
-    const pastedCode = extractBookingCodeFromText(userText)
-    if (pastedCode) {
-      const codeResult = await runBookingCodeAudit(pastedCode.code, pastedCode.bookmaker, effectiveDeps)
-      return res.status(200).json(codeResult)
+    // 0b. Booking code typed/pasted as text (SportyBet / Football.com)
+    // Pure code -> load & audit directly. Combined "CODE instruction" -> load legs as active slip & route restText!
+    let activeCurrentPicks = currentPicks
+    let effectiveUserText = userText
+    let effectiveBookmaker = activeBookmaker
+    const parsedCode = parseBookingCodeAndInstruction(userText)
+    if (parsedCode) {
+      const codeResult = await runBookingCodeAudit(parsedCode.code, parsedCode.bookmaker, effectiveDeps)
+      if (!parsedCode.restText || !codeResult.slip?.picks?.length) {
+        return res.status(200).json(codeResult)
+      }
+      activeCurrentPicks = codeResult.slip.picks
+      effectiveUserText = parsedCode.restText
+      effectiveBookmaker = codeResult.bookmaker || activeBookmaker
     }
 
-    const hasCurrentPicks = Array.isArray(currentPicks) && currentPicks.length > 0
-    const heurIntent = parseBotIntent(userText, { hasCurrentPicks })
+    const hasCurrentPicks = Array.isArray(activeCurrentPicks) && activeCurrentPicks.length > 0
+    const heurIntent = parseBotIntent(effectiveUserText, { hasCurrentPicks })
 
     // 1. Explicit unsupported sport guard (tennis, cricket, UFC, virtuals, etc.)
     if (heurIntent.mode === 'unsupported_sport') {
       return res.status(200).json({
         success: true,
         mode: 'unsupported_sport',
-        bookmaker: activeBookmaker,
+        bookmaker: effectiveBookmaker,
         wantsBookingCode: false,
         sport: heurIntent.sport,
         reply: heurIntent.reply,
@@ -1893,9 +2085,9 @@ export default async function handler(req, res, deps = {}) {
       .slice(-6)
       .map((h) => `${h.role}: ${stripUserPii(String(h.text || '').slice(0, 260))}`)
       .join('\n')
-    const sanitizedUserText = stripUserPii(userText)
+    const sanitizedUserText = stripUserPii(effectiveUserText)
     const activeSlipSummary = hasCurrentPicks
-      ? currentPicks
+      ? activeCurrentPicks
           .slice(0, 12)
           .map((p, idx) => `#${idx + 1} ${p.matchLabel || `${p.homeTeam || ''} vs ${p.awayTeam || ''}`}: ${p.market} @${p.odds}`)
           .join(' | ')
@@ -1920,10 +2112,20 @@ WHAT ODDS FACTORY CAN DO LIVE:
   - Booking codes for unsupported bookmakers (Bet9ja, 1xBet, BetKing, MSport). NOTE: SportyBet and Football.com codes pasted as text are loaded and audited automatically BEFORE you see the message, so never refuse those.
   - Player prop markets we do not scan live (e.g. "Haaland to score a header", "LeBron 30+ points", "player shots/assists/tackles/cards"), 1-minute interval props, throw-ins, offsides, woodwork, or guaranteed/fixed/sure-win promises.
 
+NIGERIAN & GLOBAL FOOTBALL / BETTING SLANG TO RECOGNIZE:
+- "ov 1.5" / "2+ goals" / "at least 2 goals" -> Over 1.5 Goals; "ov 2.5" / "3+ goals" -> Over 2.5 Goals; "un 3.5" / "below 3.5" / "max 3 goals" -> Under 3.5 Goals.
+- "fhg" / "1h ov 0.5" / "ht over 0.5" -> 1st Half Over 0.5 Goals; "shg" / "2h ov 0.5" -> 2nd Half Over 0.5 Goals.
+- "weh" -> Win Either Half; "sbh" -> Score Both Halves; "draw refund" / "draw cancel" -> Draw No Bet (dnb).
+- "no draw" / "12" / "anybody win" / "either team to win" -> Double Chance Home or Away (12).
+- "no gg" / "one side score" -> BTTS No (NG).
+- "hoops" / "baskets" -> "basketball"; "puck" -> "ice_hockey".
+- "punter slip" / "disciplined slip" / "banker slip" / "steady slip" / "sure 2 odds" -> set isPunterSlip: true and riskProfile: "safe".
+- "sleep game" / "goodnight odds" / "midnight slip" / "wake up to win" -> duration: "midnight".
+
 CRITICAL INSTRUCTION RULES:
 1. Classify the user's latest message into ONE of 5 modes:
    - "cannot_fulfill": The user asked for a sport, bookmaker code, or market/prop Odds Factory genuinely does NOT support live. Set "cannotFulfillReason" to a short, honest, friendly plain-text explanation of why we can't do that exact thing and what we CAN do instead. NEVER build a random substitute slip!
-   - "qa": The user is chatting, complaining, asking a question, asking why something happened, asking for advice/opinion, or reacting (e.g. "why did basketball only give 4 games?", "what do you think about 100 odds?", "how does 2UP settle?", "bro this is wrong"). NEVER build a slip when they are just talking or asking a question!
+   - "qa": The user is chatting, thanking ("thanks", "nice"), quoting someone, sharing banter, venting about losses ("I haven't been winning lately"), asking what you have learned / are you training yourself / calibration / warehouse stats, asking why something happened, asking for advice/opinion, or reacting. NEVER build a slip or run a code audit when they are just talking, quoting, venting, or asking a question!
    - "edit_slip": The user wants to modify the Active Slip (remove a leg/team/risky picks, swap a game, change market on a leg or all legs). Only choose this if they actually want to edit a slip.
    - "parse_slip": ONLY if the user pasted specific real match names + selections to audit or book. Never put a normal sentence into homeTeam/awayTeam.
    - "build_ticket": The user is actively asking to generate/build/book picks or a slip right now (including follow-up corrections like "No, make it underdog team 2UP No on football.com").
@@ -1944,6 +2146,7 @@ RETURN ONLY VALID JSON with applicable fields:
   "mode": "build_ticket" | "edit_slip" | "parse_slip" | "qa" | "cannot_fulfill",
   "cannotFulfillReason": string | null,
   "wantsBookingCode": true | false | null,
+  "isPunterSlip": boolean,
   "bookmaker": "sportybet" | "football" | null,
   "sports": ["football" | "basketball" | "ice_hockey"],
   "targetOdds": number | null,
@@ -1978,8 +2181,8 @@ Latest User Message: "${sanitizedUserText.replace(/"/g, '\\"')}"`,
       timeoutMs: 8000,
     })
 
-    const intent = mergeDeterministicAndAiIntent(heurIntent, aiIntent, userText)
-    const resolvedBookmaker = resolveBookmaker(intent.bookmaker || bookmaker, userText)
+    const intent = mergeDeterministicAndAiIntent(heurIntent, aiIntent, effectiveUserText)
+    const resolvedBookmaker = resolveBookmaker(intent.bookmaker || (parsedCode?.bookmaker || effectiveBookmaker), effectiveUserText)
     const resolvedDeps = { ...effectiveDeps, bookmaker: resolvedBookmaker }
 
     // Honest refusal when the user asked for something Odds Factory cannot actually fulfill
@@ -2009,25 +2212,26 @@ Latest User Message: "${sanitizedUserText.replace(/"/g, '\\"')}"`,
     }
 
     if (intent.mode === 'edit_slip') {
-      const result = await runEditSlip({ ...intent, bookmaker: resolvedBookmaker }, userText, currentPicks, resolvedDeps)
+      const result = await runEditSlip({ ...intent, bookmaker: resolvedBookmaker }, effectiveUserText, activeCurrentPicks, resolvedDeps)
       return res.status(200).json({ bookmaker: resolvedBookmaker, wantsBookingCode: intent.wantsBookingCode ?? null, ...result })
     }
 
     if (intent.mode === 'parse_slip') {
-      const result = await runParseAndAuditSlip(userText, intent.legs, resolvedBookmaker)
+      const result = await runParseAndAuditSlip(effectiveUserText, intent.legs, resolvedBookmaker, resolvedDeps)
       return res.status(200).json({ bookmaker: resolvedBookmaker, wantsBookingCode: intent.wantsBookingCode ?? null, ...result })
     }
 
     if (intent.mode === 'build_ticket') {
-      const result = await runBuildTicket({ ...intent, bookmaker: resolvedBookmaker }, userText, resolvedDeps)
+      const result = await runBuildTicket({ ...intent, bookmaker: resolvedBookmaker }, effectiveUserText, resolvedDeps)
       return res.status(200).json({ bookmaker: resolvedBookmaker, wantsBookingCode: intent.wantsBookingCode ?? null, ...result })
     }
 
-    // Conversational QA grounded in active slip + full market rules catalog (PII stripped)
-    const contextPicks = Array.isArray(currentPicks) && currentPicks.length > 0
-      ? currentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${formatPickProbabilityLabel(p)}) — ${p.modelRationale || ''}`).join('\n')
+    // Conversational QA grounded in active slip + full market rules catalog + real learning status (PII stripped)
+    const contextPicks = Array.isArray(activeCurrentPicks) && activeCurrentPicks.length > 0
+      ? activeCurrentPicks.slice(0, 15).map((p) => `- ${p.matchLabel}: ${p.market} @${p.odds} (${formatPickProbabilityLabel(p)}) — ${p.modelRationale || ''}`).join('\n')
       : 'No active slip attached.'
-    const matchedRulesContext = formatMarketRulesContext(userText, 4)
+    const matchedRulesContext = formatMarketRulesContext(effectiveUserText, 4)
+    const learningSummary = getLearningStatusSummary(getAdaptiveMemorySnapshot())
     const includeNewYearOnce = shouldIncludeNewYearGreeting({ history })
     const bmLabel = resolvedBookmaker === 'football' ? 'Football.com' : 'SportyBet'
 
@@ -2042,7 +2246,11 @@ WHAT ODDS FACTORY ACTUALLY COVERS (NEVER CONTRADICT):
 - Strict Midnight Overnight games: When asked for midnight / overnight / "till I wake up" games, we strictly filter 00:00–09:30 WAT overnight fixtures.
 - Screenshot Identification: Users can drop a bet slip screenshot in Web Chat, Slip Audit, WhatsApp, or Telegram to scan, audit risk, and get a SportyBet / Football.com code.
 - Market Rules Mastery: You know all SportyBet & Football.com football settlement rules (Early Payout 1UP/2UP/3UP, Any Team 2UP, Never Down, DrawSave, EarlyGoals 9:59/29:59/49:59 triggers, Home/Away No Bet, Goals in a Row, AND/OR Combos, Halves, Corners, Bookings yellow=1/10pts & red=2/25pts, Time Intervals, Player props, Overtime & Penalty Shootouts).
+- Real Punter Slip Discipline: Explain honestly that a real disciplined punter slip keeps legs compact (2–5 correlated-free legs across strong leagues), avoids junk/trivia markets (Correct Score, Odd/Even, random draws), checks market clashes, and respects bankroll variance — sports betting always carries loss risk and nobody can guarantee wins.
 - Unsupported sports: Tennis, Cricket, NFL, MLB, UFC, Virtuals, Esports aren't live yet — say so casually and offer Football, Basketball, or Ice Hockey instead.
+
+VERIFIED SELF-LEARNING & CALIBRATION STATUS (quote ONLY these exact facts when asked what you have learned or how you retrain; never claim unreviewed self-modifying code or guaranteed wins):
+${learningSummary}
 ${includeNewYearOnce ? '\nSEASONAL NOTE (ONE-TIME ONLY): Today is New Year 2027 and this is the very first message of the chat. You may weave in ONE brief, natural "Happy New Year!" greeting if it fits smoothly — keep it casual and never overdo it.' : '\nSEASONAL NOTE: Do NOT say Happy New Year again unless the user explicitly says it first.'}
 ${matchedRulesContext ? `\nVERIFIED SPORTYBET / FOOTBALL.COM SETTLEMENT RULES RELEVANT TO THIS QUESTION:\n${matchedRulesContext}\nExplain these rules in friendly, easy-to-understand human language.` : ''}
 

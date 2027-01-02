@@ -23,6 +23,8 @@ import { verifyGatewayRequest } from './_lib/wa-auth.js'
 import { logPicksToLedger } from './_lib/prediction-ledger.js'
 import { generateShadowLlmReview } from './_lib/shadow-llm-review.js'
 import { sanitizePickExplanation } from './_lib/explanation-guard.js'
+import { detectSlipMarketClashes } from './_lib/slip-quality.js'
+import { recordLiveSettlementBatch } from './_lib/self-learning.js'
 
 function inferMarketDescriptor(marketText = '', marketId = '', specifier = '') {
   const m = String(marketText || '').toLowerCase()
@@ -184,6 +186,19 @@ export default async function handler(req, res) {
             })
           }
           await batch.commit()
+          await recordLiveSettlementBatch(
+            db,
+            learningLogs.map((ll) => {
+              const orig = legs.find((l) => l.id === ll.predictionId) || {}
+              return {
+                ...ll,
+                sport: orig.sport || 'football',
+                marketFamily: orig.marketFamily || null,
+                league: orig.league || '',
+                settledAt: new Date().toISOString(),
+              }
+            })
+          ).catch(() => {})
         } catch {
           // Non-fatal if Firebase Admin is not configured in local dev
         }
@@ -549,7 +564,25 @@ export default async function handler(req, res) {
       })
     )
 
-    return res.status(200).json({ success: true, evals })
+    // Detect duplicate-fixture & direct market contradictions across the slip
+    const slipClashes = detectSlipMarketClashes(legs)
+    if (slipClashes.hasClashes) {
+      for (const cl of slipClashes.clashes) {
+        if (cl.severity !== 'contradiction') continue
+        for (const idx of cl.legIndices) {
+          const targetLeg = legs[idx]
+          const evItem = targetLeg ? evals.find((e) => e.legId === targetLeg.id) : null
+          if (evItem) {
+            evItem.status = 'RISKY'
+            evItem.shouldDrop = true
+            evItem.clashWarning = cl.reason
+            evItem.rationale = `${cl.reason}${evItem.rationale ? ` ${evItem.rationale}` : ''}`.trim()
+          }
+        }
+      }
+    }
+
+    return res.status(200).json({ success: true, evals, clashes: slipClashes.clashes })
   } catch (err) {
     console.error('OFI football audit eval error:', err)
     return res.status(500).json({ success: false, error: err.message, evals: [] })

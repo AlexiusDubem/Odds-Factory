@@ -167,12 +167,18 @@ export function validateAndBuildPredictionRecord(input = {}, nowMs = Date.now())
   }
 
   const key = buildPredictionKey({ fixtureId, market, selection, modelVersion })
+  const sport = String(input.sport || 'football').trim().toLowerCase() || 'football'
+  const marketFamily = input.marketFamily != null ? String(input.marketFamily).trim().toLowerCase() || null : null
+  const oddsBucket = price < 1.30 ? '1.10-1.30' : price < 1.55 ? '1.30-1.55' : price < 1.90 ? '1.55-1.90' : price < 2.50 ? '1.90-2.50' : '2.50+'
   const record = {
     predictionKey: key,
     fixtureId,
     homeTeam: String(input.homeTeam || '').trim(),
     awayTeam: String(input.awayTeam || '').trim(),
     league: String(input.league || '').trim(),
+    sport,
+    marketFamily,
+    oddsBucket,
     marketId: input.marketId != null ? String(input.marketId).trim() : null,
     outcomeId: input.outcomeId != null ? String(input.outcomeId).trim() : null,
     specifier: input.specifier != null ? String(input.specifier).trim() : '',
@@ -229,6 +235,8 @@ export function buildPredictionInputsFromPicks(picks = [], source = 'today-sure-
       homeTeam: p?.homeTeam || String(p?.matchLabel || '').split(' vs ')[0]?.trim() || '',
       awayTeam: p?.awayTeam || String(p?.matchLabel || '').split(' vs ')[1]?.trim() || '',
       league: p?.league || '',
+      sport: p?.sport || 'football',
+      marketFamily: p?.marketFamily || null,
       marketId: p?.marketId ?? p?.rawSelection?.marketId ?? null,
       outcomeId: p?.outcomeId ?? p?.rawSelection?.outcomeId ?? null,
       specifier: p?.specifier ?? p?.rawSelection?.specifier ?? '',

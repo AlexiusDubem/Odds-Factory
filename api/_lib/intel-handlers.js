@@ -235,6 +235,91 @@ export async function handleFixtureAnalysis(req, res) {
     const awayTeam = fixture.awayTeam || fixture.away || ''
     const league = fixture.league || fixture.leagueName || 'Football'
 
+    const explicitSport = String(fixture.sport || '').toLowerCase().trim()
+    const mktMetaText = `${league} ${availableMarkets.map((m) => `${m.marketName || ''} ${m.market || ''} ${m.selection || ''}`).join(' ')}`.toLowerCase()
+    const hasNonFootballMktId = availableMarkets.some((m) => ['219', '223', '225', '227', '228', '406'].includes(String(m.marketId || '')))
+    const isBasketball = explicitSport === 'basketball' || hasNonFootballMktId && availableMarkets.some((m) => ['219', '223', '225', '227', '228'].includes(String(m.marketId || ''))) || /\b(nba|ncaab|euroleague|wnba|basketball|points\s*\(incl\.?\s*ot\))\b/.test(mktMetaText)
+    const isIceHockey = explicitSport === 'ice_hockey' || availableMarkets.some((m) => String(m.marketId || '') === '406') || /\b(nhl|khl|ahl|ohl|whl|iihf|ice\s+hockey|incl\.?\s*ot\s*&\s*so)\b/.test(mktMetaText)
+
+    if (isBasketball || isIceHockey) {
+      const sportLabel = isBasketball ? 'Basketball' : 'Ice Hockey'
+      const msCandidates = []
+      for (const m of availableMarkets) {
+        const odds = Number(m.odds || m.decimalOdds) || 0
+        if (odds < 1.08 || odds > 3.80) continue
+        const mName = m.marketName || m.market || ''
+        const sel = m.selection || m.outcome || mName
+        const rawProb = Number(m.probability)
+        const marketProb = Number.isFinite(rawProb) && rawProb > 0 && rawProb < 1
+          ? rawProb
+          : Math.min(0.95, Math.max(0.05, (1 / odds) * 0.96))
+        if (marketProb < 0.35) continue
+        const sweetBonus = odds >= 1.22 && odds <= 2.20 ? 0.12 : odds >= 1.12 && odds < 1.22 ? 0.05 : 0.02
+        const logEff = marketProb > 0.01 && marketProb < 0.99 && odds > 1.02 ? Math.log(marketProb) / Math.log(odds) : -1.2
+        const score = marketProb * 0.8 + sweetBonus + Math.max(-0.2, (logEff + 1.15) * 0.15)
+        msCandidates.push({
+          marketName: mName,
+          selection: sel,
+          odds,
+          prob: Number(marketProb.toFixed(4)),
+          score,
+        })
+      }
+      msCandidates.sort((a, b) => b.score - a.score)
+      const bestMs = msCandidates[0]
+      if (!bestMs) {
+        return res.status(200).json({
+          success: true,
+          source: 'market_based_multisport',
+          analysis: {
+            fixtureId: String(fixture.id || fixture.eventId || ''),
+            fixture: `${homeTeam} vs ${awayTeam}`,
+            status: 'NO_QUALIFYING_SELECTION',
+            allowedMarketFamilies,
+            chosenMarket: null,
+            alternativesConsidered: [],
+            evidence: [`No open ${sportLabel} lines fell in the supported odds range (1.08–3.80).`],
+            riskFlags: [`No ${sportLabel} lines met minimum market implied floor (35%).`],
+            dataAgeMinutes: 1,
+            reason: `No usable ${sportLabel} markets supplied.`,
+          },
+        })
+      }
+      return res.status(200).json({
+        success: true,
+        source: 'market_based_multisport',
+        analysis: {
+          fixtureId: String(fixture.id || fixture.eventId || ''),
+          fixture: `${homeTeam} vs ${awayTeam}`,
+          status: 'QUALIFIED',
+          allowedMarketFamilies,
+          chosenMarket: {
+            canonicalMarket: bestMs.selection,
+            sportyBetMarketName: bestMs.marketName,
+            selection: bestMs.selection,
+            decimalOdds: bestMs.odds,
+            marketFamily: allowedMarketFamilies[0] || 'ALL',
+            modelProbability: bestMs.prob,
+            marketProbability: bestMs.prob,
+            probabilitySource: 'market-based',
+            ratingLabel: 'market-based',
+            confidence: bestMs.prob >= 0.68 ? 'HIGH' : bestMs.prob >= 0.50 ? 'MODERATE' : 'LOW',
+          },
+          alternativesConsidered: msCandidates.slice(1, 3).map((c) => ({
+            market: c.marketName,
+            selection: c.selection,
+            reasonNotChosen: `Lower implied efficiency (${Math.round(c.prob * 100)}% @${c.odds.toFixed(2)}).`,
+          })),
+          evidence: [
+            `${sportLabel} market-based line priced around ${Math.round(bestMs.prob * 100)}% fair implied probability @${bestMs.odds.toFixed(2)} (no football ML model applied).`,
+          ],
+          riskFlags: bestMs.odds >= 2.35 ? ['Higher variance line — keep stakes disciplined.'] : [],
+          dataAgeMinutes: 1,
+          reason: `${sportLabel} market-based pick: ${bestMs.selection} @${bestMs.odds.toFixed(2)} (~${Math.round(bestMs.prob * 100)}% implied).`,
+        },
+      })
+    }
+
     const unifiedIntel = await analyzeWithOFIAndScraper(homeTeam, awayTeam, league, { timeoutMs: 3000, stats })
     const ofi = unifiedIntel.ofi
     const newsCtx = unifiedIntel

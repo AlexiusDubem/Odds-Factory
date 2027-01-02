@@ -1,6 +1,7 @@
 import dns from 'node:dns'
 try { dns.setDefaultResultOrder('ipv4first') } catch {}
 import { verifyGatewayRequest } from './_lib/wa-auth.js'
+import { detectSlipMarketClashes } from './_lib/slip-quality.js'
 
 export function validateSelections(selections) {
   const invalid = selections.filter(
@@ -156,7 +157,19 @@ export function checkSelectionsBeforeBooking(
     }
   }
 
-  const blockedLegIndices = [...new Set([...startedLegIndices, ...duplicateLegIndices])].sort((a, b) => a - b)
+  const clashCheck = detectSlipMarketClashes(selections)
+  const clashLegIndices = []
+  const clashReasons = []
+  for (const cl of clashCheck.clashes) {
+    if (cl.severity === 'contradiction') {
+      for (const idx of cl.legIndices) {
+        if (!clashLegIndices.includes(idx)) clashLegIndices.push(idx)
+      }
+      clashReasons.push(cl.reason)
+    }
+  }
+
+  const blockedLegIndices = [...new Set([...startedLegIndices, ...duplicateLegIndices, ...clashLegIndices])].sort((a, b) => a - b)
   const parts = []
   if (startedLegIndices.length > 0) {
     parts.push(
@@ -168,6 +181,9 @@ export function checkSelectionsBeforeBooking(
       `Duplicate fixture detected on leg(s) ${duplicateLegIndices.map((i) => `#${i + 1}`).join(', ')}`
     )
   }
+  if (clashReasons.length > 0) {
+    parts.push(`Clashing markets detected: ${clashReasons[0]}`)
+  }
   const ok = blockedLegIndices.length === 0
   const reason = ok
     ? ''
@@ -178,6 +194,8 @@ export function checkSelectionsBeforeBooking(
     startedLegIndices,
     duplicateLegIndices,
     duplicateEventIds,
+    clashLegIndices,
+    clashes: clashCheck.clashes,
     blockedLegIndices,
     reason,
   }

@@ -30,6 +30,7 @@ import {
   formatNaturalChatReply,
   formatNaturalSlipMessage,
 } from './bot-brain.js'
+import { parseBookingCodeAndInstruction } from './bot-parser.js'
 
 const GRAPH_VERSION = 'v21.0'
 const DEFAULT_VERIFY_TOKEN = 'odds_factory_wa_verify_2026'
@@ -147,10 +148,11 @@ async function handleBookCachedPicks(waId) {
   ].join('\n')
 }
 
-async function attachCloudBookingCode(res) {
+async function attachCloudBookingCode(res, { explicitBook = false } = {}) {
   const picks = res?.slip?.picks
   if (!Array.isArray(picks) || picks.length === 0 || res.slip.bookingCode) return res
   if (res.wantsBookingCode === false) return res
+  if (!explicitBook && res.wantsBookingCode !== true) return res
   const selections = buildBookingSelections(picks)
   if (selections.length === 0) return res
 
@@ -179,14 +181,17 @@ async function attachCloudBookingCode(res) {
   return res
 }
 
-async function handleAuditCode(waId, rawCode) {
-  const urlMatch = String(rawCode || '').match(/shareCode=([A-Za-z0-9]{4,10})/i)
-  const code = (urlMatch?.[1] || String(rawCode || '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
-  if (!code || code.length < 4 || code.length > 10) {
-    return `Please send a valid SportyBet booking code (e.g. *X60VQ9*).`
+async function handleAuditCode(waId, rawCode, bookmakerHint = null) {
+  const parsed = parseBookingCodeAndInstruction(rawCode)
+  const urlMatch = String(rawCode || '').match(/share[_-]?code=([A-Za-z0-9]{4,12})/i)
+  const code = (parsed?.code || urlMatch?.[1] || String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')).toUpperCase()
+  const bmHint = bookmakerHint || parsed?.bookmaker || ''
+  if (!code || code.length < 4 || code.length > 10 || !(/[A-Z]/.test(code) && /\d/.test(code))) {
+    return `Please send a valid SportyBet or Football.com booking code (e.g. *X60VQ9* or *X92013A9*).`
   }
 
-  const loadedRes = await invokeLocalHandler(loadHandler, { method: 'GET', query: { code } })
+  const loadQuery = bmHint ? { code, bookmaker: bmHint } : { code }
+  const loadedRes = await invokeLocalHandler(loadHandler, { method: 'GET', query: loadQuery })
   const loaded = loadedRes.data
   const data = loaded?.data || loaded
   const outcomes = Array.isArray(data?.outcomes) ? data.outcomes : []
@@ -202,7 +207,8 @@ async function handleAuditCode(waId, rawCode) {
     (loaded.bizCode !== undefined && loaded.bizCode !== 10000 && !loaded.success)
 
   if (hasError || (outcomes.length === 0 && selections.length === 0)) {
-    return `Could not load SportyBet code *${code}* (it may be expired or invalid).`
+    const bmLabel = bmHint === 'football' ? 'Football.com' : 'SportyBet'
+    return `Could not load ${bmLabel} code *${code}* (it may be expired or invalid).`
   }
 
   const legs = extractAuditedLegsFromShareData(loaded, 'wa-leg')
@@ -217,9 +223,10 @@ async function handleAuditCode(waId, rawCode) {
 
   const auditRes = await invokeLocalHandler(evalLegsHandler, { method: 'POST', body: { legs } })
   const evals = auditRes.data?.evals || []
+  const clashes = auditRes.data?.clashes || []
   const lines = [
     `*🔍 AUDIT REPORT · ${code}* (${legs.length} legs)`,
-    '━━━━━━━━━━━━━━━',
+    '',
   ]
 
   let riskyCount = 0
@@ -244,13 +251,17 @@ async function handleAuditCode(waId, rawCode) {
     }
   })
 
+  if (clashes.length > 0) {
+    lines.push('', `⚠️ *Clashing selections:* ${clashes.map((c) => c.reason).join(' ')}`)
+  }
+
   lines.push(
     '',
     riskyCount > 0
       ? `⚠️ *${riskyCount} risky leg(s)* detected. Consider swapping above.`
       : '✅ All legs look solid against OFI stats.',
     '',
-    '_Reply with an edit (e.g. "remove leg 2"), *B* to rebook, or *0* for Menu._'
+    '_Reply with an edit (e.g. "remove leg 2") or *B* to rebook._'
   )
   return lines.join('\n')
 }
@@ -280,7 +291,7 @@ export async function routeLeoImageMessage(waId, { imageBase64 = '', imageMimeTy
   )
 
   if (res?.slip?.picks?.length) {
-    await attachCloudBookingCode(res)
+    await attachCloudBookingCode(res, { explicitBook: false })
     const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
     await setSession(waId, {
       step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
@@ -316,12 +327,11 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
     return buildSmootherExperienceMessage(text, session.lastCommand || '')
   }
 
-  const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
-  const bareCode = !text.includes(' ') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
-  if (urlCode || bareCode) {
+  const parsedCode = parseBookingCodeAndInstruction(text)
+  if (parsedCode) {
     await setSession(waId, { step: 'idle' })
-    const out = await handleAuditCode(waId, urlCode || bareCode)
-    if (/could not load|no football legs|valid sportybet booking code/i.test(out)) {
+    const out = await handleAuditCode(waId, parsedCode.code, parsedCode.bookmaker)
+    if (/could not load|no upcoming legs|valid sportybet/i.test(out)) {
       const nextFails = (session.failCount || 0) + 1
       if (nextFails >= 2) {
         await setSession(waId, { failCount: 0 })
@@ -357,7 +367,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
       await setSession(waId, { step: 'idle', failedLegIndices: [] })
       const res = await runAnalyst(`swap leg ${firstIdx}`, session.lastPicks || [])
       if (res?.slip?.picks?.length) {
-        await attachCloudBookingCode(res)
+        await attachCloudBookingCode(res, { explicitBook: true })
         const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
         await setSession(waId, {
           step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
@@ -373,7 +383,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (session.step === 'awaiting_audit_code') {
     await setSession(waId, { step: 'idle' })
     const out = await handleAuditCode(waId, text)
-    if (/could not load|no football legs|valid sportybet booking code/i.test(out)) {
+    if (/could not load|no upcoming legs|valid sportybet/i.test(out)) {
       const nextFails = (session.failCount || 0) + 1
       if (nextFails >= 2) {
         await setSession(waId, { failCount: 0 })
@@ -389,7 +399,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (session.step === 'awaiting_build_prompt') {
     const res = await runAnalyst(text, session.lastPicks || [])
     if (res?.slip?.picks?.length) {
-      await attachCloudBookingCode(res)
+      await attachCloudBookingCode(res, { explicitBook: true })
       const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
       await setSession(waId, {
         step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
@@ -413,7 +423,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
     const prompt = /^\d+(?:\.\d+)?$/.test(text) ? `Give me ${text} odds safe rollover today` : `rollover ${text}`
     const res = await runAnalyst(prompt, session.lastPicks || [])
     if (res?.slip?.picks?.length) {
-      await attachCloudBookingCode(res)
+      await attachCloudBookingCode(res, { explicitBook: true })
       const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
       await setSession(waId, {
         step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
@@ -441,7 +451,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   if (/^(n|next)$/i.test(lower) && session.lastCommand === '3') {
     const res = await runAnalyst('Give me 2 odds safe rollover today', session.lastPicks || [])
     if (res?.slip?.picks?.length) {
-      await attachCloudBookingCode(res)
+      await attachCloudBookingCode(res, { explicitBook: true })
       const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
       await setSession(waId, {
         step: hasFailed ? 'awaiting_booking_recovery' : 'idle',
@@ -469,7 +479,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   }
   if (text === '4') {
     await setSession(waId, { step: 'awaiting_audit_code', lastCommand: '4' })
-    return '🔍 *Check or Edit a Code*\n\nReply with your SportyBet booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* or *menu* to return._'
+    return '🔍 *Check or Edit a Code*\n\nReply with your SportyBet or Football.com booking code (e.g. *X60VQ9*) or share link.\n\n_Reply *0* or *menu* to return._'
   }
   if (text === '5') {
     await setSession(waId, { step: 'idle', lastCommand: '5', failCount: 0 })
@@ -487,7 +497,7 @@ export async function routeLeoMessage(waId, rawText, pushName = '') {
   )
 
   if (res?.slip?.picks?.length) {
-    await attachCloudBookingCode(res)
+    await attachCloudBookingCode(res, { explicitBook: false })
     const hasFailed = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
     await setSession(waId, {
       step: hasFailed ? 'awaiting_booking_recovery' : 'idle',

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   type DailySurePick,
   type DiscoveredCompetition,
@@ -91,6 +91,28 @@ export const RISK_CONFIG: Record<RiskLevel, RiskConfig> = {
     minProb: 0.42,
     desc: '',
   },
+}
+
+function getEffectiveRiskForSport(
+  baseRisk: RiskConfig,
+  riskLvl: RiskLevel,
+  sport: 'football' | 'basketball' | 'ice_hockey' | 'all',
+  target?: number
+): RiskConfig {
+  const isNonFootballSport = sport === 'basketball' || sport === 'ice_hockey'
+  if (!isNonFootballSport) return baseRisk
+  if (riskLvl === 1) {
+    return {
+      ...baseRisk,
+      minOdds: 1.12,
+      maxOdds: target && target >= 25 ? 2.50 : 2.00,
+      minProb: target && target >= 25 ? 0.40 : 0.48,
+    }
+  }
+  if (riskLvl === 2) {
+    return { ...baseRisk, minOdds: 1.15, maxOdds: 2.95, minProb: 0.36 }
+  }
+  return { ...baseRisk, minOdds: 1.25, maxOdds: 3.80, minProb: 0.28 }
 }
 
 export function AccaBuilderPanel({ onSendToAudit }: Props) {
@@ -216,11 +238,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
   )
 
   // ── Fetch Real Live Matches from SportyBet + OFI Engine (Strict No-Fallback) ──
+  const fetchSeqRef = useRef(0)
   const fetchLiveSportyBetMatches = useCallback(
     async (
       selectedDuration: MatchDuration = duration,
       sportMode: 'football' | 'basketball' | 'ice_hockey' | 'all' = selectedSport
     ) => {
+      const reqId = ++fetchSeqRef.current
       setIsLoadingLive(true)
       setFeedError(null)
       setAutoExpandNote(null)
@@ -254,10 +278,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
       try {
         let data = await fetchEndpoint(selectedDuration, sportMode)
+        if (reqId !== fetchSeqRef.current) return
         // Automatic single silent retry on cold serverless start before surfacing error
         if (!data) {
           await new Promise((r) => setTimeout(r, 900))
+          if (reqId !== fetchSeqRef.current) return
           data = await fetchEndpoint(selectedDuration, sportMode)
+          if (reqId !== fetchSeqRef.current) return
         }
 
         // If a tight daytime horizon returned < 20 games, widen to 48h/72h — NEVER widen strict 'midnight'
@@ -272,12 +299,14 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         ) {
           const fallbackHorizon = selectedDuration === 'today' ? 'today_tomorrow' : '3days'
           const wider = await fetchEndpoint(fallbackHorizon, sportMode)
+          if (reqId !== fetchSeqRef.current) return
           if (wider && wider.picks.length > data.picks.length) {
             data = { ...wider, autoExpandedFrom: selectedDuration }
           }
         }
 
         if (data && Array.isArray(data.picks)) {
+          if (reqId !== fetchSeqRef.current) return
           setAllLivePicks(data.picks)
           setDiscoveredCompetitions(Array.isArray(data.competitions) ? data.competitions : [])
           setDiscoveredMarkets(Array.isArray(data.discoveredMarkets) ? data.discoveredMarkets : [])
@@ -305,6 +334,7 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         // Handled cleanly below without fabricated fallback data
       }
 
+      if (reqId !== fetchSeqRef.current) return
       setAllLivePicks([])
       setDiscoveredCompetitions([])
       setDiscoveredMarkets([])
@@ -330,22 +360,18 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
   const handleDurationChange = (val: MatchDuration) => {
     setDuration(val)
-    fetchLiveSportyBetMatches(val, selectedSport)
   }
 
   const handleSportChange = (sp: 'football' | 'basketball' | 'ice_hockey' | 'all') => {
     setSelectedSport(sp)
     setSelectedCompetitions(['ALL'])
     setSelectedMarketFamilies(['ALL'])
-    let nextDuration = duration
     if (sp !== 'football') {
       setLeagueScopeMode('all')
       if (duration === 'today') {
-        nextDuration = 'today_tomorrow'
         setDuration('today_tomorrow')
       }
     }
-    fetchLiveSportyBetMatches(nextDuration, sp)
   }
 
   const handleToggleCompetition = (compId: string) => {
@@ -386,14 +412,24 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setBookingError(null)
     setShareUrl(null)
 
-    const fixtureMap = new Map<string, DailySurePick[]>()
+    const surpriseRisk = getEffectiveRiskForSport(currentRisk, riskLevel, selectedSport)
+    const isNonFootballSelected = selectedSport === 'basketball' || selectedSport === 'ice_hockey'
+    let fixtureMap = new Map<string, DailySurePick[]>()
+    const buildSurpriseMap = (useTop10: boolean) => {
+      const m = new Map<string, DailySurePick[]>()
+      for (const p of allLivePicks) {
+        if (useTop10 && !p.isTop10League) continue
+        if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
+        if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market)) continue
+        if (!m.has(p.eventId)) m.set(p.eventId, [])
+        m.get(p.eventId)!.push(p)
+      }
+      return m
+    }
     const top10Only = leagueScopeMode === 'top10' && selectedCompetitions.includes('ALL')
-    for (const p of allLivePicks) {
-      if (top10Only && !p.isTop10League) continue
-      if (!isMatchInSelectedCompetitions(p.league, p.tournamentId)) continue
-      if (!isMarketFamilyAllowed(p.marketFamily || '', p.marketName, selectedMarketFamilies, p.marketId, p.market)) continue
-      if (!fixtureMap.has(p.eventId)) fixtureMap.set(p.eventId, [])
-      fixtureMap.get(p.eventId)!.push(p)
+    fixtureMap = buildSurpriseMap(top10Only)
+    if (fixtureMap.size === 0 && top10Only && isNonFootballSelected) {
+      fixtureMap = buildSurpriseMap(false)
     }
 
     const getCompPriority = (p?: DailySurePick) => {
@@ -425,8 +461,13 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
         if (surprisePicks.length >= legCount) break
         if (surprisePicks.some(sp => sp.eventId === group[0]?.eventId)) continue
 
+        const groupIsNonFootball = group[0]?.sport === 'basketball' || group[0]?.sport === 'ice_hockey'
+        const gRisk =
+          selectedSport === 'all' && groupIsNonFootball
+            ? getEffectiveRiskForSport(currentRisk, riskLevel, group[0].sport as 'basketball' | 'ice_hockey')
+            : surpriseRisk
         const rankedGroup = [...group]
-          .filter(p => p.odds >= currentRisk.minOdds && p.odds <= currentRisk.maxOdds && (p.probability || 0) >= currentRisk.minProb && !p.optaStats?.trapWarning)
+          .filter(p => p.odds >= gRisk.minOdds && p.odds <= gRisk.maxOdds && (p.probability || 0) >= gRisk.minProb && !p.optaStats?.trapWarning)
           .sort((a, b) => (b.probability || 0) - (a.probability || 0))
         if (rankedGroup.length === 0) continue
 
@@ -463,13 +504,16 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       setChosenPicks(surprisePicks)
       setHasGenerated(true)
     } else {
-      const allRiskSpecs = ([1, 2, 3] as RiskLevel[]).map((lvl) => ({
-        level: lvl,
-        label: RISK_CONFIG[lvl].label,
-        minOdds: RISK_CONFIG[lvl].minOdds,
-        maxOdds: RISK_CONFIG[lvl].maxOdds,
-        minProb: RISK_CONFIG[lvl].minProb,
-      }))
+      const allRiskSpecs = ([1, 2, 3] as RiskLevel[]).map((lvl) => {
+        const eff = getEffectiveRiskForSport(RISK_CONFIG[lvl], lvl, selectedSport)
+        return {
+          level: lvl,
+          label: eff.label,
+          minOdds: eff.minOdds,
+          maxOdds: eff.maxOdds,
+          minProb: eff.minProb,
+        }
+      })
       setEmptyDiagnosis(
         diagnoseEmptyAccaFilter({
           allLivePicks,
@@ -497,6 +541,9 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     const activeComps = overrides?.selectedCompetitions ?? selectedCompetitions
     const activeRiskLevel = overrides?.riskLevel ?? riskLevel
     const activeRisk = RISK_CONFIG[activeRiskLevel]
+    const isNonFootballSport = selectedSport === 'basketball' || selectedSport === 'ice_hockey'
+    const target = useTargetOdds ? targetOdds : undefined
+    const gamesLimit = useTargetOdds ? undefined : numGames
 
     const isCompAllowed = (leagueName: string, tournamentId?: string) => {
       if (activeComps.includes('ALL') || activeComps.length === 0) return true
@@ -518,13 +565,16 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     setAnalysisProgress({ current: 0, total: 0 })
 
     const computeDiagnosis = () => {
-      const allRiskSpecs = ([1, 2, 3] as RiskLevel[]).map((lvl) => ({
-        level: lvl,
-        label: RISK_CONFIG[lvl].label,
-        minOdds: RISK_CONFIG[lvl].minOdds,
-        maxOdds: RISK_CONFIG[lvl].maxOdds,
-        minProb: RISK_CONFIG[lvl].minProb,
-      }))
+      const allRiskSpecs = ([1, 2, 3] as RiskLevel[]).map((lvl) => {
+        const eff = getEffectiveRiskForSport(RISK_CONFIG[lvl], lvl, selectedSport, target)
+        return {
+          level: lvl,
+          label: eff.label,
+          minOdds: eff.minOdds,
+          maxOdds: eff.maxOdds,
+          minProb: eff.minProb,
+        }
+      })
       return diagnoseEmptyAccaFilter({
         allLivePicks,
         selectedMarketFamilies,
@@ -537,19 +587,23 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
     }
 
     try {
-      // Step 1: Filter live Football markets strictly — NEVER silently widen leagues or add unselected markets
-      const fixtureMap = new Map<string, DailySurePick[]>()
-      const applyTop10 = activeScopeMode === 'top10' && activeComps.includes('ALL')
-
-      for (const pick of allLivePicks) {
-        if (applyTop10 && !pick.isTop10League) continue
-        if (!isCompAllowed(pick.league, pick.tournamentId)) continue
-        if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies, pick.marketId, pick.market)) continue
-
-        if (!fixtureMap.has(pick.eventId)) {
-          fixtureMap.set(pick.eventId, [])
+      // Step 1: Filter live markets cleanly — auto-relax Top 10 ONLY for basketball/ice hockey when 0 top10 fixtures exist
+      const buildFixtureMap = (useTop10: boolean) => {
+        const m = new Map<string, DailySurePick[]>()
+        for (const pick of allLivePicks) {
+          if (useTop10 && !pick.isTop10League) continue
+          if (!isCompAllowed(pick.league, pick.tournamentId)) continue
+          if (!isMarketFamilyAllowed(pick.marketFamily || '', pick.marketName, selectedMarketFamilies, pick.marketId, pick.market)) continue
+          if (!m.has(pick.eventId)) m.set(pick.eventId, [])
+          m.get(pick.eventId)!.push(pick)
         }
-        fixtureMap.get(pick.eventId)!.push(pick)
+        return m
+      }
+
+      const applyTop10 = activeScopeMode === 'top10' && activeComps.includes('ALL')
+      let fixtureMap = buildFixtureMap(applyTop10)
+      if (fixtureMap.size === 0 && applyTop10 && isNonFootballSport) {
+        fixtureMap = buildFixtureMap(false)
       }
 
       const getCompPriority = (picks: DailySurePick[]) => {
@@ -578,33 +632,23 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
       setAnalysisProgress({ current: 0, total: fixturePool.length })
 
       // Step 2: Independently analyze each fixture (using sport-appropriate odds/probability thresholds)
-      const isNonFootballSport = selectedSport === 'basketball' || selectedSport === 'ice_hockey'
-      const target = useTargetOdds ? targetOdds : undefined
-      const gamesLimit = useTargetOdds ? undefined : numGames
-
-      const effectiveRisk = isNonFootballSport
-        ? activeRiskLevel === 1
-          ? {
-              ...activeRisk,
-              minOdds: 1.12,
-              maxOdds: target && target >= 25 ? 2.50 : 2.00,
-              minProb: target && target >= 25 ? 0.40 : 0.48,
-            }
-          : activeRiskLevel === 2
-            ? { ...activeRisk, minOdds: 1.15, maxOdds: 2.95, minProb: 0.36 }
-            : { ...activeRisk, minOdds: 1.25, maxOdds: 3.80, minProb: 0.28 }
-        : activeRisk
+      const effectiveRisk = getEffectiveRiskForSport(activeRisk, activeRiskLevel, selectedSport, target)
 
       const runFixtureEvalPass = async (minO: number, maxO: number, minP: number) => {
         const results: FixtureAnalysisResult[] = []
         let doneCount = 0
         for (const marketsForFixture of fixturePool) {
+          const fixtureSport = marketsForFixture[0]?.sport
+          const fixtureIsNonFootball = fixtureSport === 'basketball' || fixtureSport === 'ice_hockey'
+          const fMinO = selectedSport === 'all' && fixtureIsNonFootball ? Math.min(minO, 1.12) : minO
+          const fMaxO = selectedSport === 'all' && fixtureIsNonFootball ? Math.max(maxO, 2.85) : maxO
+          const fMinP = selectedSport === 'all' && fixtureIsNonFootball ? Math.min(minP, 0.40) : minP
           const analysis = analyzeFixtureIndependently(
             marketsForFixture,
             selectedMarketFamilies,
-            minO,
-            maxO,
-            minP
+            fMinO,
+            fMaxO,
+            fMinP
           )
           results.push(analysis)
           doneCount++
@@ -621,6 +665,18 @@ export function AccaBuilderPanel({ onSendToAudit }: Props) {
 
       // Step 3: Assemble combination matching Target Multiplier or Top N Games
       let assembly = assembleTargetOddsTicket(evaluatedFixtures, target, gamesLimit)
+
+      // Non-football empty-result fallback pass so valid Basketball / Ice Hockey fixtures aren't starved
+      if (isNonFootballSport && assembly.selectedFixtures.length === 0) {
+        const fallbackRisk = { ...risk, minOdds: 1.10, maxOdds: 3.20, minProb: 0.36 }
+        const fallbackEval = await runFixtureEvalPass(fallbackRisk.minOdds, fallbackRisk.maxOdds, fallbackRisk.minProb)
+        const fallbackAssembly = assembleTargetOddsTicket(fallbackEval, target, gamesLimit)
+        if (fallbackAssembly.selectedFixtures.length > 0) {
+          risk = fallbackRisk
+          evaluatedFixtures = fallbackEval
+          assembly = fallbackAssembly
+        }
+      }
 
       // If chasing a high target multiplier (e.g. 50x / 100x) and strict risk cut off too many fixtures,
       // automatically widen the odds/prob window so the user's target odds is not artificially strangled.

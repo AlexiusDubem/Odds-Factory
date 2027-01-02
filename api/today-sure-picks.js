@@ -371,24 +371,52 @@ export default async function handler(req, res) {
   try {
     // Fast path: Basketball and/or Ice Hockey only (no football scan needed)
     if (!includesFootball && extraSports.length > 0) {
-      const multi = await fetchMultiSportPicks({
+      let effectiveMsDuration = requestedDuration
+      let autoExpandedFrom = null
+      let multi = await fetchMultiSportPicks({
         sports: extraSports,
-        duration: requestedDuration,
+        duration: effectiveMsDuration,
         maxHours,
         bookmaker: primaryBookmaker,
       })
+      if (effectiveMsDuration === 'today' && multi.totalScannedFixtures < 10) {
+        const wider48 = await fetchMultiSportPicks({
+          sports: extraSports,
+          duration: 'today_tomorrow',
+          maxHours: 48,
+          bookmaker: primaryBookmaker,
+        })
+        if (wider48.totalScannedFixtures > multi.totalScannedFixtures) {
+          multi = wider48
+          autoExpandedFrom = 'today'
+          effectiveMsDuration = 'today_tomorrow'
+        }
+        if (multi.totalScannedFixtures < 10) {
+          const wider72 = await fetchMultiSportPicks({
+            sports: extraSports,
+            duration: '3days',
+            maxHours: 72,
+            bookmaker: primaryBookmaker,
+          })
+          if (wider72.totalScannedFixtures > multi.totalScannedFixtures) {
+            multi = wider72
+            autoExpandedFrom = 'today'
+            effectiveMsDuration = '3days'
+          }
+        }
+      }
       const rankedPicks = selectFeedPicks(multi.picks)
       const discoveredMarkets = rebuildDiscoveredMarkets(rankedPicks)
       const payload = {
         success: true,
         bookmaker: primaryBookmaker,
-        duration: requestedDuration,
+        duration: effectiveMsDuration,
         requestedDuration,
         sport: sportKey,
         sports: requestedSports,
         midnightWindow,
-        autoExpandedFrom: null,
-        maxHours,
+        autoExpandedFrom,
+        maxHours: effectiveMsDuration === '3days' ? 72 : effectiveMsDuration === 'today_tomorrow' ? 48 : maxHours,
         totalScannedFixtures: multi.totalScannedFixtures,
         count: rankedPicks.length,
         optaVerifiedFixtures: 0,
@@ -403,6 +431,7 @@ export default async function handler(req, res) {
       }
       if (rankedPicks.length > 0) {
         responseCache.set(cacheKey, { ts: Date.now(), payload })
+        await logPicksToLedger(rankedPicks.slice(0, 80), 'today-sure-picks-multisport').catch(() => {})
       }
       res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300')
       return res.status(200).json(payload)

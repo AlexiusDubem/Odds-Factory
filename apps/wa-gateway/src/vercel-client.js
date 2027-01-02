@@ -77,8 +77,10 @@ export function bookSelections(selections = [], bookmaker = 'sportybet') {
   return postJson('/api/book', { selections, bookmaker, device: 'web', source: 'betslip' }, 20000)
 }
 
-export function loadBookingCode(code) {
-  return getJson(`/api/load?code=${encodeURIComponent(code)}`, 20000)
+export function loadBookingCode(code, bookmaker = '') {
+  const bm = String(bookmaker || '').trim()
+  const qs = bm ? `code=${encodeURIComponent(code)}&bookmaker=${encodeURIComponent(bm)}` : `code=${encodeURIComponent(code)}`
+  return getJson(`/api/load?${qs}`, 20000)
 }
 
 export function auditSlipLegs(legs = []) {

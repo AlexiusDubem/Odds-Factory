@@ -26,9 +26,9 @@ export const SPORTY_SPORT_CONFIG = {
     sportId: 'sr:sport:2',
     label: 'Basketball',
     // 219=Winner(incl.OT), 223=Handicap(incl.OT), 225=Over/Under(incl.OT),
-    // 227/228=Home/Away Total(incl.OT), 69/70=1st Half Home/Away Total
-    marketIds: ['219', '223', '225', '227', '228', '69', '70'],
-    maxPages: 4,
+    // 227/228=Home/Away Total(incl.OT), 69/70=1st Half Home/Away Total, 11=Draw No Bet
+    marketIds: ['219', '223', '225', '227', '228', '69', '70', '11'],
+    maxPages: 5,
   },
   ice_hockey: {
     sportKey: 'ice_hockey',
@@ -37,7 +37,7 @@ export const SPORTY_SPORT_CONFIG = {
     // 406=Winner(incl.OT&SO), 1=1X2(Reg.), 10=Double Chance(Reg.),
     // 18=Over/Under(Reg.), 19=Home Team Over/Under(Reg.), 20=Away Team Over/Under(Reg.), 16=Handicap
     marketIds: ['406', '1', '10', '18', '19', '20', '16'],
-    maxPages: 4,
+    maxPages: 5,
   },
 }
 
@@ -259,12 +259,21 @@ function formatMultiSportSelection(sportKey, market, outcome, homeTeam, awayTeam
         badgeLabel: `Team ${dir} ${line}`.trim(),
       }
     }
+    if (mId === '11') {
+      const winner = oLow === 'home' || outcome.id === '4' ? homeTeam : awayTeam
+      return {
+        marketFamily: 'dnb',
+        marketName: 'Draw No Bet (Reg. Time)',
+        label: `${winner} DNB (Draw = Refund)`,
+        badgeLabel: 'DNB',
+      }
+    }
     if (mId === '69' || mId === '70') {
       const team = mId === '69' ? homeTeam : awayTeam
       const dir = oLow.startsWith('under') ? 'Under' : 'Over'
       const line = totalVal || oDesc.replace(/[^0-9.]/g, '')
       return {
-        marketFamily: 'team_goals',
+        marketFamily: 'halves',
         marketName: mId === '69' ? '1st Half Home Team Total' : '1st Half Away Team Total',
         label: `${team} 1st Half ${dir} ${line} Points`.replace(/\s+/g, ' ').trim(),
         badgeLabel: `1H Team ${dir} ${line}`.trim(),

@@ -174,6 +174,20 @@ def run_weekly_pipeline(
             profiles_output_path=profiles_output_path,
         )
 
+    from .build_adaptive_priors import build_adaptive_priors
+
+    priors_info = None
+    try:
+        priors_res = build_adaptive_priors(db_path=db_path)
+        priors_info = {
+            "warehouse_matches": priors_res.get("warehouseMatches"),
+            "buckets_count": len(priors_res.get("marketBuckets") or {}),
+            "leagues_count": len(priors_res.get("leagues") or {}),
+            "summary_bullets": priors_res.get("summaryBullets") or [],
+        }
+    except Exception as exc:
+        priors_info = {"error": str(exc)[:200]}
+
     settled = collect_settled_prediction_accuracy(firestore_client=firestore_client)
     report = {
         "run_at": now_iso,
@@ -181,6 +195,7 @@ def run_weekly_pipeline(
         "warehouse": sync_result.get("after_summary"),
         "sync_stats": sync_result.get("sync_stats"),
         "live_profiles": sync_result.get("live_profiles"),
+        "adaptive_priors": priors_info,
         "settled_accuracy": settled,
     }
 
@@ -191,6 +206,7 @@ def run_weekly_pipeline(
         f"- **Matches in warehouse:** {report['warehouse']['total_matches']} across {report['warehouse']['leagues_count']} leagues",
         f"- **Date range:** {report['warehouse']['min_date']} to {report['warehouse']['max_date']}",
         f"- **Live clubs refreshed:** {report['live_profiles']['clubs_count']} (newest match: {report['live_profiles']['newest_match_date']})",
+        f"- **Adaptive priors refreshed:** {priors_info.get('buckets_count', 0)} market buckets / {priors_info.get('leagues_count', 0)} leagues",
         f"- **Logged predictions (`{PREDICTIONS_COLLECTION}`):** {settled['logged_predictions_count']}",
         f"- **Settled predictions (`{SETTLEMENTS_COLLECTION}`):** {settled['settled_count']} (Won: {settled['won']}, Lost: {settled['lost']}, Half-Won: {settled['half_won']}, Half-Lost: {settled['half_lost']}, Void/Refund: {settled['void']}, Hit rate: {settled['hit_rate'] if settled['hit_rate'] is not None else 'N/A'})",
     ]

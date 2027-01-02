@@ -41,7 +41,7 @@ jobs:
         run: |
           git config user.name "OFI Continuous Learning Bot"
           git config user.email "actions@users.noreply.github.com"
-          git add api/_lib/ofi_live_profiles.json ofi_ml/reports/weekly_report.json ofi_ml/reports/weekly_report.md
+          git add api/_lib/ofi_live_profiles.json api/_lib/ofi_adaptive_priors.json ofi_ml/reports/weekly_report.json ofi_ml/reports/weekly_report.md
           if git diff --cached --quiet; then
             echo "No profile or report changes to commit."
           else

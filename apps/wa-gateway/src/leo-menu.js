@@ -39,6 +39,7 @@ import {
   formatNaturalChatReply,
   formatNaturalSlipMessage,
 } from '../../../api/_lib/bot-brain.js'
+import { parseBookingCodeAndInstruction } from '../../../api/_lib/bot-parser.js'
 
 const SESSION_TTL_MS = 25 * 60 * 1000
 const IS_TEST_ENV = Boolean(process.env.NODE_TEST_CONTEXT || process.env.VITEST || process.env.NODE_ENV === 'test')
@@ -212,16 +213,18 @@ async function handleBookCachedPicks(jid) {
   ].join('\n')
 }
 
-async function loadAndAuditCodeData(rawCode) {
-  const urlMatch = String(rawCode || '').match(/shareCode=([A-Za-z0-9]{4,10})/i)
-  const code = (urlMatch?.[1] || String(rawCode || '')).trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
-  if (!code || code.length < 4 || code.length > 10) {
-    return { error: `Please send a valid SportyBet booking code (e.g. *X60VQ9*).` }
+async function loadAndAuditCodeData(rawCode, bookmakerHint = null) {
+  const parsed = parseBookingCodeAndInstruction(rawCode)
+  const urlMatch = String(rawCode || '').match(/share[_-]?code=([A-Za-z0-9]{4,12})/i)
+  const code = (parsed?.code || urlMatch?.[1] || String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')).toUpperCase()
+  const bmHint = bookmakerHint || parsed?.bookmaker || ''
+  if (!code || code.length < 4 || code.length > 10 || !(/[A-Z]/.test(code) && /\d/.test(code))) {
+    return { error: `Please send a valid SportyBet or Football.com booking code (e.g. *X60VQ9* or *X92013A9*).` }
   }
 
   let loaded
   try {
-    loaded = await loadBookingCode(code)
+    loaded = await loadBookingCode(code, bmHint)
   } catch (err) {
     console.warn('[WA] loadBookingCode failed:', code, err?.message || err)
     loaded = null
@@ -240,7 +243,8 @@ async function loadAndAuditCodeData(rawCode) {
     (loaded.bizCode !== undefined && loaded.bizCode !== 10000 && !loaded.success)
 
   if (hasError || (outcomes.length === 0 && selections.length === 0)) {
-    return { error: `Could not load SportyBet code *${code}* (it may be expired or invalid).` }
+    const bmLabel = bmHint === 'football' ? 'Football.com' : 'SportyBet'
+    return { error: `Could not load ${bmLabel} code *${code}* (also checked the other bookmaker — it may be expired or invalid).` }
   }
 
   const legs = extractAuditedLegsFromShareData(loaded, 'wa-leg')
@@ -267,14 +271,14 @@ async function loadAndAuditCodeData(rawCode) {
     }
   })
 
-  return { code, legs: enrichedLegs }
+  return { code, bookmaker: bmHint || null, legs: enrichedLegs, clashes: auditRes?.clashes || [] }
 }
 
-async function handleAuditCode(jid, rawCode) {
-  const res = await loadAndAuditCodeData(rawCode)
+async function handleAuditCode(jid, rawCode, bookmakerHint = null) {
+  const res = await loadAndAuditCodeData(rawCode, bookmakerHint)
   if (res.error) return res.error
 
-  const { code, legs } = res
+  const { code, legs, clashes = [] } = res
   setSession(jid, {
     step: 'idle',
     lastAuditedCode: code,
@@ -284,7 +288,7 @@ async function handleAuditCode(jid, rawCode) {
 
   const lines = [
     `*🔍 AUDIT REPORT · ${code}* (${legs.length} legs)`,
-    '━━━━━━━━━━━━━━━',
+    '',
   ]
 
   let riskyCount = 0
@@ -305,17 +309,19 @@ async function handleAuditCode(jid, rawCode) {
     }
   })
 
+  if (clashes.length > 0) {
+    lines.push('', `⚠️ *Clashing selections:* ${clashes.map((c) => c.reason).join(' ')}`)
+  }
+
   lines.push(
     '',
     riskyCount > 0
       ? `⚠️ *${riskyCount} risky leg(s)* detected.`
       : '✅ All legs look solid against OFI stats.',
     '',
-    '*What next?*',
-    ...(safeCount > 0 && safeCount < legs.length ? ['• Reply *K* to remove flagged/unrated legs & book remaining'] : ['• Reply *B* to book these legs']),
-    ...(swapCount > 0 ? ['• Reply *S* to apply lower-odds swaps & book'] : []),
-    '• Or tell me how to edit it _(e.g. "edit to 200 odds, Home or Away")_',
-    '• Reply *0* for Menu.'
+    ...(safeCount > 0 && safeCount < legs.length ? ['Reply *K* to keep unflagged legs & book,'] : ['Reply *B* to book these legs,']),
+    ...(swapCount > 0 ? ['*S* to apply lower-odds swaps & book,'] : []),
+    'or tell me how to edit it _(e.g. "remove leg 2" or "change to Over 1.5")_.'
   )
   return lines.join('\n')
 }
@@ -359,7 +365,7 @@ async function handleKeepSafeAndBook(jid) {
     `*✅ FILTERED SLIP* (${finalLegs.length} legs · *@${combinedOdds}x*)`,
     `All-win chance: *${filteredMetrics.allWinChancePct !== null ? `${filteredMetrics.allWinChancePct}%` : 'not rated'}* · Expected return: *${filteredMetrics.expectedReturnPerUnit !== null ? `${filteredMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated'}*`,
     ...(filteredMetrics.warning ? [filteredMetrics.warning] : []),
-    '━━━━━━━━━━━━━━━',
+    '',
   ]
   finalLegs.forEach((p, idx) => {
     lines.push(`*${idx + 1}. ${p.matchLabel}* — ${p.market} *@${Number(p.odds).toFixed(2)}*`)
@@ -373,11 +379,10 @@ async function handleKeepSafeAndBook(jid) {
       const leg = finalLegs[i]
       return leg ? `#${i + 1} ${leg.matchLabel}` : `#${i + 1}`
     }).join('; ')
-    lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s), *S* to replace them, or *0* for Menu.')
+    lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s) or *S* to replace them.')
   } else {
     lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book right now.'}`)
   }
-  lines.push('', '_Reply *0* for Menu._')
   return lines.join('\n')
 }
 
@@ -430,7 +435,7 @@ async function handleSwapAndBook(jid) {
     `*💡 SWAPPED SLIP* (${swappedLegs.length} legs · *@${combinedOdds}x*)`,
     `All-win chance: *${swappedMetrics.allWinChancePct !== null ? `${swappedMetrics.allWinChancePct}%` : 'not rated'}* · Expected return: *${swappedMetrics.expectedReturnPerUnit !== null ? `${swappedMetrics.expectedReturnPerUnit.toFixed(2)}x per 1 unit` : 'not rated'}*`,
     ...(swappedMetrics.warning ? [swappedMetrics.warning] : []),
-    '━━━━━━━━━━━━━━━',
+    '',
   ]
   swappedLegs.forEach((p, idx) => {
     lines.push(`*${idx + 1}. ${p.matchLabel}* — ${p.market} *@${Number(p.odds).toFixed(2)}*`)
@@ -444,18 +449,19 @@ async function handleSwapAndBook(jid) {
       const leg = swappedLegs[i]
       return leg ? `#${i + 1} ${leg.matchLabel}` : `#${i + 1}`
     }).join('; ')
-    lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s), *S* to replace them, or *0* for Menu.')
+    lines.push('', `⚠️ *Booking blocked on:* ${failedLabels}`, `${booked?.error || 'No leg was dropped automatically.'}`, 'Reply *R* to remove the flagged leg(s) or *S* to replace them.')
   } else {
     lines.push('', `⚠️ Booking note: ${booked?.error || 'Could not book right now.'}`)
   }
-  lines.push('', '_Reply *0* for Menu._')
   return lines.join('\n')
 }
 
-async function attachBookingCodeToSlip(data) {
+async function attachBookingCodeToSlip(data, { explicitBook = true } = {}) {
   const picks = data?.slip?.picks
   if (!data?.success || !Array.isArray(picks) || picks.length === 0) return data
   if (data.wantsBookingCode === false) return data
+  if ((data.mode === 'code_audit' || data.mode === 'screenshot_audit') && data.wantsBookingCode !== true) return data
+  if (!explicitBook && data.wantsBookingCode !== true) return data
   if (data.slip.bookingCode) return data
 
   const selections = picks
@@ -496,6 +502,7 @@ async function attachBookingCodeToSlip(data) {
 
 async function runAndRememberSlip(jid, prompt, heading, options = {}) {
   const isRollover = Boolean(options?.isRollover)
+  const explicitBook = options?.explicitBook !== false
   const cur = getSession(jid)
   const curHistory = Array.isArray(cur.history) ? cur.history : []
   const res = await askVercelAnalyst(prompt, curHistory, cur.lastPicks || [])
@@ -505,7 +512,7 @@ async function runAndRememberSlip(jid, prompt, heading, options = {}) {
     res?.reply || (res?.slip?.picks?.length ? `Built ${res.slip.picks.length}-leg slip at ${res.slip.combinedOdds}x.` : '')
   )
   if (res?.slip?.picks?.length) {
-    await attachBookingCodeToSlip(res)
+    await attachBookingCodeToSlip(res, { explicitBook })
     const hasFailedLegs = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
     setSession(jid, {
       step: hasFailedLegs ? 'awaiting_booking_recovery' : 'idle',
@@ -558,33 +565,17 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     return buildSmootherExperienceMessage(text, session.lastCommand || '')
   }
 
-  // Natural-language Audit Code (e.g. "audit X60VQ9", "check code X60VQ9")
-  const auditPhrase = text.match(/^(?:audit|check|verify|inspect)\s+(?:code\s+)?([A-Za-z0-9]{4,10})$/i)?.[1]
-  if (auditPhrase && !/^\d+$/.test(auditPhrase)) {
-    setSession(jid, { step: 'idle' })
-    return handleAuditCode(jid, auditPhrase)
-  }
-
   // Natural-language Today's Picks shortcut
   if (/^(?:today'?s?\s*picks?|picks?\s*today|top\s*picks?)[!.,\s]*$/i.test(lower)) {
     return handleTodayPicks(jid)
   }
 
-  // Direct SportyBet shareCode or URL (standalone OR combined with an edit/build instruction!)
-  const urlCode = text.match(/shareCode=([A-Za-z0-9]{4,10})/i)?.[1]
-  const bareCode = !text.includes(' ') && !text.includes('\n') && /^[A-Za-z0-9]{5,8}$/.test(text) && !/^\d+$/.test(text) ? text : null
-  const embeddedCodeMatch = text.match(/\b([A-Z0-9]{6,8})\b/)
-  const detectedCode = urlCode || bareCode || (embeddedCodeMatch && /[A-Z]/.test(embeddedCodeMatch[1]) && /\d/.test(embeddedCodeMatch[1]) ? embeddedCodeMatch[1] : null)
-
-  if (detectedCode) {
-    const restText = text
-      .replace(/https?:\/\/\S*shareCode=[A-Za-z0-9]{4,10}\S*/gi, '')
-      .replace(new RegExp(`\\b${detectedCode}\\b`, 'g'), '')
-      .trim()
-
-    if (!restText || /^(audit|check|verify|inspect)?\s*(?:code)?$/i.test(restText)) {
-      const auditOut = await handleAuditCode(jid, detectedCode)
-      if (/could not load|no football legs|valid sportybet booking code/i.test(auditOut)) {
+  // Unified SportyBet / Football.com booking code parser (never mistakes English words or Bet9ja for codes!)
+  const parsedCode = parseBookingCodeAndInstruction(text)
+  if (parsedCode) {
+    if (!parsedCode.restText) {
+      const auditOut = await handleAuditCode(jid, parsedCode.code, parsedCode.bookmaker)
+      if (/could not load|no upcoming legs|valid sportybet/i.test(auditOut)) {
         const nextFails = (getSession(jid).failCount || 0) + 1
         if (nextFails >= 2) {
           setSession(jid, { step: 'idle', failCount: 0 })
@@ -598,16 +589,16 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
     }
 
     // Combined code + command (e.g. "X60VQ9\nEdit the game I sent, 200 odds, home or away")
-    const loaded = await loadAndAuditCodeData(detectedCode)
+    const loaded = await loadAndAuditCodeData(parsedCode.code, parsedCode.bookmaker)
     if (loaded.error) return loaded.error
     setSession(jid, { step: 'idle', lastAuditedCode: loaded.code, lastAuditedLegs: loaded.legs, lastPicks: loaded.legs })
-    const res = await askVercelAnalyst(restText, [], loaded.legs)
+    const res = await askVercelAnalyst(parsedCode.restText, [], loaded.legs)
     if (res?.slip?.picks?.length) {
-      await attachBookingCodeToSlip(res)
-      setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: restText, lastHeading: '✏️ EDITED SLIP' })
+      await attachBookingCodeToSlip(res, { explicitBook: false })
+      setSession(jid, { step: 'idle', lastPicks: res.slip.picks, lastAuditedLegs: [], lastPrompt: parsedCode.restText, lastHeading: '✏️ EDITED SLIP' })
       return formatAnalystSlipResponse(res, '✏️ EDITED SLIP', true)
     }
-    return `${res?.reply || 'Could not edit that slip.'}\n\n_Reply *0* for Menu._`
+    return formatNaturalChatReply(res?.reply || 'Could not edit that slip.', { channel: 'whatsapp' })
   }
 
   // Explicit user confirmation for failed booking leg recovery (NEVER drop silently)
@@ -625,7 +616,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
         success: true,
         slip: { combinedOdds: newOdds, survivalProb: newProb, picks: kept },
       }
-      await attachBookingCodeToSlip(updatedRes)
+      await attachBookingCodeToSlip(updatedRes, { explicitBook: true })
       setSession(jid, { step: 'idle', lastPicks: kept, failedLegIndices: [] })
       return formatAnalystSlipResponse(updatedRes, `✅ UPDATED SLIP (${kept.length} GAMES · @${newOdds.toFixed(2)}x)`, true)
     }
@@ -633,7 +624,7 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
       const firstFailedIdx = session.failedLegIndices[0] + 1
       const res = await askVercelAnalyst(`swap leg ${firstFailedIdx}`, [], session.lastPicks || [])
       if (res?.slip?.picks?.length) {
-        await attachBookingCodeToSlip(res)
+        await attachBookingCodeToSlip(res, { explicitBook: true })
         setSession(jid, { step: 'idle', lastPicks: res.slip.picks, failedLegIndices: [] })
         return formatAnalystSlipResponse(res, '🔄 REPLACED FAILED LEG SLIP', true)
       }
@@ -757,7 +748,8 @@ export async function handleIncomingWhatsAppText(jid, rawText, pushName = '') {
   )
 
   if (res?.slip?.picks?.length) {
-    await attachBookingCodeToSlip(res)
+    const canAutoBook = res.mode !== 'code_audit' && res.mode !== 'screenshot_audit' && res.mode !== 'qa'
+    await attachBookingCodeToSlip(res, { explicitBook: canAutoBook })
     const hasFailedLegs = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
     setSession(jid, {
       step: hasFailedLegs ? 'awaiting_booking_recovery' : 'idle',
@@ -811,7 +803,7 @@ export async function handleIncomingWhatsAppImage(jid, { imageBase64 = '', image
   )
 
   if (res?.slip?.picks?.length) {
-    await attachBookingCodeToSlip(res)
+    await attachBookingCodeToSlip(res, { explicitBook: false })
     const hasFailedLegs = Array.isArray(res.slip.failedLegIndices) && res.slip.failedLegIndices.length > 0
     setSession(jid, {
       step: hasFailedLegs ? 'awaiting_booking_recovery' : 'idle',

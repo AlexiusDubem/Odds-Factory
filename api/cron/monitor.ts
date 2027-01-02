@@ -7,6 +7,7 @@ import {
   createFirestorePredictionStore,
   drainPendingSettlements,
 } from '../_lib/prediction-ledger.js'
+import { refreshAdaptiveMemoryFromFirestore } from '../_lib/self-learning.js'
 
 const SITE_ORIGIN = (process.env.URL || 'https://oddsfactorybetsai.vercel.app').replace(/\/$/, '')
 
@@ -50,7 +51,7 @@ export async function runCronMonitor({
         market: lg.market || '',
         marketId: lg.rawSelection?.marketId || lg.marketId || '',
         odds: Number(lg.odds || 1),
-        sport: 'football',
+        sport: lg.sport || 'football',
       }))
 
       const settlement = await verifyResultsFn(
@@ -134,6 +135,7 @@ export async function runCronMonitor({
 
   // Always drain due pre-kickoff predictions in cursor-paginated batches, even when 0 user slips are active.
   let predictionDrain: any = null
+  let adaptiveMemoryUpdate: any = null
   try {
     const activePredStore = predStore || (await createFirestorePredictionStore())
     predictionDrain = await drainPendingSettlements({
@@ -152,7 +154,7 @@ export async function runCronMonitor({
             marketName: p.market,
             marketId: p.marketId || '',
             odds: p.price,
-            sport: 'football',
+            sport: p.sport || 'football',
           })),
           batchPreds[0]?.kickoffAt || null
         ).catch(() => null)
@@ -184,6 +186,7 @@ export async function runCronMonitor({
         return resolvedMap
       },
     })
+    adaptiveMemoryUpdate = await refreshAdaptiveMemoryFromFirestore(db).catch(() => null)
   } catch (predErr) {
     console.warn('Prediction ledger settlement note:', predErr)
   }
@@ -197,6 +200,7 @@ export async function runCronMonitor({
     notificationsSent,
     predictionsSettled: predictionDrain?.settledCount || 0,
     predictionDrain,
+    adaptiveMemoryUpdate,
   }
 }
 
